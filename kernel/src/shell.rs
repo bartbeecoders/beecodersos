@@ -3332,6 +3332,13 @@ impl Shell {
     /// in memory, and the app reaches the disk only through `apps.rs`, for
     /// the files in its own folder (`own_files`: it runs as a command).
     fn run_app(&mut self, name: &str, file: &[u8], args: &str, own_files: bool) {
+        if apps::wants_window(file) {
+            // An app that draws: in a window of its own, and the shell goes on.
+            return match crate::desk::open_app(name, file.to_vec(), args, own_files) {
+                Ok(_) => println!("{name} in a new window (closing the window ends it)"),
+                Err(why) => error(&format!("{name}: {why}")),
+            };
+        }
         let piped = self.stdin.take();
         if let Err(why) = apps::run(name, file, args, piped, own_files) {
             error(&why);
@@ -3359,7 +3366,7 @@ impl Shell {
         for (name, about) in &names {
             println!("{name:<12} {about}");
         }
-        println!("An app runs in a sandbox: it can print, read what you type and keep files of its own, nothing else.");
+        println!("An app runs in a sandbox: it can print, read what you type, keep files of its own and draw in a window of its own, nothing else.");
         println!("NAME.wasm in {} is the command NAME; 'run FILE.wasm' runs one from anywhere.", apps::FOLDER);
     }
 
@@ -3639,7 +3646,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("cpu [start|test|auto on|off]", "the processor: name, how many, clock, features; start the others; measure; at boot or not (saved)"),
     ("sleep SECONDS", "wait (Ctrl+C ends it)"),
     ("run FILE [WORDS]", "the commands in FILE, line by line ($1..$9, $*: the WORDS); stops at the first that fails; FILE.wasm: an app"),
-    ("apps", "programs in the sandbox (WebAssembly): NAME.wasm in /apps is the command NAME; hello, primes, guess, mandel, todo come with the OS"),
+    ("apps", "programs in the sandbox (WebAssembly): NAME.wasm in /apps is the command NAME; hello, primes, guess, mandel, todo, life come with the OS"),
     ("terminal", "one more terminal window on the desktop, with a shell of its own"),
     ("desktop [on|off]", "graphical desktop: the terminal in a window (on by default; saved); 'desktop wallpaper FILE|none'; 'desktop tile on|off' tiles the windows (saved)"),
     ("slots", "A/B kernel slots: which one runs, last trial"),

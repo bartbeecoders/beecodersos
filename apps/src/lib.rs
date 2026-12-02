@@ -38,6 +38,8 @@ mod sys {
         pub fn file_read(name: *const u8, name_len: usize, buffer: *mut u8, size: usize) -> i32;
         pub fn file_write(name: *const u8, name_len: usize, data: *const u8, size: usize) -> i32;
         pub fn file_remove(name: *const u8, name_len: usize) -> i32;
+        pub fn show(pixels: *const u32, width: usize, height: usize) -> i32;
+        pub fn key(wait_ms: u32) -> i32;
     }
 }
 
@@ -95,6 +97,55 @@ pub fn write_file(name: &str, data: &[u8]) -> bool {
 
 pub fn remove_file(name: &str) -> bool {
     unsafe { sys::file_remove(name.as_ptr(), name.len()) == 0 }
+}
+
+/// Shows a picture in the app's window: `width` x `height` pixels of
+/// 0xRRGGBB, line by line, scaled to the window. An app that uses this
+/// runs in a window of its own (and cannot print). `false`: the window was
+/// closed, so the app should end.
+pub fn show(pixels: &[u32], width: usize, height: usize) -> bool {
+    pixels.len() >= width * height && unsafe { sys::show(pixels.as_ptr(), width, height) == 0 }
+}
+
+/// A key typed in the app's window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Key {
+    Char(char),
+    Enter,
+    Backspace,
+    Tab,
+    Escape,
+    Left,
+    Right,
+    Up,
+    Down,
+    /// Another key, by its code.
+    Other(u32),
+    /// Nothing was typed in that time.
+    None,
+    /// The window was closed: the app should end.
+    Closed,
+}
+
+/// Waits `wait_ms` at most for a key in the app's window. Between two
+/// pictures of something that moves, this is also the pause.
+pub fn key(wait_ms: u32) -> Key {
+    match unsafe { sys::key(wait_ms) } {
+        0 => Key::None,
+        10 => Key::Enter,
+        8 => Key::Backspace,
+        9 => Key::Tab,
+        27 => Key::Escape,
+        0x11_0001 => Key::Left,
+        0x11_0002 => Key::Right,
+        0x11_0003 => Key::Up,
+        0x11_0004 => Key::Down,
+        code if code < 0 => Key::Closed,
+        code => match char::from_u32(code as u32).filter(|c| !c.is_control()) {
+            Some(c) => Key::Char(c),
+            None => Key::Other(code as u32),
+        },
+    }
 }
 
 pub struct Out;

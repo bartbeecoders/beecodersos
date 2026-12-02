@@ -1,0 +1,6 @@
+# An app that draws, on a machine with a text screen: it says why not.
+@args display=text
+$ life
+~ ^life: .*(desktop|window|screen)
+$ hello
+Hello, world! I am an app in the sandbox.

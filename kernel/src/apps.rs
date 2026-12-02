@@ -14,6 +14,13 @@
 //!   bee.file_write(name, len, data, size)     write one (0: done, -1: refused)
 //!   bee.file_remove(name, len)                remove one
 //!
+//!   bee.show(pixels, width, height)           a picture in its window (0; -1: closed)
+//!   bee.key(wait_ms)                          a key typed in its window (0: none; -1: closed)
+//!
+//! An app that asks for `show` gets a window on the desktop and a thread of
+//! its own (`desk::open_app`); the shell goes on. Its picture is `width` x
+//! `height` pixels of 0xRRGGBB, scaled to the window whatever its size.
+//!
 //! An app's files are in a folder of its own, `/apps/data/NAME`: at most
 //! `MAX_FILES` of them, `MAX_DATA` each, with plain names (no folders, no
 //! `..`), and only for an app run as a command (`run FILE.wasm` gets none:
@@ -38,6 +45,7 @@ pub const BUILT_IN: &[(&str, &str, &[u8])] = &[
     ("guess", "guess the number it thinks of", include_bytes!("apps/guess.wasm")),
     ("mandel", "the Mandelbrot set in characters", include_bytes!("apps/mandel.wasm")),
     ("todo", "a list of things to do, kept on the disk", include_bytes!("apps/todo.wasm")),
+    ("life", "cells that live and die, in a window", include_bytes!("apps/life.wasm")),
 ];
 
 /// The folder whose `NAME.wasm` files are commands.
@@ -83,6 +91,34 @@ struct Os<'a> {
     pub line_start: bool,
     /// The folder with the app's own files, if it has one.
     folder: Option<String>,
+    /// Its window on the desktop, for an app that draws.
+    window: Option<usize>,
+}
+
+/// The largest picture an app may show, each way.
+pub const MAX_PICTURE: usize = 1024;
+
+/// A key as an app gets it from `bee.key`: a character is its code; these
+/// are the others (as in apps/src/lib.rs).
+pub fn key_code(key: Key) -> u32 {
+    match key {
+        Key::Char(c) => c as u32,
+        Key::Enter => 10,
+        Key::Backspace => 8,
+        Key::Tab => 9,
+        Key::Escape => 27,
+        Key::Delete => 127,
+        Key::Ctrl(c) => c as u32 & 0x1F,
+        Key::Left => 0x11_0001,
+        Key::Right => 0x11_0002,
+        Key::Up => 0x11_0003,
+        Key::Down => 0x11_0004,
+        Key::Home => 0x11_0005,
+        Key::End => 0x11_0006,
+        Key::PageUp => 0x11_0007,
+        Key::PageDown => 0x11_0008,
+        _ => 0,
+    }
 }
 
 /// May an app call one of its files this? A plain name: no folders.
@@ -116,6 +152,50 @@ impl Os<'_> {
         let name = bytes(memory, at, len.min(64))?;
         let name = core::str::from_utf8(name).ok().filter(|name| len <= 64 && valid_file_name(name));
         Ok(self.folder.as_ref().zip(name).map(|(folder, name)| format!("{folder}/{name}")))
+    }
+
+    /// Is the app's window still there, and wanted?
+    fn window_open(&self) -> bool {
+        self.window.is_some_and(console::pane_exists) && !thread::current_session().is_some_and(crate::session::is_closed)
+    }
+
+    /// `bee.show`: the picture in the app's memory goes to its window.
+    fn show(&self, memory: &mut [u8], at: u64, width: u64, height: u64) -> Result<Option<u64>, Trap> {
+        let (width, height) = (width as u32 as usize, height as u32 as usize);
+        let Some(window) = self.window.filter(|_| (1..=MAX_PICTURE).contains(&width) && (1..=MAX_PICTURE).contains(&height)) else {
+            return Ok(NO);
+        };
+        let raw = bytes(memory, at, (width * height * 4) as u64)?;
+        let mut pixels: Vec<u32> = Vec::new();
+        if pixels.try_reserve_exact(width * height).is_err() || !self.window_open() {
+            return Ok(NO);
+        }
+        pixels.extend(raw.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], 0])));
+        Ok(if console::pane_pixels(window, width, height, &pixels).is_some() { Some(0) } else { NO })
+    }
+
+    /// `bee.key`: the next key typed in the app's window, waiting for it
+    /// `wait_ms` at most (10 s at most).
+    fn key(&mut self, wait_ms: u64) -> Option<u64> {
+        if self.window.is_none() {
+            return NO;
+        }
+        let deadline = time::uptime_ms() + (wait_ms as u32 as u64).min(10_000);
+        loop {
+            if !self.window_open() {
+                return NO;
+            }
+            if input::pending() {
+                match key_code(input::read_key()) {
+                    0 => continue, // a key that means nothing to an app (the window was resized, a click)
+                    code => return Some(code as u64),
+                }
+            }
+            if time::uptime_ms() >= deadline {
+                return Some(0);
+            }
+            thread::pause(|| input::pending() || time::uptime_ms() >= deadline);
+        }
     }
 
     fn file_read(&self, memory: &mut [u8], path: &str, at: u64, size: u64) -> Result<Option<u64>, Trap> {
@@ -196,6 +276,11 @@ impl Host for Os<'_> {
         // (A program can declare these with fewer arguments than they take.)
         let arg = |i: usize| args.get(i).copied().unwrap_or(0);
         match name {
+            "show" => self.show(memory, arg(0), arg(1), arg(2)),
+            "key" => Ok(self.key(arg(0))),
+            // An app in a window has nowhere to print and nobody to ask.
+            "print" if self.window.is_some() => Ok(None),
+            "read_line" if self.window.is_some() => Ok(NO),
             "print" => {
                 let text = bytes(memory, arg(0), arg(1).min(MAX_PRINT as u64))?;
                 // Text only: an app does not get to send control codes to the screen.
@@ -242,6 +327,10 @@ impl Host for Os<'_> {
             self.last_yield = now;
             thread::yield_now();
         }
+        if self.window.is_some() {
+            // It runs until it ends or its window is closed; its keys wait for `bee.key`.
+            return self.window_open();
+        }
         if !self.keys {
             return now - self.started < MAX_UNATTENDED_MS;
         }
@@ -275,7 +364,12 @@ pub fn check(name: &str, file: &[u8]) -> Result<(), String> {
 }
 
 /// What an app may import from "bee".
-const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove"];
+const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove", "show", "key"];
+
+/// Does this app draw (so: does it run in a window of its own)?
+pub fn wants_window(file: &[u8]) -> bool {
+    file.len() <= MAX_FILE && Module::parse(file).is_ok_and(|m| m.imports().iter().any(|i| i.module == "bee" && i.name == "show"))
+}
 
 /// Puts an app in `/apps` as the command `name`, after checking that it
 /// is one. Gives what to tell whoever sent it.
@@ -297,6 +391,26 @@ pub fn install(storage: &mut crate::storage::Storage, name: &str, file: &[u8]) -
 /// is what a pipe feeds it. `own_files`: it is the command `name`, and has
 /// the folder that goes with it. `Err`: why it did not end well.
 pub fn run(name: &str, file: &[u8], args: &str, piped: Option<String>, own_files: bool) -> Result<(), String> {
+    run_with(name, file, args, piped, own_files, None)
+}
+
+/// The thread of an app's window (`desk::open_app`): runs it there. If it
+/// ends badly, the window says why until a key is pressed.
+pub fn run_in_window(window: usize, name: &str, file: &[u8], args: &str, own_files: bool) {
+    if let Err(why) = run_with(name, file, args, None, own_files, Some(window)) {
+        if console::pane_exists(window) && !thread::current_session().is_some_and(crate::session::is_closed) {
+            console::pane_write(window, &format!("\n {why}\n\n (any key closes this window)\n"));
+            loop {
+                match input::read_key() {
+                    Key::Resized => {}
+                    _ => break,
+                }
+            }
+        }
+    }
+}
+
+fn run_with(name: &str, file: &[u8], args: &str, piped: Option<String>, own_files: bool, window: Option<usize>) -> Result<(), String> {
     if file.len() > MAX_FILE {
         return Err(format!("{name}: an app is at most {} KiB", MAX_FILE >> 10));
     }
@@ -319,14 +433,16 @@ pub fn run(name: &str, file: &[u8], args: &str, piped: Option<String>, own_files
         last_yield: now,
         line_start: true,
         folder: (own_files && valid_name(name)).then(|| format!("{FOLDER}/data/{name}")),
+        window,
     };
     let result = instance.start(&mut os).and_then(|()| instance.invoke(main, &[], &mut os));
-    // Keys typed for the app that it never read are not for the shell.
-    if !os.line_start {
+    if !os.line_start && window.is_none() {
         crate::println!();
     }
     match result {
         Ok(_) | Err(Trap::Exit(0)) => Ok(()),
+        // Its window was closed: that is how such an app ends.
+        Err(Trap::Stopped) if window.is_some() => Ok(()),
         Err(Trap::Stopped) if !os.keys => Err(format!("{name}: stopped after {} seconds", MAX_UNATTENDED_MS / 1000)),
         Err(Trap::Stopped) => Err(format!("{name}: stopped")),
         Err(Trap::Exit(code)) => Err(format!("{name}: ended with code {code}")),

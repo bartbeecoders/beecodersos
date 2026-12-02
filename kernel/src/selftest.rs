@@ -1659,6 +1659,12 @@ fn apps_sandbox() -> TestResult {
     let (said, _) = crate::console::capture_end();
     check_eq!(said, "todo: the list could not be saved\n");
     check_eq!(result, Err(String::from("todo: ended with code 1")));
+    // Which apps get a window, and the keys they are told about.
+    check!(apps::wants_window(apps::built_in("life").unwrap_or(&[])) && !apps::wants_window(todo) && !apps::wants_window(b"junk"));
+    use crate::input::Key;
+    check_eq!(apps::key_code(Key::Char('q')), 'q' as u32);
+    check_eq!((apps::key_code(Key::Enter), apps::key_code(Key::Escape), apps::key_code(Key::Ctrl('q'))), (10, 27, 17));
+    check_eq!((apps::key_code(Key::Left), apps::key_code(Key::Resized), apps::key_code(Key::Click(1, 2))), (0x11_0001, 0, 0));
     check!(!apps::valid_name("../x") && !apps::valid_name("") && !apps::valid_name("a.b") && !apps::is_app(b"#!/bin/sh"));
     Ok(())
 }
