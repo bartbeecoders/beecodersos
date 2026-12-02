@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote desktop — BeeCodersOs</title>
+<meta name="description" content="How to see and use a BeeCodersOs machine from another computer: its remote desktop (VNC, for viewers such as Remmina, TigerVNC and macOS Screen Sharing) and its remote shell.">
+<meta name="theme-color" content="#0d0b07">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpolygon points='50,4 92,27 92,73 50,96 8,73 8,27' fill='%23f5b301'/%3E%3Cpolygon points='50,30 70,41 70,63 50,74 30,63 30,41' fill='%230d0b07'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=349">
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <a class="brand" href="index.html"><span class="logo" aria-hidden="true"></span>BeeCoders<b>Os</b></a>
+  <nav aria-label="Main">
+    <a href="index.html#features">Features</a>
+    <a href="index.html#progress">Progress</a>
+    <a href="commands.html">Commands</a>
+    <a class="gh" href="https://github.com/bartbeecoders/beecodersos">GitHub</a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="wrap commands guide">
+    <p class="kicker">Guide</p>
+    <h2>Use it from <em>another computer</em>.</h2>
+    <p class="sub">The screen, keyboard and mouse of a BeeCodersOs machine in a window on your own PC, or just a shell.
+      Both are off until you switch them on at the machine itself, and both ask for a password the OS makes up.</p>
+
+    <h3 id="rdp">First: it is VNC, not RDP</h3>
+    <p class="sub">The remote desktop speaks <b>VNC</b> (the RFB protocol), written for this OS like the rest. It does not
+      speak Microsoft's RDP, so Windows' own "Remote Desktop Connection" cannot connect. Programs that do both, such as
+      Remmina, work when you pick VNC as the protocol.</p>
+
+    <h3 id="on">1. Switch it on, at the machine</h3>
+    <pre class="code"><span class="p">bee:/$ </span>vnc on
+remote desktop (VNC) on, port 5900 (saved)
+password: <span class="m">4fqfqhgu</span>   (shown only now; 'vnc password' makes a new one)
+not encrypted: the screen and all that is typed can be seen on the network; use it on your own network only
+<span class="p">bee:/$ </span>net</pre>
+    <p class="sub">Write the password down: it is shown once. <code>net</code> shows the machine's address
+      (something like <code>192.168.0.40</code>), which the viewer needs.</p>
+    <dl class="cmds">
+      <div class="cmd"><dt><code>vnc on [PORT]</code></dt><dd>start it (port 5900 unless given); it is back after a restart</dd></div>
+      <div class="cmd"><dt><code>vnc off</code></dt><dd>stop it: the machine listens on that port no more, and a viewer is disconnected</dd></div>
+      <div class="cmd"><dt><code>vnc</code></dt><dd>is it on, on which port, how many logins and wrong passwords</dd></div>
+      <div class="cmd"><dt><code>vnc password</code></dt><dd>a new password; the old one stops working</dd></div>
+    </dl>
+    <p class="sub">These three changes work only on the machine's own keyboard: a remote session or the AI host can look,
+      never switch it on.</p>
+
+    <h3 id="connect">2. Connect from your computer</h3>
+    <dl class="cmds">
+      <div class="cmd"><dt>Linux</dt><dd><code>vncviewer 192.168.0.40</code> (TigerVNC), <code>gvncviewer 192.168.0.40</code>, or Remmina: new connection, protocol "Remmina VNC Plugin", server <code>192.168.0.40</code></dd></div>
+      <div class="cmd"><dt>macOS</dt><dd>Finder, Go, Connect to Server, <code>vnc://192.168.0.40</code> (Screen Sharing)</dd></div>
+      <div class="cmd"><dt>Windows</dt><dd>a VNC viewer such as TigerVNC or RealVNC Viewer, server <code>192.168.0.40</code>; not Remote Desktop Connection</dd></div>
+      <div class="cmd"><dt>Another port</dt><dd>after <code>vnc on 5901</code>: <code>192.168.0.40:5901</code> (or <code>192.168.0.40::5901</code> in TigerVNC)</dd></div>
+    </dl>
+    <p class="sub">Type the password when the viewer asks; there is no user name. If the viewer warns that the
+      connection is not encrypted, that is true: see below.</p>
+
+    <h3 id="use">3. Use it</h3>
+    <p class="sub">You see the screen as it is on the machine, and your mouse moves its pointer. What you type arrives as
+      on its own keyboard, so the desktop's shortcuts work too.</p>
+    <dl class="cmds">
+      <div class="cmd"><dt>Works</dt><dd>text, Control+letter, Alt+Tab, arrows, Super with Enter, space, letters and digits (launcher, workspaces, tiling), Shift+Page Up/Down to look back in a terminal</dd></div>
+      <div class="cmd"><dt>Does not</dt><dd>Super+Shift+digit (the viewer sends the shifted character instead), the clipboard, sound</dd></div>
+      <div class="cmd"><dt>Your own desktop</dt><dd>may keep the Super key for itself; most viewers have a "grab keyboard" or full-screen mode that passes it on</dd></div>
+    </dl>
+
+    <h3 id="shell">Only a shell: <code>remote</code></h3>
+    <p class="sub">When a command line is enough, there is a lighter way: a BeeShell of your own over the network, next to
+      the one on the console.</p>
+    <pre class="code"><span class="p">bee:/$ </span>remote on
+remote shell on, port 23 (saved)
+password: <span class="m">a8fj-zewx-dr6n</span>   (shown only now; 'remote password' makes a new one)
+not encrypted: the password and all that is typed can be read on the network; use it on your own network only</pre>
+    <pre class="code">telnet 192.168.0.40          <span class="d"># on your computer; then type the password</span></pre>
+    <p class="sub"><code>exit</code> or Ctrl+D ends it. <code>remote off</code>, <code>remote</code> and
+      <code>remote password</code> work as for <code>vnc</code>.</p>
+
+    <h3 id="limits">Good to know</h3>
+    <dl class="cmds">
+      <div class="cmd"><dt>Not encrypted</dt><dd>the screen, and all that is typed, cross the network as they are: for your own network, never the internet. The VNC password itself is not sent (the viewer answers a random challenge), the remote shell's is</dd></div>
+      <div class="cmd"><dt>One at a time</dt><dd>one viewer and one remote shell; a session without input ends after 30 minutes (viewer) or 10 (shell)</dd></div>
+      <div class="cmd"><dt>Guessing is slow</dt><dd>a 2 second pause after a wrong password, 30 seconds to log in</dd></div>
+      <div class="cmd"><dt>Visible</dt><dd>the machine's console reports logins and wrong passwords; addresses are never logged</dd></div>
+      <div class="cmd"><dt>How fast</dt><dd>the viewer gets the parts of the screen that changed, at most 20 times a second, in the colors it asks for</dd></div>
+      <div class="cmd"><dt>No connection?</dt><dd>check <code>vnc</code> (is it on?) and <code>net</code> (the address; both computers must be on the same network), and that the viewer uses VNC, not RDP</dd></div>
+    </dl>
+    <p class="sub">The details, and how it is tested, are in the
+      <a href="https://github.com/bartbeecoders/beecodersos#remote-desktop-vnc--in-qemu">README</a>. Sharing files with
+      the machine is another guide: <a href="fileserver.html">the file server</a>.</p>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <span class="brand small"><span class="logo" aria-hidden="true"></span>BeeCoders<b>Os</b></span>
+  <p>A <a href="https://beecoders.com">BeeCoders</a> project. Written with AI, reviewed by people.</p>
+  <a href="https://github.com/bartbeecoders/beecodersos">GitHub</a>
+</footer>
+
+</body>
+</html>
