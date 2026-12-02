@@ -1256,7 +1256,7 @@ do over the serial port. Plan: `Docs/beehive-network-plan.html`.
   a new kernel over the link (H4). On the HP the key is lost at every restart
   until BeeFS lives on a disk there (it runs from a RAM disk).
 
-## Phase 9 (first part): apps in a WebAssembly sandbox ✅ in QEMU
+## Phase 9 (first part): apps in a WebAssembly sandbox ✅ works on the HP
 
 Until now every command was part of the kernel: a new one meant a new
 kernel and a reboot, and a mistake in it could take the machine down. An
@@ -1316,7 +1316,9 @@ kernel and a reboot, and a mistake in it could take the machine down. An
 - **Next:** files under the app's own folder, drawing in a window, and the
   fast loop the roadmap asks for: `wish "a calculator"` → the AI writes the
   app on the host → it arrives in `/apps` over the beehive link.
-- Not yet tried on the HP (it was switched off when this was made).
+- **On the HP** (build 357): `primes 1000000` takes 540 ms, `primes 5000000`
+  2.8 s; `hello.wasm` uploaded through the file server and copied to
+  `/apps/greet.wasm` was the command `greet` at once.
 
 ## Accounts: `useradd`, `login`, `whoami` ✅ in QEMU
 
