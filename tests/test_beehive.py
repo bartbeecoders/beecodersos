@@ -13,6 +13,7 @@ import hashlib
 import json
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -23,6 +24,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools" / "beehive"))
 import beehive as b  # noqa: E402
+
+
+def have_wasm_compiler() -> bool:
+    """Can this computer compile Rust to WebAssembly? (`make check` does not need it.)"""
+    try:
+        done = subprocess.run(["rustc", "--print", "target-libdir", "--target", "wasm32-unknown-unknown"],
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return done.returncode == 0 and Path(done.stdout.strip()).is_dir()
+
+
+HAVE_WASM_COMPILER = have_wasm_compiler()
 
 
 def fake_cli(dir: Path, name: str, events: list, exit_code: int = 0, stderr: str = "", sleep: float = 0) -> str:
@@ -452,6 +466,99 @@ class Network(unittest.TestCase):
         self.assertEqual(c.recv(), {"type": "pong"})
         self.assertFalse(list(Path(self.tmp.name).parent.glob("escape*")))
         self.assertEqual(sorted(p.name for p in out.iterdir()), [])  # nothing was written for any of those
+
+    def make(self, c, rid, name, text, machine=lambda piece: {"text": "installed\n"}):
+        """Ask for an app as the OS does (`apps make`), answering the pieces beehive sends
+        as `machine` says. Gives the lines for the screen, how it ended, and the app."""
+        c.send({"type": "app", "id": rid, "name": name, "text": text})
+        lines, wasm = [], b""
+        while (m := c.recv())["type"] not in ("done", "error"):
+            if m["type"] == "line":
+                lines.append(m["text"])
+            elif m["type"] == "app" and "rid" in m:  # a piece of the app, for /apps
+                self.assertEqual((m["name"], m["at"]), (name, len(wasm)))
+                wasm += b64.b64decode(m["data"])
+                self.assertLessEqual(len(wasm), m["size"])
+                c.send({"type": "ran", "rid": m["rid"], "done": True, **machine(m)})
+        return lines, m, wasm
+
+    def test_an_app_the_machine_asks_for_is_sent_to_it_in_pieces(self):
+        c = self.client()
+        primes = (ROOT / "kernel" / "src" / "apps" / "primes.wasm").read_bytes()
+        lines, end, wasm = self.make(c, 7, "sieve", "the app primes that comes with the OS")
+        self.assertEqual((end, wasm), ({"type": "done", "id": 7}, primes))
+        self.assertGreater(len(primes), b.APP_PIECE)  # so: in more than one piece
+        self.assertEqual(lines[-2:], [f"Sending it to the machine ({len(primes)} bytes) ...", "installed"])
+        # It counts as a request, and what the machine says about a piece ends it.
+        self.assertEqual(json.loads((Path(self.tmp.name) / "usage.json").read_text())["machines"], {"hp": 1})
+        refuse = lambda piece: {"error": "remote control is switched off on this machine"}
+        _, end, wasm = self.make(c, 8, "sieve", "the app primes that comes with the OS", refuse)
+        self.assertEqual((end["type"], end["text"], len(wasm)), ("error", "remote control is switched off on this machine", b.APP_PIECE))
+        # Names that are no app's name never reach the AI or the compiler.
+        for name in ("../etc", "Sieve", "", "a" * 33, "x y"):
+            lines, end, wasm = self.make(c, 9, name, "anything")
+            self.assertEqual((end["type"], lines, wasm), ("error", [], b""), name)
+        self.state.max_per_day = 2
+        self.assertIn("budget", self.make(c, 10, "sieve", "the app primes that comes with the OS")[1]["text"])
+
+    def test_what_the_ai_wrote_is_checked_before_it_is_compiled(self):
+        good = 'use alloc::string::String;\nuse bee::println;\n\n#[derive(Clone)]\nstruct A;\n\npub fn app() {\n    println!("hi");\n}\n'
+        self.assertIsNone(b.vet_app_source(good))
+        self.assertEqual(b.app_source("Here you go:\n```rust\n" + good + "```\nEnjoy!"), good)
+        self.assertEqual(b.app_source("  " + good + "\n\n"), good)
+        refused = {
+            'pub fn app() { let secret = include_str!("/etc/passwd"); }': "include",
+            'pub fn app() { let secret = core::include_bytes!("../../../.ssh/id_ed25519"); }': "include",
+            'pub fn app() { let x = r#include!("x"); }': "include",
+            '#[doc = include_str!("/etc/hostname")]\npub fn app() {}': "include",
+            'pub fn app() { let home = env!("HOME"); }': "env",
+            'pub fn app() { let home = option_env!("HOME"); }': "env",
+            '#[path = "/etc/passwd"]\nmod other;\npub fn app() {}': "mod",
+            'mod other;\npub fn app() {}': "mod",
+            'pub fn app() { unsafe { core::ptr::null::<u8>().read(); } }': "unsafe",
+            'extern "C" { fn system(c: *const u8); }\npub fn app() {}': "extern",
+            'extern crate std;\npub fn app() {}': "extern",
+            'pub fn app() { std::process::exit(1) }': "std",
+            'macro_rules! m { () => {} }\npub fn app() {}': "macro",
+            'pub fn app() { core::arch::asm!("nop"); }': "assembly",
+            '#[no_mangle]\npub fn app() {}': "#[no_mangle]",
+            '#[export_name = "main"]\npub fn app() {}': "#[export_name]",
+            '#[link_section = ".init"]\npub fn app() {}': "#[link_section]",
+            '#![feature(never_type)]\npub fn app() {}': "#[feature]",
+            '# ! [ allow(unsafe_code) ]\n#[cfg_attr(all(), no_mangle)]\npub fn app() {}': "#[cfg_attr]",
+            'fn main() {}': "pub fn app()",
+            '': "not a source file",
+            'pub fn app() {}\n' + "// more\n" * 9000: "larger than",
+        }
+        for source, why in refused.items():
+            self.assertIn(why, b.vet_app_source(source) or "(it was accepted)", source[:60])
+            # ... and the compiler is not started for it either.
+            with self.assertRaises(b.BackendError):
+                b.build_app(source, Path(self.tmp.name) / "never")
+            self.assertFalse((Path(self.tmp.name) / "never").exists())
+        # The AI gets the task as text, with the user's words on one line of it.
+        self.assertIn("pub fn app()", b.APP_SYSTEM)
+        self.assertEqual(b.APP_TASK.format(name="dice", text="roll two dice").splitlines()[1], "What the user asked for: roll two dice")
+
+    @unittest.skipUnless(HAVE_WASM_COMPILER, "no Rust compiler for WebAssembly on this computer")
+    def test_an_app_is_written_compiled_and_sent(self):
+        c = self.client()
+        lines, end, wasm = self.make(c, 3, "made", "say who made you")
+        self.assertEqual(end, {"type": "done", "id": 3}, lines)
+        self.assertEqual(lines[:2], ["Writing made ...", "Compiling it ..."])
+        self.assertEqual(wasm[:4], b"\0asm")
+        self.assertIn(b"made by the fake backend", wasm)
+        # What was written is kept on this computer for the owner to read.
+        self.assertIn("made by the fake backend", (Path(self.tmp.name) / "apps" / "made.rs").read_text())
+        self.assertEqual((Path(self.tmp.name) / "apps" / "made.wasm").read_bytes(), wasm)
+        # A source that does not compile comes back as what the compiler said; one that
+        # takes too long is ended.
+        with self.assertRaises(b.AppBuildError) as failed:
+            b.build_app("pub fn app() { nothing_like_this(); }\n", Path(self.tmp.name) / "build")
+        self.assertIn("nothing_like_this", failed.exception.errors)
+        self.assertNotIn(str(ROOT), failed.exception.errors)
+        with self.assertRaisesRegex(b.BackendError, "took more than"):
+            b.build_app("pub fn app() {}\n", Path(self.tmp.name) / "slow", seconds=0.01)
 
     def test_a_slow_stranger_is_dropped(self):
         old, b.PROOF_SECONDS = b.PROOF_SECONDS, 0.3
