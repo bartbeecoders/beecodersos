@@ -1,0 +1,223 @@
+//! Apps: programs that run in the WebAssembly sandbox (roadmap phase 9).
+//!
+//! An app is a `.wasm` file. `NAME.wasm` in `/apps` is the command `NAME`;
+//! a few small ones are part of the kernel (`BUILT_IN`, made from `apps/` by
+//! `tools/build-apps.sh`). The interpreter is `beenet::wasm`; this file is
+//! the other half: what an app may ask the OS for. That is all it can do:
+//!
+//!   bee.print(text, len)            print text
+//!   bee.read_line(buffer, size)     a typed (or piped) line; -1: no more
+//!   bee.args(buffer, size)          the words after the command's name
+//!   bee.time_ms()                   milliseconds since the machine started
+//!   bee.exit(code)                  end now
+//!
+//! No files, no network, no hardware. An app has at most `MAX_PAGES` of
+//! memory; Ctrl+C stops it, and where nobody can press Ctrl+C (a command
+//! sent by beehive, a script from the AI) it gets `MAX_UNATTENDED_MS`.
+//! A broken app ends with a message; the kernel carries on.
+
+use crate::input::{self, Key};
+use crate::{console, thread, time};
+use alloc::collections::VecDeque;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use beenet::wasm::{Host, Instance, Limits, Module, Trap};
+
+/// The apps that come with the kernel: name, what it does, the program.
+pub const BUILT_IN: &[(&str, &str, &[u8])] = &[
+    ("hello", "says hello (the smallest app)", include_bytes!("apps/hello.wasm")),
+    ("primes", "the prime numbers up to N", include_bytes!("apps/primes.wasm")),
+    ("guess", "guess the number it thinks of", include_bytes!("apps/guess.wasm")),
+    ("mandel", "the Mandelbrot set in characters", include_bytes!("apps/mandel.wasm")),
+];
+
+/// The folder whose `NAME.wasm` files are commands.
+pub const FOLDER: &str = "/apps";
+/// The largest program file.
+pub const MAX_FILE: usize = 1 << 20;
+/// An app's memory: at most 8 MiB.
+const MAX_PAGES: u32 = 128;
+/// The most one `print` shows.
+const MAX_PRINT: usize = 64 * 1024;
+/// How long an app may run where nobody can stop it.
+const MAX_UNATTENDED_MS: u64 = 30_000;
+
+/// Is this a WebAssembly program (by its first bytes)?
+pub fn is_app(file: &[u8]) -> bool {
+    file.starts_with(b"\0asm")
+}
+
+/// May `name` be an app's command name? (So `/apps/NAME.wasm` is one file
+/// in that folder, whatever was typed.)
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 32 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+pub fn built_in(name: &str) -> Option<&'static [u8]> {
+    BUILT_IN.iter().find(|(n, _, _)| *n == name).map(|(_, _, file)| *file)
+}
+
+struct Os<'a> {
+    args: &'a str,
+    /// Lines piped into the app, instead of the keyboard.
+    piped: Option<VecDeque<String>>,
+    /// Keys typed while the app was busy, for its next `read_line`.
+    typed: VecDeque<Key>,
+    /// May this thread read the keyboard (so: can Ctrl+C stop the app)?
+    keys: bool,
+    started: u64,
+    last_yield: u64,
+    /// Was the last thing printed the end of a line?
+    pub line_start: bool,
+}
+
+/// The bytes `[at, at + len)` of the app's memory, if it has them.
+fn bytes(memory: &mut [u8], at: u64, len: u64) -> Result<&mut [u8], Trap> {
+    let (at, len) = (at as u32 as usize, len as u32 as usize);
+    at.checked_add(len).and_then(|end| memory.get_mut(at..end)).ok_or(Trap::OutOfBounds)
+}
+
+/// Copies `text` into the app's buffer (as much as fits); how much it was.
+fn give(memory: &mut [u8], at: u64, size: u64, text: &[u8]) -> Result<Option<u64>, Trap> {
+    let buffer = bytes(memory, at, size)?;
+    let n = text.len().min(buffer.len());
+    buffer[..n].copy_from_slice(&text[..n]);
+    Ok(Some(n as u64))
+}
+
+impl Os<'_> {
+    /// A line from the keyboard; `None`: Ctrl+D on an empty line.
+    fn type_line(&mut self) -> Result<Option<String>, Trap> {
+        if !self.keys {
+            return Ok(None);
+        }
+        console::flush();
+        // The line is shown as the shell shows the one it reads.
+        let mark = console::mark();
+        let mut line: Vec<char> = Vec::new();
+        loop {
+            let key = match self.typed.pop_front() {
+                Some(key) => key,
+                None => input::read_key(),
+            };
+            let old = line.len();
+            match key {
+                Key::Enter => {
+                    console::end_line(old, old);
+                    self.line_start = true;
+                    return Ok(Some(line.into_iter().collect()));
+                }
+                Key::Ctrl('c') => {
+                    console::end_line(old, old);
+                    self.line_start = true;
+                    return Err(Trap::Stopped);
+                }
+                Key::Ctrl('d') if line.is_empty() => return Ok(None),
+                Key::Backspace if !line.is_empty() => {
+                    line.pop();
+                }
+                Key::Char(c) if line.len() < 250 => line.push(c),
+                _ => continue,
+            }
+            console::redraw_line(&mark, &line, old, line.len(), old, true);
+        }
+    }
+}
+
+impl Host for Os<'_> {
+    fn call(&mut self, module: &str, name: &str, args: &[u64], memory: &mut [u8]) -> Result<Option<u64>, Trap> {
+        if module != "bee" {
+            return Err(Trap::Host("it asks for something this OS does not offer"));
+        }
+        // (A program can declare these with fewer arguments than they take.)
+        let arg = |i: usize| args.get(i).copied().unwrap_or(0);
+        match name {
+            "print" => {
+                let text = bytes(memory, arg(0), arg(1).min(MAX_PRINT as u64))?;
+                // Text only: an app does not get to send control codes to the screen.
+                for c in String::from_utf8_lossy(text).chars() {
+                    let shown = if c == '\n' || c == '\t' || !c.is_control() { c } else { '.' };
+                    crate::print!("{shown}");
+                    self.line_start = shown == '\n';
+                }
+                Ok(None)
+            }
+            "read_line" => {
+                let line = match &mut self.piped {
+                    Some(lines) => lines.pop_front(),
+                    None => self.type_line()?,
+                };
+                match line {
+                    Some(line) => give(memory, arg(0), arg(1), line.as_bytes()),
+                    None => Ok(Some(-1i32 as u32 as u64)),
+                }
+            }
+            "args" => give(memory, arg(0), arg(1), self.args.as_bytes()),
+            "time_ms" => Ok(Some(time::uptime_ms())),
+            "exit" => Err(Trap::Exit(arg(0) as i32)),
+            _ => Err(Trap::Host("it asks for something this OS does not offer")),
+        }
+    }
+
+    /// Every few thousand instructions: let the other threads run, and see
+    /// whether the app must stop.
+    fn tick(&mut self) -> bool {
+        let now = time::uptime_ms();
+        if now != self.last_yield {
+            self.last_yield = now;
+            thread::yield_now();
+        }
+        if !self.keys {
+            return now - self.started < MAX_UNATTENDED_MS;
+        }
+        while let Some(key) = input::poll_key() {
+            if matches!(key, Key::Ctrl('c')) {
+                return false;
+            }
+            if self.typed.len() < 256 {
+                self.typed.push_back(key);
+            }
+        }
+        true
+    }
+}
+
+/// Runs the app `file` (shown as `name` in messages) with `args`; `piped`
+/// is what a pipe feeds it. `Err`: why it did not end well.
+pub fn run(name: &str, file: &[u8], args: &str, piped: Option<String>) -> Result<(), String> {
+    if file.len() > MAX_FILE {
+        return Err(format!("{name}: an app is at most {} KiB", MAX_FILE >> 10));
+    }
+    let module = Module::parse(file).map_err(|trap| format!("{name}: {trap}"))?;
+    let Some(main) = module.export("main").or_else(|| module.export("_start")) else {
+        return Err(format!("{name}: not an app (it has no 'main')"));
+    };
+    if module.signature(main) != Some((0, 0)) {
+        return Err(format!("{name}: not an app (its 'main' takes or gives something)"));
+    }
+    let limits = Limits { pages: MAX_PAGES, ..Limits::default() };
+    let mut instance = Instance::new(&module, limits).map_err(|trap| format!("{name}: {trap}"))?;
+    let now = time::uptime_ms();
+    let mut os = Os {
+        args,
+        piped: piped.map(|text| text.lines().map(String::from).collect()),
+        typed: VecDeque::new(),
+        keys: thread::on_console() || thread::current_session().is_some(),
+        started: now,
+        last_yield: now,
+        line_start: true,
+    };
+    let result = instance.start(&mut os).and_then(|()| instance.invoke(main, &[], &mut os));
+    // Keys typed for the app that it never read are not for the shell.
+    if !os.line_start {
+        crate::println!();
+    }
+    match result {
+        Ok(_) | Err(Trap::Exit(0)) => Ok(()),
+        Err(Trap::Stopped) if !os.keys => Err(format!("{name}: stopped after {} seconds", MAX_UNATTENDED_MS / 1000)),
+        Err(Trap::Stopped) => Err(format!("{name}: stopped")),
+        Err(Trap::Exit(code)) => Err(format!("{name}: ended with code {code}")),
+        Err(trap) => Err(format!("{name}: stopped: {trap}")),
+    }
+}

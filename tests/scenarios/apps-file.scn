@@ -1,0 +1,30 @@
+# An app as a file: NAME.wasm in /apps is the command NAME, with no reboot.
+@net
+@http
+$ net dhcp
+~ ^address 10\.0\.2\.15/24 \(DHCP\)
+$ greet Maja
+~ greet: command not found
+$ mkdir /apps
+$ wget http://{http}/hello.wasm /apps/greet.wasm
+$ greet Maja
+Hello, Maja! I am an app in the sandbox.
+$ apps
+~ ^greet +/apps/greet\.wasm$
+~ ^hello +says hello
+# from anywhere, by its file
+$ cp /apps/greet.wasm /tmp.wasm
+$ run /tmp.wasm from a file
+Hello, from a file! I am an app in the sandbox.
+# an app in /apps comes before the one of the same name in the kernel
+$ echo not a program > /apps/hello.wasm
+$ hello
+hello: not a program this OS can run (no WebAssembly header)
+$ rm /apps/hello.wasm
+$ hello
+Hello, world! I am an app in the sandbox.
+$ rm /apps/greet.wasm
+$ greet Maja
+~ greet: command not found
+$ echo done
+done

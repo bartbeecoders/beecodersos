@@ -156,7 +156,7 @@ pub fn needs_admin(cmd: &str, args: &[&str]) -> bool {
 /// Who may change what is at `path` (an absolute, normalized path), once
 /// the machine has accounts: `None` if `user` may, otherwise who it belongs
 /// to. Ownership follows the folder: `/home/NAME` and everything in it
-/// belongs to NAME, `/system` to the admins, the rest is shared. Admins may
+/// belongs to NAME, `/system` and `/apps` to the admins, the rest is shared. Admins may
 /// change everything. Reading is open to all.
 pub fn owner_blocking(user: Option<&User>, admin: bool, path: &str) -> Option<String> {
     if admin {
@@ -164,7 +164,8 @@ pub fn owner_blocking(user: Option<&User>, admin: bool, path: &str) -> Option<St
     }
     let mut parts = path.split('/').filter(|p| !p.is_empty());
     match (parts.next(), parts.next()) {
-        (Some("system"), _) => Some(String::from("the admins")),
+        // `/apps`: what is put there becomes a command for everyone.
+        (Some("system" | "apps"), _) => Some(String::from("the admins")),
         (Some("home"), Some(name)) if user.is_none_or(|u| u.name != name) => Some(String::from(name)),
         // `/home` itself: making or removing someone's home is for admins.
         (Some("home"), None) => Some(String::from("the admins")),

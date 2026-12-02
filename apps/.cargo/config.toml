@@ -1,0 +1,6 @@
+[build]
+target = "wasm32-unknown-unknown"
+
+[target.wasm32-unknown-unknown]
+# A 64 KiB stack instead of 1 MiB: an app starts with 2 pages of memory, not 17.
+rustflags = ["-C", "link-arg=-zstack-size=65536"]
