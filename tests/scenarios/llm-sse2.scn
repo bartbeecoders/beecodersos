@@ -1,0 +1,17 @@
+# The language model with SSE2 arithmetic only (what a processor without
+# AVX2 gets), on a disk: the model file survives a restart.
+@disk
+@args llm=sse2
+$ llm test
+~ ^the engine works on this machine \(sse2 arithmetic, 1 processor in use\)$
+!~ avx2
+$ llm install tiny
+$ llm ask hello
+Hello! I am the tiny test model that comes with BeeCodersOs.
+@reboot
+$ llm
+~ ^engine: sse2 arithmetic
+~ ^  tiny +72\.4 KiB$
+$ llm ask hello again
+~ ^loaded tiny
+Hello! I am the tiny test model that comes with BeeCodersOs.

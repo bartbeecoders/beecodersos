@@ -1,0 +1,12 @@
+# The language model on four processors: every one of them has its SSE/AVX
+# registers switched on before its first piece of work, and all pieces
+# together give the reference's numbers.
+@cpus 4
+$ llm test
+!~ FAILED
+~ ^the engine works on this machine \((avx2|sse2) arithmetic, 4 processors in use\)$
+$ llm install tiny
+$ llm ask hello
+Hello! I am the tiny test model that comes with BeeCodersOs.
+$ cpu test
+~ same result

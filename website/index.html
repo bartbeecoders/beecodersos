@@ -167,6 +167,28 @@ clover
       <ul class="chips"><li>e1000</li><li>I217</li><li>DHCP</li><li>DNS</li><li>TCP</li><li>HTTP</li><li>TLS 1.3</li><li>NTP</li><li>TFTP</li></ul>
     </article>
 
+    <article class="card span2 shot-card reverse">
+      <div class="card-text">
+        <span class="tag">AI inside</span>
+        <h3>A language model of its own</h3>
+        <p><code>llm install</code> fetches a small language model from Hugging Face (SmolLM2, 138 MiB) over the
+          OS's own HTTPS and checks its checksum. <code>llm ask</code> then answers on the machine itself:
+          no server, no other computer, no network. The engine is written for this OS: it reads the model file,
+          cuts text into tokens, and runs the 30 layers of the transformer on all four processors. On the HP it
+          writes <b>113 tokens a second</b>. <code>llm chat</code> keeps a conversation going.</p>
+      </div>
+      <img src="img/llm.webp" width="628" height="524" loading="lazy" alt="A terminal on the HP: 'llm ask Why do bees make honey?' answered by the model at 113 tokens a second, then a haiku about an operating system, and 'llm' showing the loaded model.">
+    </article>
+
+    <article class="card">
+      <span class="tag">Assembly</span>
+      <h3>135 million multiplications per word</h3>
+      <p>The kernel is built without floating point, and a language model is nothing else. So the loops that do
+        the arithmetic are written by hand in assembly, 400 lines, for AVX2 and for plain SSE2. Checked against a
+        second implementation in numpy: the same scores to four decimals. In a virtual machine with four cores:</p>
+      <div class="bars" aria-hidden="true"><span class="w100">plain Rust · 1.4 s a token</span><span class="w25">assembly · 4 ms</span></div>
+    </article>
+
     <article class="card">
       <span class="tag">Storage</span>
       <h3>Its own file system</h3>
@@ -359,7 +381,7 @@ clover
   <h2>From the first instruction to the AI, written here.</h2>
   <div class="stack">
     <div class="layer l5"><b>beehive</b><span>on the host: AI bridge, backlog, deploys</span></div>
-    <div class="layer l4"><b>BeeShell &amp; desktop</b><span>89 commands, apps in a sandbox, accounts, windows, editor, browser, pictures</span></div>
+    <div class="layer l4"><b>BeeShell &amp; desktop</b><span>91 commands, a language model, apps in a sandbox, accounts, windows, editor, browser, pictures</span></div>
     <div class="layer l3"><b>beenet · BeeFS</b><span>network stack and file system, unit-tested on the host</span></div>
     <div class="layer l2"><b>Kernel</b><span>threads, SMP, drivers (SATA, e1000, xHCI USB, framebuffer, ACPI)</span></div>
     <div class="layer l1"><b>Boot</b><span>Limine, BIOS and UEFI, A/B slots</span></div>
@@ -382,6 +404,7 @@ clover
       <li class="done"><time>Nov 20</time><b>Windows as on Omarchy, and everyday tools</b><span>windows that resize, fold up, scroll and tile themselves, with Super keys, workspaces, a launcher on Super+Space and the shortcuts on Super+K (asked for by its user in the morning, all there by noon); terminals that keep 1000 lines to look back on; an editor that finds, undoes, cuts and pastes; a file manager that copies and moves; a shell with Tab completion, history by prefix, <code>find</code>, <code>du</code>, <code>sort</code> and <code>&gt; FILE</code> for every command; the Super keys over remote desktop; a picture viewer with a slideshow, kitchen timers, alarms and a calendar; and an event log that a busy script can no longer wipe</span></li>
       <li class="done"><time>Nov 21</time><b>Commands that work together</b><span>pipes: what one command prints is the next one's input, as in <code>ls | grep txt | sort</code> or <code>log 50 | grep error | wc</code>; <code>cat</code>, <code>head</code>, <code>tail</code>, <code>sort</code>, <code>wc</code> and <code>grep</code> read what is piped to them, and the last command may still write to a file; and scripts: <code>run FILE</code> runs a text file line by line, with <code>$1</code> for the words you add, and stops at the first command that fails; and a file server, asked for by its user that morning: <code>fileserver on</code> shares one folder with programs on the network, which read, write and delete files over a REST interface with a key, and by midday over the S3 protocol too: requests signed the way Amazon's clients sign them, checked against the examples in the AWS documentation, and tried with boto3 against the HP; links that open one file in a browser until they expire; a file system that holds files of a gigabyte where 8 MB was the limit, without touching what is already on a disk, and a file server that writes uploads to the disk as they arrive, checking every piece, so a 100 MB file is no trouble; a disk driver that moves many blocks per command, which made large files three times as fast; and uploads in parts and downloads in ranges, so S3 clients work with their own settings, copies and moves on the server included; and a page for browsers, built into the OS, to browse, upload and download with the key; and a rare freeze found and fixed (the timer's screen refresh asked for memory while the memory manager was busy)</span></li>
       <li class="done"><time>Dec 2</time><b>Apps in a sandbox</b><span>a WebAssembly interpreter of its own, so a program can be a file instead of a part of the kernel: <code>NAME.wasm</code> in <code>/apps</code> is the command <code>NAME</code>, with its own memory and nothing else within reach; four small apps written in Rust come along, and the first test run found a mistake in one of them; by the afternoon it ran on the HP, and apps arrive there from the developer's PC over the network, checked before they are kept; and an app got a folder of its own for files, which <code>todo</code> uses for its list; and a window of its own to draw in: <code>life</code>, cells that live and die in honey colors; and then the AI writes apps: <code>apps make NAME</code> and what it should do, and it is a command seconds later</span></li>
+      <li class="done"><time>Dec 2</time><b>A language model inside</b><span><code>llm</code>: a small language model (SmolLM2 from Hugging Face) that runs in the OS itself, with an engine written for it in Rust and assembly: the model file reader, the tokenizer, the transformer, and the arithmetic for AVX2 and SSE2 on every processor; 113 tokens a second on the HP, with no other machine involved</span></li>
       <li class="next"><time>Next</time><b>More for apps</b><span>the mouse and sound; windows drawn by apps the AI wrote; an offer to make the app when a command is missing</span></li>
       <li class="next"><time>Later</time><b>And then</b><span>private files, owners per file, paging</span></li>
     </ol>

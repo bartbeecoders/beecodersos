@@ -34,6 +34,7 @@ pub mod tls;
 pub mod png;
 pub mod gif;
 pub mod jpeg;
+pub mod llm;
 pub mod avi;
 pub mod uvc;
 pub mod wasm;

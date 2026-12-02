@@ -21,6 +21,7 @@ Current version: **0.0.3** (see [Versioning](#versioning)).
 | 7 | Improvement loop: signals → backlog → coding agent → review → ship | ✅ |
 | 8 | A/B kernel slots with automatic rollback | ✅ |
 | 9 | Apps in a WebAssembly sandbox (`apps`) ✅; written by the AI and delivered over the link | in progress |
+| LLM | A language model that runs inside the OS (`llm`): own engine in Rust and assembly, models from Hugging Face | ✅ |
 | N1 | Networking: PCI and the e1000 network card driver | ✅ |
 | N2 | Networking: ARP, IPv4, ICMP: `ping` | ✅ |
 | N3 | Networking: UDP, DHCP (automatic address), DNS (names) | ✅ |
@@ -177,6 +178,7 @@ tools/beehive/         beehive: host daemon for the AI bridge (Claude / local mo
 tools/beectl.py        run commands on a machine, see its screen, deploy a kernel (through beehive)
 tools/bee_report.py    report of what the OS recorded (crashes, missing commands, wishes)
 tools/evolve/          improvement loop: signals -> backlog -> coding agent -> review
+tools/llm/reference.py the language model once more, in numpy: what the OS's engine is checked against
 tools/bootdisk.py      A/B boot disk: FAT16 boot partition (Limine, two kernels) + BeeFS
 tools/deploy.py        deploy to the libvirt VM's spare slot, with a watchdog
 tools/usbstick.py      write the ISO to a USB stick, with checks against the wrong disk
@@ -196,6 +198,8 @@ kernel/
   src/crash.rs         crash reports saved to disk, shown on the next boot
   src/json.rs          minimal JSON (event log, crash reports, AI protocol)
   src/aibridge.rs      AI bridge: JSON lines to beehive on the host, on COM2 or over the network
+  src/llm.rs           the language model in the OS (`llm`): processors, model files, the conversation; engine: beenet/src/llm/
+  src/shell/llm_cmd.rs the `llm` command
   src/update.rs        `update`: fetch a kernel the host offers, put it on trial; automatic mode
   src/hivectl.rs       remote control through beehive: run commands, send the screen
   src/bootslots.rs     A/B kernel slots: arm the rollback, health check, report failed trials
@@ -374,7 +378,7 @@ they agree (`tab-complete.scn`).
 **Commands:** `help`, `whoami`, `users`, `useradd`, `userdel`, `passwd`, `login`, `logout`, `clear`, `echo`, `ls`, `cd`, `pwd`,
 `cat`, `head`, `tail`, `wc`, `grep`, `touch`, `mkdir`, `rm`, `mv`, `cp`, `tree`, `df`, `layout`, `history`,
 `mem`, `about`, `calc`, `date`, `timezone`, `uptime`, `log`, `wish`, `feedback`, `ask`, `explain`, `do`, `ai`,
-`slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
+`llm`, `slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
 
 **Text tools** (`kernel/src/textops.rs`, self-tested; `text-tools.scn`):
 `head` / `tail [-n N | -N] FILE` show the first or last lines (10 unless N
@@ -2217,6 +2221,144 @@ install medium needs about 160 MiB of memory; on QEMU's emulated IDE disk an
 install takes half a minute (SATA: two seconds); crash reports are still only
 saved on IDE disks (`crash.rs` is protected and looks there only). `install`
 does not run from an installed system: an upgrade needs a newer medium.
+
+## A language model inside the OS: `llm` ✅ works on the HP
+
+`ask` and `do` send the question to an AI on another machine (beehive, phase
+6). `llm` needs no other machine: a small language model runs in the kernel,
+on this machine's processors. The engine is written for this OS, in Rust and
+assembly (`beenet/src/llm/`); the model is a file from Hugging Face.
+
+```
+bee:/$ llm install
+fetching smol (138.1 MiB) from huggingface.co ...
+  10%
+  ...
+  100%
+checksum (SHA-256) as expected
+installed smol (138.1 MiB): llm ask QUESTION
+bee:/$ llm ask Why is the sky blue?
+loading smol (138.1 MiB) ...
+loaded smol: Smollm2 135M 8k Lc100K Mix1 Ep2 (looks back 2048 tokens; 245.4 MiB of memory) in 0.4 s
+The Earth's atmosphere scatters shorter wavelengths of light, such as blue and violet light,
+more than longer wavelengths like red and orange light. This scattering makes our sky appear blue.
+(41 tokens read at 372 a second, 59 written at 268 a second)
+bee:/$ llm chat
+talk to the model; an empty line or Ctrl+C ends it, 'new' starts a new conversation
+you> ...
+```
+
+    llm                   the engine (which arithmetic, how many processors), the models
+                          installed, the one that is loaded
+    llm list              the models `llm install NAME` knows where to get
+    llm install [NAME]    fetch a model into /data/llm (no name: smol)
+    llm install URL       fetch another GGUF file (see "Which models" below)
+    llm ask QUESTION      one question, one answer (Ctrl+C stops it); loads the model
+                          first if none is loaded
+    llm chat              a conversation: the model knows what was said before
+    llm load [NAME]       load a model now (with a name: it becomes the default,
+                          saved in /system/llm); llm unload frees its memory
+    llm remove NAME       delete a model file
+    llm test              check the engine on this machine (see "Tests" below)
+
+- **Which models.** `smol` is SmolLM2 135M Instruct (Hugging Face's own
+  small chat model, Apache 2.0; 138 MiB with 8-bit weights), `smol360` is
+  SmolLM2 360M Instruct (369 MiB: better answers, a third of the speed). Both
+  are small: they write fluent English and know common facts, and they are
+  often wrong, the small one more so; neither knows anything about this
+  machine. `llm install URL` takes any GGUF file of the "llama" family
+  (`general.architecture = llama`: SmolLM2, TinyLlama, Llama, ...) whose
+  weights are stored as Q8_0 or F32 and whose tokenizer is "gpt2"
+  (byte-pair encoding); anything else is refused when it is loaded, with the
+  reason. `tiny` is the test model that is part of the kernel (74 KiB, one
+  answer).
+- **Fetching** is `wget`'s code: HTTPS (TLS 1.3, phase N7) straight from
+  huggingface.co to the disk, to a `.part` file that only a complete
+  transfer replaces. For the models on the list the kernel knows the size
+  and the SHA-256 checksum of the file it was tried with; a file that
+  differs is not kept. The model needs a disk with room: the RAM disk of a
+  machine without one holds 4 MiB. (On QEMU's IDE disk writes are slow, a
+  minute per 40 MiB; on SATA the 138 MiB take 14 s, most of it the network.)
+- **The model file** (`beenet/src/llm/gguf.rs`) is GGUF, llama.cpp's format:
+  named settings (sizes, the tokenizer's 49,152 word pieces), then the
+  weights. The file is downloaded, so it is not trusted: every length is
+  checked against what is left of the file, and the tests cut and damage a
+  file at every byte.
+- **The tokenizer** (`tokenizer.rs`) turns text into the numbers the model
+  works with and back: byte-pair encoding as GPT-2 does it, with SmolLM's
+  rule that every digit stands alone. Its output is the same as Hugging
+  Face's own `tokenizers` library for 16 test texts (English, code, French,
+  emoji, Japanese). Marks like `<|im_end|>` are never made from typed text.
+- **The model** (`model.rs`) is a transformer run one token at a time:
+  30 layers for `smol`, each with attention over everything said so far
+  (keys and values of earlier tokens are kept in a cache, 46 KiB per token)
+  and a small network; positions by rotation (RoPE); then a score for each
+  of the 49,152 tokens, from which one is picked (the 40 best, the most
+  likely 90% of those, a little chance; repeats made less likely). The
+  conversation is in ChatML, as the models were trained.
+- **The weights stay in the file as they are**: 8-bit numbers in blocks of
+  32 with one scale each. The file is read into memory whole and the
+  arithmetic works on it there; only the scales are copied out.
+- **Floating point in a kernel without it.** The kernel is compiled for
+  integer registers only (no SSE), so that interrupts and thread switches
+  need not save the SSE/AVX registers; what little floating-point
+  arithmetic the kernel does is done by integer routines the compiler adds,
+  far too slow for this: one token of `smol` is 135 million
+  multiplications. So the loops that do them are written in assembly
+  (`beenet/src/llm/kernels.s`, 400 lines: weights times vector for 8-bit
+  and plain weights, softmax with its own e^x, the normalisation, SiLU, the
+  rotation), once for SSE2, which every 64-bit processor has, and the three
+  hot ones again for AVX2 with FMA. `llm` picks by CPUID. These loops are
+  the only code that touches the xmm/ymm registers, and they keep nothing
+  in them between calls: threads switch only where they ask to and
+  interrupt handlers are kernel code, so nothing needs saving.
+  `llm::prepare_processor` switches the registers on first (CR0, CR4,
+  XCR0), on every processor that takes part. The same loops exist in plain
+  Rust as the reference (`kernels.rs`); the boot flags `llm=sse2` and
+  `llm=plain` force the slower ones.
+- **All processors.** Every weights-times-vector is cut into pieces of
+  about 96,000 multiplications that `smp::run` hands to all processors;
+  from 48 tokens of conversation on, the heads of attention are spread out
+  too.
+- **Speed**, measured in QEMU with KVM on the development PC (4 virtual
+  processors, AVX2): `smol` writes about 270 tokens a second, `smol360`
+  about 100; with SSE2 on one processor `smol` writes 53; with the plain
+  Rust loops (`llm=plain`, all four processors) 0.7. On the HP (Core
+  i5-4590S, 4 cores, AVX2): `smol` 113 tokens a second, `smol360` 45;
+  loading takes 1.6 s and 4.3 s, fetching `smol` about a minute and a half.
+- **Memory.** The model's file plus an eighth (the scales) plus the cache:
+  245 MiB for `smol`, 573 MiB for `smol360` with a conversation of 2,048
+  tokens; with less memory free the cache is made shorter, and a model that
+  does not fit is refused before it is read. 48 MiB stay free for the rest
+  of the OS. The model stays loaded until `llm unload`.
+- **One conversation at a time.** While the model answers in one terminal,
+  another is told it is busy. `llm ask` starts a new conversation every
+  time; `llm chat` keeps one, and starts anew (saying so) when it has grown
+  longer than the model can look back. An answer is 512 tokens at most.
+- **`ai off` covers this model too**: with the AI switched off, `llm ask`
+  and `llm chat` refuse. Nothing of what is asked or answered is logged.
+- **Tests.** `tools/llm/reference.py` is a second implementation of the
+  model in numpy. For SmolLM2 135M its scores and the engine's differ by
+  0.00006 at most (of scores between -10 and 29), in all three kinds of
+  arithmetic. It also makes `beenet/src/llm/tiny.gguf`, a model file like
+  the real ones (same format, layers and arithmetic) but 64 numbers wide,
+  with random weights and a vocabulary built so that it always answers
+  "Hello! I am the tiny test model that comes with BeeCodersOs.", and
+  `tiny.golden`: the scores numpy computes for one prompt. `tiny::check`
+  compares the engine with those (and the answer), and is run by the unit
+  tests (`cd beenet && cargo test llm`: every loop in assembly against
+  plain Rust, the file reader with damaged files, the tokenizer, pieces on
+  several threads), by the kernel's self-tests, and by `llm test` on the
+  machine itself. Scenarios: `llm.scn` (install, ask, chat, the AI switch,
+  a file that is no model), `llm-processors.scn` (four processors),
+  `llm-sse2.scn` (SSE2 only, on a disk, across a restart).
+- **On the build machine**: `cd beenet && cargo run --release --example llm
+  -- MODEL.gguf QUESTION` runs the same engine under Linux, for trying a
+  model before installing it (`--logits`, `--tokens`: for comparing with
+  the reference).
+- **Not there yet**: other model families and number formats (Q4_K files
+  are half the size), a model that can use the OS's commands, the model as
+  a fallback for `ask` when beehive cannot be reached.
 
 ## Versioning
 

@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=366">
+<link rel="stylesheet" href="style.css?v=375">
 </head>
 <body>
 
@@ -30,7 +30,7 @@
   <section class="wrap commands">
     <p class="kicker">BeeShell</p>
     <h2>Every <em>command</em>.</h2>
-    <p class="sub">What <code>help</code> shows in BeeCodersOs build 366: 89 entries, taken from the
+    <p class="sub">What <code>help</code> shows in BeeCodersOs build 375: 91 entries, taken from the
       OS's own source (<code>COMMANDS</code> in <code>kernel/src/shell.rs</code>), so this page says what the OS says.
       Paths can be relative; <code>"quotes"</code> group words.</p>
     <dl class="cmds">
@@ -73,6 +73,8 @@
       <div class="cmd"><dt><code>ai control [on|off]</code></dt><dd>let the AI host run commands here and see the screen</dd></div>
       <div class="cmd"><dt><code>ai connect HOST NAME KEY</code></dt><dd>reach beehive over the network (ai disconnect: stop)</dd></div>
       <div class="cmd"><dt><code>ai [on|off]</code></dt><dd>AI bridge status; switch AI features on/off</dd></div>
+      <div class="cmd"><dt><code>llm ask QUESTION</code></dt><dd>ask the language model that runs inside this OS (llm chat: a conversation)</dd></div>
+      <div class="cmd"><dt><code>llm install [NAME]</code></dt><dd>fetch a model from huggingface.co (llm list: which; llm: status; llm test)</dd></div>
       <div class="cmd"><dt><code>selftest</code></dt><dd>run the kernel self-tests</dd></div>
       <div class="cmd"><dt><code>net</code></dt><dd>network status; net dhcp | static IP/PREFIX [GW] | dns ADDR | off</dd></div>
       <div class="cmd"><dt><code>ping [-c N] HOST</code></dt><dd>check that a machine answers</dd></div>

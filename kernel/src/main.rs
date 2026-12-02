@@ -64,6 +64,7 @@ mod interrupts;
 mod keyboard;
 mod launcher;
 mod layouts;
+mod llm;
 mod net;
 mod paging;
 mod pci;

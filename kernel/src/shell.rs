@@ -15,6 +15,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use beefs::{normalize, FileKind, FsError};
 
+mod llm_cmd;
+
 const LAYOUT_FILE: &str = "/system/keyboard";
 /// Lines "mode WIDTHxHEIGHT" and "font 1|2|auto" (`display mode`, `display font`).
 const DISPLAY_FILE: &str = "/system/display";
@@ -1363,6 +1365,7 @@ impl Shell {
             ("do", []) => error("usage: do TASK   (e.g. do make a folder photos with a file readme.txt in it)"),
             ("do", words) => self.do_task(&words.join(" ")),
             ("explain", []) => self.explain(),
+            ("llm", args) => self.llm(args),
             ("ai", []) => self.ai_status(),
             ("ai", [s @ ("on" | "off")]) => self.ai_switch(s),
             ("ai", ["connect", target, name, key]) => self.ai_connect(target, name, key),
@@ -3631,6 +3634,8 @@ const COMMANDS: &[(&str, &str)] = &[
     ("ai control [on|off]", "let the AI host run commands here and see the screen"),
     ("ai connect HOST NAME KEY", "reach beehive over the network (ai disconnect: stop)"),
     ("ai [on|off]", "AI bridge status; switch AI features on/off"),
+    ("llm ask QUESTION", "ask the language model that runs inside this OS (llm chat: a conversation)"),
+    ("llm install [NAME]", "fetch a model from huggingface.co (llm list: which; llm: status; llm test)"),
     ("selftest", "run the kernel self-tests"),
     ("net", "network status; net dhcp | static IP/PREFIX [GW] | dns ADDR | off"),
     ("ping [-c N] HOST", "check that a machine answers"),

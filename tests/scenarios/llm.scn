@@ -1,0 +1,90 @@
+# The language model inside the OS, with the tiny test model that is part of
+# the kernel (it has one answer; a real model is a 138 MiB download).
+$ llm
+~ ^engine: (avx2|sse2) arithmetic on 1 processor$
+no model is installed: 'llm install' fetches one (see llm list)
+$ llm ask hello
+no model is installed: 'llm install' fetches one (see llm list)
+$ llm unload
+no model is loaded
+
+# The engine checks itself against the reference's numbers.
+$ llm test
+~ ^plain  ok: the tiny model's scores are the reference's to within 0\.0000\d \(\d+ ms\)$
+~ ^sse2   ok: the tiny model's scores are the reference's to within 0\.0000\d \(\d+ ms\)$
+~ ^the engine works on this machine \((avx2|sse2) arithmetic, 1 processor in use\)$
+!~ FAILED
+
+$ llm list
+models that 'llm install NAME' fetches from huggingface.co:
+~ ^  smol +138\.1 MiB  SmolLM2 135M Instruct
+~ ^  smol360 +368\.5 MiB  SmolLM2 360M Instruct
+~ ^  tiny +72\.4 KiB  the test model that is part of this OS: it has one answer$
+$ llm install nothing
+llm install: no model nothing is known (see llm list)
+$ llm install http://10.0.2.2/page.html
+llm install: the address must be that of a .gguf file
+
+# Installing writes the model file; asking loads it.
+$ llm install tiny
+installed tiny (72.4 KiB): llm ask QUESTION
+$ ls /data/llm
+~ tiny\.gguf
+$ llm list
+~ ^  tiny +72\.4 KiB  .*\(installed\)$
+$ llm ask who are you?
+~ ^loaded tiny: BeeCodersOs tiny test model \(looks back 512 tokens; \d+\.\d KiB of memory\) in \d+\.\d s$
+Hello! I am the tiny test model that comes with BeeCodersOs.
+~ ^\(\d+ tokens read at [\d.]+ a second, 13 written at [\d.]+ a second\)$
+$ llm
+~ ^  tiny +72\.4 KiB  loaded: BeeCodersOs tiny test model \(looks back 512 tokens, \d+ in use; .* of memory\)$
+
+# Every question starts a new conversation; `llm chat` keeps one going.
+$ llm ask and what is 1 + 1?
+!~ loaded
+Hello! I am the tiny test model that comes with BeeCodersOs.
+$& llm chat
+> first question
+> second question
+> new
+> third question
+>^C
+$wait
+talk to the model; an empty line or Ctrl+C ends it, 'new' starts a new conversation
+Hello! I am the tiny test model that comes with BeeCodersOs.
+Hello! I am the tiny test model that comes with BeeCodersOs.
+(a new conversation)
+Hello! I am the tiny test model that comes with BeeCodersOs.
+!~ started a new one
+
+# The AI switch covers this model too.
+$ ai off
+$ llm ask hello
+AI is switched off ('ai on' to enable)
+$ ai on
+$ llm ask hello
+Hello! I am the tiny test model that comes with BeeCodersOs.
+
+# A file that is no model is refused, not run.
+$ echo this is not a model > /data/llm/broken.gguf
+$ llm load broken
+llm: /data/llm/broken.gguf: not a GGUF model file
+$ llm
+~ ^  broken
+!~ loaded
+$ llm load tiny
+~ ^loaded tiny
+$ cat /system/llm
+tiny
+$ llm unload
+~ ^unloaded tiny \(.* of memory free again\)$
+$ llm remove broken
+removed broken
+$ llm remove tiny
+removed tiny
+$ llm remove tiny
+llm remove: no model tiny is installed
+$ llm ask hello
+no model is installed: 'llm install' fetches one (see llm list)
+$ llm frobnicate
+usage: llm [list | install [NAME|URL] | remove NAME | load [NAME] | unload | ask QUESTION | chat | test]

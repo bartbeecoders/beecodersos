@@ -47,6 +47,9 @@ macro_rules! check_eq {
 }
 
 const TESTS: &[(&str, fn() -> TestResult)] = &[
+    ("llm: the tiny model computes what the reference does, in every kind of arithmetic", llm_engine),
+    ("llm: model names, addresses, and what a processor can do", llm_names),
+    ("llm: an answer's words stay whole at the edge of the terminal", llm_wrap),
     ("event log: repeated commands are folded", eventlog_repeats),
     ("windows: resized with the grip, in whole characters", wm_resize),
     ("timers: durations and what is left", timer_durations),
@@ -3930,3 +3933,82 @@ fn web_pictures() -> TestResult {
     Ok(())
 }
 
+
+fn llm_engine() -> TestResult {
+    use beenet::llm::Level;
+    let results = crate::llm::self_test();
+    // Plain Rust and SSE2 exist on every machine; AVX2 where the processor has it.
+    check!(results.len() >= 2);
+    check_eq!(results[0].0, Level::Plain);
+    check_eq!(results[1].0, Level::Sse2);
+    for (level, result, _) in results {
+        match result {
+            Ok(off) => check!(off < 0.001),
+            Err(why) => return Err(format!("{}: {why}", level.name())),
+        }
+    }
+    // The model file that is part of the kernel loads, and a damaged one does not.
+    let model = beenet::llm::tiny::load()?;
+    check_eq!(model.context(), 512);
+    check!(model.chats());
+    let cut = beenet::llm::tiny::MODEL[..5000].to_vec();
+    check!(beenet::llm::Model::load(cut.into(), 1 << 20, 512).is_err());
+    Ok(())
+}
+
+fn llm_names() -> TestResult {
+    use crate::llm::{level_of, name_from_url, offer, path, valid_name, CATALOG};
+    use beenet::llm::Level;
+    check!(valid_name("smol") && valid_name("smollm2-135m-instruct-q8_0") && valid_name("a.b"));
+    check!(!valid_name("") && !valid_name("../x") && !valid_name("a/b") && !valid_name("Smol") && !valid_name(".hidden") && !valid_name(&"x".repeat(41)));
+    check_eq!(path("smol"), "/data/llm/smol.gguf");
+    check_eq!(name_from_url("https://huggingface.co/a/b/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf?download=true").as_deref(), Some("smollm2-135m-instruct-q8_0"));
+    check_eq!(name_from_url("http://10.0.2.2/My Model (1).gguf").as_deref(), Some("my_model__1_"));
+    check_eq!(name_from_url("https://example.com/model.bin"), None);
+    check_eq!(name_from_url("https://example.com/.gguf"), None);
+    check_eq!(name_from_url("https://example.com/dir/"), None);
+    // Every model on offer has a name `llm install` takes, an HTTPS address and a checksum.
+    for o in CATALOG {
+        check!(valid_name(o.name) && o.url.starts_with("https://") && o.url.ends_with(".gguf") && o.sha256.len() == 64 && o.bytes > 0);
+        check!(offer(o.name).is_some());
+    }
+    check!(offer("tiny").is_none());
+    // AVX2 only with all of: XSAVE (26), AVX (28), FMA (12) in leaf 1, AVX2 (5) in leaf 7.
+    let all = 1 << 26 | 1 << 28 | 1 << 12;
+    check_eq!(level_of(all, 1 << 5), Level::Avx2);
+    check_eq!(level_of(all, 0), Level::Sse2);
+    for missing in [26, 28, 12] {
+        check_eq!(level_of(all & !(1 << missing), 1 << 5), Level::Sse2);
+    }
+    Ok(())
+}
+
+fn llm_wrap() -> TestResult {
+    let mut wrap = crate::llm::Wrap::new(20);
+    let mut shown = String::new();
+    for piece in ["The", " sky", " is", " blue", " because", " of", " scatter", "ing", ".", "\n", "\n", "Second", " line", "\twith a tab", " and a_word_longer_than_a_whole_line", " end"] {
+        shown.push_str(&wrap.piece(piece));
+    }
+    // "The sky is blue" is 15 wide: " because" would cross 20. A piece without
+    // a space in front never starts a line ("ing", "."); a long word is cut by
+    // the terminal, and the count goes on from where it left off (" end"
+    // lands at column 15 of the long word's second line: it fits).
+    check_eq!(shown, "The sky is blue\nbecause of scattering.\n\nSecond line with a tab\nand a_word_longer_than_a_whole_line end");
+    check!(!wrap.at_start());
+    check_eq!(wrap.piece("\n"), "\n");
+    check!(wrap.at_start());
+    // At the start of a line a space is kept: nothing to wrap.
+    check_eq!(wrap.piece(" indented"), " indented");
+    // Speeds: whole numbers from ten a second on.
+    check_eq!(crate::llm::per_second(113, 1000), "113");
+    check_eq!(crate::llm::per_second(74, 105_000), "0.7");
+    check_eq!(crate::llm::per_second(19, 2000), "9.5");
+    check_eq!(crate::llm::per_second(13, 0), "13000");
+    check_eq!(crate::llm::per_second(0, 500), "0.0");
+    // A terminal too narrow to be true counts as 20 wide.
+    let mut narrow = crate::llm::Wrap::new(0);
+    check_eq!(narrow.piece("0123456789"), "0123456789");
+    check_eq!(narrow.piece(" 0123456789"), "\n0123456789");
+    check_eq!(narrow.piece(" x"), " x");
+    Ok(())
+}
