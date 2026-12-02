@@ -6,10 +6,13 @@
 //! encrypted: what is on the screen and what is typed cross the network as
 //! they are, so it is for your own network only. What guards it, as for the
 //! remote shell (remote.rs):
-//!   * A password made up by the OS (8 characters: the most VNC allows),
-//!     kept in /system/vnc-password; checked with VNC Authentication, so it
-//!     never crosses the network itself.
-//!   * One viewer at a time; a pause after a wrong password; 30 s to log in.
+//!   * A PIN of four digits made up by the OS (easy to type; the viewer asks
+//!     for it as its "password"), kept in /system/vnc-password; checked with
+//!     VNC Authentication, so it never crosses the network itself.
+//!   * A PIN has only 10,000 values, so guessing is made slow: a pause after
+//!     a wrong one, and after 5 wrong ones in a row nobody gets in for ten
+//!     minutes (`lock_ms`).
+//!   * One viewer at a time; 30 s to log in.
 //!   * Switched on or off, or given a new password, only on the machine's
 //!     own console. Logins are counted; addresses are never logged.
 //!
@@ -29,10 +32,14 @@ use beenet::rfb::{self, ClientMessage, KeyName, Modifier, PixelFormat};
 pub const DEFAULT_PORT: u16 = 5900;
 const SETTING_FILE: &str = "/system/vnc";
 const PASSWORD_FILE: &str = "/system/vnc-password";
-/// Letters and digits that are hard to mix up (no 0/o, 1/l/i).
-const ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
-/// VNC Authentication uses the first 8 characters only.
+/// Digits in a new PIN.
+pub const PIN_DIGITS: usize = 4;
+/// VNC Authentication uses the first 8 characters only (a password saved
+/// by an older build has 8 and keeps working until a new PIN is made).
 const PASSWORD_CHARS: usize = 8;
+/// So many wrong PINs in a row close the door for `LOCK_MS`.
+pub const WRONG_BEFORE_LOCK: u32 = 5;
+pub const LOCK_MS: u64 = 10 * 60 * 1000;
 const LOGIN_TIMEOUT_MS: u64 = 30_000;
 const WRONG_DELAY_MS: u64 = 2_000;
 const IDLE_TIMEOUT_MS: u64 = 30 * 60 * 1000;
@@ -47,9 +54,28 @@ struct State {
     connected: bool,
     logins: u32,
     failures: u32,
+    /// Wrong PINs since the last right one (or the last lock).
+    wrong_in_a_row: u32,
+    /// No login before this time (uptime, ms).
+    locked_until: u64,
 }
 
-static STATE: Global<State> = Global::new(State { wanted: None, thread: None, connected: false, logins: 0, failures: 0 });
+static STATE: Global<State> = Global::new(State { wanted: None, thread: None, connected: false, logins: 0, failures: 0, wrong_in_a_row: 0, locked_until: 0 });
+
+/// How long the door stays closed after this many wrong PINs in a row
+/// (0: it stays open).
+pub fn lock_ms(wrong_in_a_row: u32) -> u64 {
+    if wrong_in_a_row >= WRONG_BEFORE_LOCK {
+        LOCK_MS
+    } else {
+        0
+    }
+}
+
+/// Minutes until a login is possible again (0: now), rounded up.
+pub fn locked_minutes() -> u64 {
+    STATE.get().locked_until.saturating_sub(time::uptime_ms()).div_ceil(60_000)
+}
 
 pub fn port() -> Option<u16> {
     STATE.get().wanted
@@ -61,21 +87,19 @@ pub fn counters() -> (u32, u32, bool) {
     (s.logins, s.failures, s.connected)
 }
 
+/// A PIN from a random number: four digits, each as likely as the others.
+pub fn pin_from(random: u64) -> String {
+    format!("{:0width$}", random % 10u64.pow(PIN_DIGITS as u32), width = PIN_DIGITS)
+}
+
 fn new_password() -> String {
-    let mut text = String::new();
-    while text.len() < PASSWORD_CHARS {
-        let value = ((rand::next_u64() ^ time::rdtsc().rotate_left(17)) >> 32) as usize % 32;
-        if value < ALPHABET.len() {
-            text.push(ALPHABET[value] as char);
-        }
-    }
-    text
+    pin_from((rand::next_u64() ^ time::rdtsc().rotate_left(17)) >> 16)
 }
 
 fn saved_password() -> Option<String> {
     let data = storage::handle()?.fs().read_file(PASSWORD_FILE).ok()?;
     let password = String::from(String::from_utf8_lossy(&data).trim());
-    (password.len() == PASSWORD_CHARS).then_some(password)
+    (PIN_DIGITS..=PASSWORD_CHARS).contains(&password.len()).then_some(password)
 }
 
 fn save(path: &str, text: &str) -> Result<(), String> {
@@ -85,10 +109,13 @@ fn save(path: &str, text: &str) -> Result<(), String> {
     fs.write_file(path, text.as_bytes()).map_err(|e| format!("can't save {path}: {e}"))
 }
 
-/// Make a new password and save it. Returned to be shown once.
+/// Make a new PIN and save it. Returned to be shown once. (Only the
+/// console can do this: it also opens a door that wrong PINs closed.)
 pub fn change_password() -> Result<String, String> {
     let password = new_password();
     save(PASSWORD_FILE, &format!("{password}\n"))?;
+    let s = STATE.get();
+    (s.wrong_in_a_row, s.locked_until) = (0, 0);
     Ok(password)
 }
 
@@ -237,13 +264,29 @@ fn handshake(link: &mut Link, port: u16) -> Option<u8> {
     }
     link.out.extend_from_slice(&challenge);
     let response = link.take(16, deadline, port)?;
-    if !rfb::auth_ok(&password, &challenge, &response) {
-        STATE.get().failures += 1;
+    // While the door is closed even the right PIN is refused: otherwise the
+    // answer would tell a guesser which one it is.
+    if locked_minutes() > 0 {
         thread::sleep_ms(WRONG_DELAY_MS);
-        rfb::security_result(false, minor, "wrong password", &mut link.out);
+        rfb::security_result(false, minor, "too many wrong PINs: try again later", &mut link.out);
         return None;
     }
-    STATE.get().logins += 1;
+    if !rfb::auth_ok(&password, &challenge, &response) {
+        let s = STATE.get();
+        s.failures += 1;
+        s.wrong_in_a_row += 1;
+        let lock = lock_ms(s.wrong_in_a_row);
+        if lock > 0 {
+            s.locked_until = time::uptime_ms() + lock;
+            s.wrong_in_a_row = 0;
+        }
+        thread::sleep_ms(WRONG_DELAY_MS);
+        rfb::security_result(false, minor, "wrong PIN", &mut link.out);
+        return None;
+    }
+    let s = STATE.get();
+    s.logins += 1;
+    s.wrong_in_a_row = 0;
     rfb::security_result(true, minor, "", &mut link.out);
     link.take(1, deadline, port)?; // ClientInit: shared or not, one viewer anyway
     let mut screen = Vec::new();

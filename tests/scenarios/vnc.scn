@@ -1,4 +1,4 @@
-# The remote desktop (VNC): off by default, a password made up by the OS,
+# The remote desktop (VNC): off by default, a PIN of four digits made up by the OS,
 # switched only on the console. The test reaches the OS's port 23, so the
 # server runs there; a connection is greeted in the RFB protocol (the full
 # protocol is tested in beenet/src/rfb.rs, a viewer on the HP).
@@ -13,18 +13,25 @@ remote desktop (VNC): off (vnc on [PORT] starts it)
 (no answer)
 $ vnc on 23
 remote desktop (VNC) on, port 23 (saved)
-~ ^password: [a-hjkmnp-z2-9]{8}   \(shown only now; 'vnc password' makes a new one\)$
+~ ^PIN: \d{4}   \(the viewer asks for it as the password; shown only now; 'vnc password' makes a new one\)$
+@capture pin ^PIN: (\d{4})
 ~ ^not encrypted: the screen and all that is typed can be seen on the network
 @remote
 RFB 003.008
 $ vnc
 remote desktop (VNC): on, connect a VNC viewer to 10.0.2.15::23
-since boot: 0 logins, 0 wrong passwords; no viewer is connected
+since boot: 0 logins, 0 wrong PINs; no viewer is connected
 $ cat /system/vnc
 on 23
+# The PIN shown is the one saved.
+$ grep {pin} /system/vnc-password
+~ \d{4}$
+!~ no match
 $ vnc password
-~ ^password: [a-hjkmnp-z2-9]{8}   \(shown only now
-# It comes back after a reboot, with the same password.
+~ ^PIN: \d{4}   \(the viewer asks for it as the password; shown only now
+# A password of 8 characters saved by an older build still counts: the
+# remote desktop comes back after a reboot.
+$ echo 4fqfqhgu > /system/vnc-password
 @reboot
 ~ \[vnc\]  remote desktop on port 23, not encrypted
 $ vnc off
