@@ -140,6 +140,14 @@ pub fn open_pictures() -> Result<usize, &'static str> {
     }
 }
 
+/// Open a window for an app that draws (`apps::wants_window`), and run it
+/// there in a thread of its own.
+pub fn open_app(name: &str, file: alloc::vec::Vec<u8>, args: &str, own_files: bool) -> Result<usize, &'static str> {
+    let (name, args) = (String::from(name), String::from(args));
+    let title = format!("App: {name}");
+    open(&title, "app", false, move |window| crate::apps::run_in_window(window, &name, &file, &args, own_files))
+}
+
 /// Open the system monitor in a window.
 pub fn open_monitor() -> Result<usize, &'static str> {
     open("Monitor", "monitor", false, crate::monitor::run)

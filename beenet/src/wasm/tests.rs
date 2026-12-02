@@ -184,6 +184,9 @@ struct TestHost {
     ticks: u32,
     /// Stop after this many ticks (0: never).
     budget: u32,
+    /// The pictures the app showed; its window "closes" after `close_after` of them.
+    frames: Vec<Vec<u32>>,
+    close_after: usize,
     /// The app's own files.
     files: std::collections::BTreeMap<String, Vec<u8>>,
 }
@@ -218,6 +221,13 @@ impl Host for TestHost {
             "time_ms" => Ok(Some(1234)),
             "exit" => Err(Trap::Exit(args[0] as i32)),
             "seven" => Ok(Some(7)),
+            "show" => {
+                let (width, height) = (args[1] as usize, all.get(2).copied().unwrap_or(0) as usize);
+                let raw = &memory[span(args[0] as u32 as u64, (width * height * 4) as u64, memory.len())?];
+                self.frames.push(raw.chunks_exact(4).map(|p| u32::from_le_bytes(p.try_into().unwrap())).collect());
+                Ok(Some(0))
+            }
+            "key" => Ok(Some(if self.frames.len() >= self.close_after { -1i32 as u32 as u64 } else { 0 })),
             "file_read" | "file_write" | "file_remove" => {
                 let file = String::from_utf8_lossy(&memory[span(args[0] as u32 as u64, args[1] as u32 as u64, memory.len())?]).into_owned();
                 let (at, size) = (all.get(2).copied().unwrap_or(0) as u32 as u64, all.get(3).copied().unwrap_or(0) as u32 as u64);
@@ -850,6 +860,47 @@ fn app_todo_keeps_its_list() {
     assert_eq!(list.as_deref(), Some("paint the hive\n"));
     assert_eq!(todo("sing").0, Err(Trap::Exit(2)));
     assert_eq!(todo("clear"), (Ok(vec![]), "The list is empty.\n".to_string(), None));
+}
+
+const LIFE: &[u8] = include_bytes!("../../../kernel/src/apps/life.wasm");
+
+/// An app that draws: the pictures it hands over are what the rules say.
+#[test]
+fn app_life_draws_what_the_rules_say() {
+    let cells = |frame: &[u32]| -> Vec<(usize, usize)> {
+        let mut alive = Vec::new();
+        for y in 0..80 {
+            for x in 0..128 {
+                if frame[y * 4 * 512 + x * 4] != 0x181408 {
+                    alive.push((x, y));
+                }
+            }
+        }
+        alive
+    };
+    let run = |args: &'static str, frames: usize| {
+        let mut host = TestHost { args, close_after: frames, ..Default::default() };
+        assert_eq!(call_with(LIFE, "main", &[], &mut host), Ok(vec![]));
+        assert_eq!(host.frames.len(), frames);
+        assert!(host.frames.iter().all(|f| f.len() == 512 * 320));
+        assert_eq!(host.out, "");
+        host.frames
+    };
+    // A glider is the same shape four steps later, one cell down and right.
+    let frames = run("glider", 9);
+    let start = cells(&frames[0]);
+    assert_eq!(start, [(11, 10), (12, 11), (10, 12), (11, 12), (12, 12)]);
+    let moved = |by: usize| start.iter().map(|&(x, y)| (x + by, y + by)).collect::<Vec<_>>();
+    assert_ne!(cells(&frames[1]), start);
+    assert_eq!(cells(&frames[4]), moved(1));
+    assert_eq!(cells(&frames[8]), moved(2));
+    // A block never changes, but its cells grow old (another color).
+    let frames = run("block", 6);
+    assert_eq!(cells(&frames[5]), [(10, 10), (11, 10), (10, 11), (11, 11)]);
+    assert_eq!((frames[0][40 * 512 + 40], frames[5][40 * 512 + 40]), (0xf5b301, 0x9a6a00));
+    // Without a pattern: a quarter of the cells, more or less, from the clock.
+    let alive = cells(&run("", 1)[0]).len();
+    assert!((2000..3200).contains(&alive), "{alive} cells");
 }
 
 #[test]

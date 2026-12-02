@@ -1267,6 +1267,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
     hello        says hello (the smallest app) (comes with the OS)
     mandel       the Mandelbrot set in characters (comes with the OS)
     primes       the prime numbers up to N (comes with the OS)
+    life         cells that live and die, in a window (comes with the OS)
     todo         a list of things to do, kept on the disk (comes with the OS)
     bee:/$ primes 1000000
     78498 prime numbers up to 1000000 (520 ms)
@@ -1276,7 +1277,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
 
 - **An app is a `.wasm` file** (WebAssembly). `NAME.wasm` in `/apps` is the
   command `NAME`, at once, with no reboot; `run FILE.wasm [WORDS]` runs one
-  from anywhere; removing an app is `rm`. Five small ones are part of the
+  from anywhere; removing an app is `rm`. Six small ones are part of the
   kernel (`kernel/src/apps/*.wasm`); a file of the same name in `/apps`
   comes first, the shell's own commands always come before both. Tab
   completes app names; pipes and `>` work as for any command (a pipe into
@@ -1317,7 +1318,21 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   `apps/src/bin/` is an app. `tools/build-apps.sh` compiles them (needs
   `rustup target add wasm32-unknown-unknown`; the kernel build and `make
   check` do not: the built files are in the repository). `hello` is 7 KB.
-- **Tests:** 27 host tests in `beenet/src/wasm/tests.rs` (programs written
+- **An app in a window** (fourth part): an app that asks for `bee.show`
+  gets a window on the desktop and a thread of its own, and the shell goes
+  on (`desk::open_app`). `bee.show(pixels, width, height)` hands over a
+  picture of 0xRRGGBB pixels (1024 x 1024 at most), which the OS scales to
+  the window whatever its size, on every processor; `bee.key(wait_ms)` gives
+  the next key typed in the window, and doubles as the pause between two
+  pictures. Closing the window ends the app. Such an app cannot print or
+  read lines. On a text screen it says "windows need the desktop". `life`
+  is the first: Conway's cells, honey-colored, darker as they grow old
+  (space pauses, `n` steps, `r` starts anew, `q` leaves; `life glider`).
+  Tests: the host runs `life glider` and checks that the pictures show the
+  glider one cell further every four steps; `apps-window.scn` looks at the
+  screen's pixels and ends it with `q`; `apps-window-text.scn`. On the HP
+  (build 365) it runs in a tiled window next to the terminal.
+- **Tests:** 28 host tests in `beenet/src/wasm/tests.rs` (programs written
   byte by byte for every kind of instruction and trap, the apps run and
   compared, `mandel` against the same sums done natively); the self-test
   `apps` runs them in the kernel; `apps.scn` (arguments, pipes, typed lines,
@@ -1332,7 +1347,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   It is the command NAME at once. Only where `ai control on` was typed at
   the machine itself; `ai off` stops it (`apps-remote.scn`). Tried on the
   HP with build 359: `mandel.wasm` sent as `fractal` ran a moment later.
-- **Next:** drawing in a window, and the
+- **Next:** the mouse and sound for apps, and the
   fast loop the roadmap asks for: `wish "a calculator"` → the AI writes the
   app on the host → it arrives in `/apps` this way.
 - **On the HP** (build 357): `primes 1000000` takes 540 ms, `primes 5000000`

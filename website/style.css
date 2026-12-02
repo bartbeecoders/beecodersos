@@ -323,6 +323,7 @@ main > section { padding-top: 110px; padding-bottom: 20px; }
 .card:hover::after { opacity: 1; }
 .card p { color: var(--muted); margin: 0; }
 .span2 { grid-column: span 2; }
+.card img.below { display: block; width: 100%; max-width: 474px; height: auto; margin: 20px auto 0; border-radius: 8px; }
 @media (max-width: 640px) { .span2 { grid-column: auto; } }
 
 .tag {
