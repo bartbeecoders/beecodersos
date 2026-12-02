@@ -908,7 +908,7 @@ def manage_machines(state: State, action: list[str]) -> int:
 
 
 UPDATE_CHUNK = 4608   # bytes of kernel per line: 6 KiB as text, within the OS's line limit and serial buffer
-CONTROL_KINDS = ("run", "screenshot", "keys")
+CONTROL_KINDS = ("run", "screenshot", "keys", "app")
 
 
 def offer_kernel(state: State, action: list[str], build: int | None) -> int:

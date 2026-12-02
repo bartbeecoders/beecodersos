@@ -439,6 +439,11 @@ class Network(unittest.TestCase):
         self.assertEqual(c.recv(), {"rid": "r4", "type": "keys", "keys": "ls{enter}"})
         c.send({"type": "ran", "rid": "r4", "text": "3 keys typed\n", "done": True})
         self.assertEqual([p.get("text") for p in answer("r4")], ["3 keys typed\n"])
+        # A piece of an app for the machine's /apps folder goes the same way.
+        ask("r5", "hp", type="app", name="greet", size=4, at=0, data="AGFzbQ==")
+        self.assertEqual(c.recv(), {"rid": "r5", "type": "app", "name": "greet", "size": 4, "at": 0, "data": "AGFzbQ=="})
+        c.send({"type": "ran", "rid": "r5", "text": "greet is installed\n", "done": True})
+        self.assertEqual([p.get("text") for p in answer("r5")], ["greet is installed\n"])
         # Requests that are not ours to send, and answers with a name that is no file name.
         ask("r3", "hp", type="shutdown-the-host")
         (inbox / "bad.json").write_text("{not json")
