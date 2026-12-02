@@ -1914,7 +1914,7 @@ impl Shell {
             (c, _) if is_command(c) => error(&format!("{c}: wrong arguments (see 'help')")),
             // Not a command of the shell: an app, from /apps or the kernel's own.
             (c, words) => match self.find_app(c) {
-                Some(file) => self.run_app(c, &file, &words.join(" ")),
+                Some(file) => self.run_app(c, &file, &words.join(" "), true),
                 None => self.not_found(c),
             },
         }
@@ -3286,7 +3286,7 @@ impl Shell {
         if file.ends_with(".wasm") && matches!(size, Ok(size) if size as usize <= apps::MAX_FILE) {
             let data = self.storage.fs().read_file(&path);
             if let Ok(data) = data.as_deref().map_err(|_| ()).and_then(|d| if apps::is_app(d) { Ok(d) } else { Err(()) }) {
-                return self.run_app(file, data, &words.join(" "));
+                return self.run_app(file, data, &words.join(" "), false);
             }
         }
         let Some(text) = self.read_text(file) else { return };
@@ -3329,10 +3329,11 @@ impl Shell {
     }
 
     /// Runs an app in the sandbox. No disk is in use meanwhile: the file is
-    /// in memory, and an app cannot reach the disk.
-    fn run_app(&mut self, name: &str, file: &[u8], args: &str) {
+    /// in memory, and the app reaches the disk only through `apps.rs`, for
+    /// the files in its own folder (`own_files`: it runs as a command).
+    fn run_app(&mut self, name: &str, file: &[u8], args: &str, own_files: bool) {
         let piped = self.stdin.take();
-        if let Err(why) = apps::run(name, file, args, piped) {
+        if let Err(why) = apps::run(name, file, args, piped, own_files) {
             error(&why);
         }
     }
@@ -3358,7 +3359,7 @@ impl Shell {
         for (name, about) in &names {
             println!("{name:<12} {about}");
         }
-        println!("An app runs in a sandbox: it can print and read what you type, nothing else.");
+        println!("An app runs in a sandbox: it can print, read what you type and keep files of its own, nothing else.");
         println!("NAME.wasm in {} is the command NAME; 'run FILE.wasm' runs one from anywhere.", apps::FOLDER);
     }
 
@@ -3638,7 +3639,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("cpu [start|test|auto on|off]", "the processor: name, how many, clock, features; start the others; measure; at boot or not (saved)"),
     ("sleep SECONDS", "wait (Ctrl+C ends it)"),
     ("run FILE [WORDS]", "the commands in FILE, line by line ($1..$9, $*: the WORDS); stops at the first that fails; FILE.wasm: an app"),
-    ("apps", "programs in the sandbox (WebAssembly): NAME.wasm in /apps is the command NAME; hello, primes, guess, mandel come with the OS"),
+    ("apps", "programs in the sandbox (WebAssembly): NAME.wasm in /apps is the command NAME; hello, primes, guess, mandel, todo come with the OS"),
     ("terminal", "one more terminal window on the desktop, with a shell of its own"),
     ("desktop [on|off]", "graphical desktop: the terminal in a window (on by default; saved); 'desktop wallpaper FILE|none'; 'desktop tile on|off' tiles the windows (saved)"),
     ("slots", "A/B kernel slots: which one runs, last trial"),

@@ -10,8 +10,15 @@
 //!   bee.args(buffer, size)          the words after the command's name
 //!   bee.time_ms()                   milliseconds since the machine started
 //!   bee.exit(code)                  end now
+//!   bee.file_read(name, len, buffer, size)    a file of its own: its size (-1: none)
+//!   bee.file_write(name, len, data, size)     write one (0: done, -1: refused)
+//!   bee.file_remove(name, len)                remove one
 //!
-//! No files, no network, no hardware. An app has at most `MAX_PAGES` of
+//! An app's files are in a folder of its own, `/apps/data/NAME`: at most
+//! `MAX_FILES` of them, `MAX_DATA` each, with plain names (no folders, no
+//! `..`), and only for an app run as a command (`run FILE.wasm` gets none:
+//! any file could call itself by another app's name). No other files, no
+//! network, no hardware. An app has at most `MAX_PAGES` of
 //! memory; Ctrl+C stops it, and where nobody can press Ctrl+C (a command
 //! sent by beehive, a script from the AI) it gets `MAX_UNATTENDED_MS`.
 //! A broken app ends with a message; the kernel carries on.
@@ -30,6 +37,7 @@ pub const BUILT_IN: &[(&str, &str, &[u8])] = &[
     ("primes", "the prime numbers up to N", include_bytes!("apps/primes.wasm")),
     ("guess", "guess the number it thinks of", include_bytes!("apps/guess.wasm")),
     ("mandel", "the Mandelbrot set in characters", include_bytes!("apps/mandel.wasm")),
+    ("todo", "a list of things to do, kept on the disk", include_bytes!("apps/todo.wasm")),
 ];
 
 /// The folder whose `NAME.wasm` files are commands.
@@ -40,6 +48,9 @@ pub const MAX_FILE: usize = 1 << 20;
 const MAX_PAGES: u32 = 128;
 /// The most one `print` shows.
 const MAX_PRINT: usize = 64 * 1024;
+/// An app's own files: how many, and how large each.
+pub const MAX_FILES: usize = 32;
+pub const MAX_DATA: usize = 1 << 20;
 /// How long an app may run where nobody can stop it.
 const MAX_UNATTENDED_MS: u64 = 30_000;
 
@@ -70,6 +81,16 @@ struct Os<'a> {
     last_yield: u64,
     /// Was the last thing printed the end of a line?
     pub line_start: bool,
+    /// The folder with the app's own files, if it has one.
+    folder: Option<String>,
+}
+
+/// May an app call one of its files this? A plain name: no folders.
+pub fn valid_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 48
+        && !name.starts_with('.')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 /// The bytes `[at, at + len)` of the app's memory, if it has them.
@@ -86,7 +107,49 @@ fn give(memory: &mut [u8], at: u64, size: u64, text: &[u8]) -> Result<Option<u64
     Ok(Some(n as u64))
 }
 
+const NO: Option<u64> = Some(-1i32 as u32 as u64);
+
 impl Os<'_> {
+    /// The path of the app's file whose name is in its memory; `None`: it
+    /// has no folder, or that is no name for a file.
+    fn file(&self, memory: &mut [u8], at: u64, len: u64) -> Result<Option<String>, Trap> {
+        let name = bytes(memory, at, len.min(64))?;
+        let name = core::str::from_utf8(name).ok().filter(|name| len <= 64 && valid_file_name(name));
+        Ok(self.folder.as_ref().zip(name).map(|(folder, name)| format!("{folder}/{name}")))
+    }
+
+    fn file_read(&self, memory: &mut [u8], path: &str, at: u64, size: u64) -> Result<Option<u64>, Trap> {
+        let buffer = bytes(memory, at, size)?;
+        let Some(mut storage) = crate::storage::handle() else { return Ok(NO) };
+        let mut fs = storage.fs();
+        let length = match fs.metadata(path) {
+            Ok(m) if m.kind == beefs::FileKind::File && m.size <= MAX_DATA as u64 => m.size as usize,
+            _ => return Ok(NO),
+        };
+        let n = length.min(buffer.len());
+        match fs.read_at(path, 0, &mut buffer[..n]) {
+            Ok(read) if read == n => Ok(Some(length as u64)),
+            _ => Ok(NO),
+        }
+    }
+
+    fn file_write(&self, memory: &mut [u8], path: &str, at: u64, size: u64) -> Result<Option<u64>, Trap> {
+        if size as u32 as usize > MAX_DATA {
+            return Ok(NO);
+        }
+        let data = bytes(memory, at, size)?;
+        let (Some(mut storage), Some(folder)) = (crate::storage::handle(), self.folder.as_ref()) else { return Ok(NO) };
+        let mut fs = storage.fs();
+        if fs.mkdir_all(folder).is_err() {
+            return Ok(NO);
+        }
+        // A new file only while there is room for one more.
+        if !fs.exists(path) && fs.read_dir(folder).map_or(true, |list| list.len() >= MAX_FILES) {
+            return Ok(NO);
+        }
+        Ok(if fs.write_file(path, data).is_ok() { Some(0) } else { NO })
+    }
+
     /// A line from the keyboard; `None`: Ctrl+D on an empty line.
     fn type_line(&mut self) -> Result<Option<String>, Trap> {
         if !self.keys {
@@ -156,6 +219,17 @@ impl Host for Os<'_> {
             "args" => give(memory, arg(0), arg(1), self.args.as_bytes()),
             "time_ms" => Ok(Some(time::uptime_ms())),
             "exit" => Err(Trap::Exit(arg(0) as i32)),
+            "file_read" | "file_write" | "file_remove" => {
+                let Some(path) = self.file(memory, arg(0), arg(1))? else { return Ok(NO) };
+                match name {
+                    "file_read" => self.file_read(memory, &path, arg(2), arg(3)),
+                    "file_write" => self.file_write(memory, &path, arg(2), arg(3)),
+                    _ => {
+                        let removed = crate::storage::handle().is_some_and(|mut storage| storage.fs().remove(&path).is_ok());
+                        Ok(if removed { Some(0) } else { NO })
+                    }
+                }
+            }
             _ => Err(Trap::Host("it asks for something this OS does not offer")),
         }
     }
@@ -201,7 +275,7 @@ pub fn check(name: &str, file: &[u8]) -> Result<(), String> {
 }
 
 /// What an app may import from "bee".
-const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit"];
+const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove"];
 
 /// Puts an app in `/apps` as the command `name`, after checking that it
 /// is one. Gives what to tell whoever sent it.
@@ -220,8 +294,9 @@ pub fn install(storage: &mut crate::storage::Storage, name: &str, file: &[u8]) -
 }
 
 /// Runs the app `file` (shown as `name` in messages) with `args`; `piped`
-/// is what a pipe feeds it. `Err`: why it did not end well.
-pub fn run(name: &str, file: &[u8], args: &str, piped: Option<String>) -> Result<(), String> {
+/// is what a pipe feeds it. `own_files`: it is the command `name`, and has
+/// the folder that goes with it. `Err`: why it did not end well.
+pub fn run(name: &str, file: &[u8], args: &str, piped: Option<String>, own_files: bool) -> Result<(), String> {
     if file.len() > MAX_FILE {
         return Err(format!("{name}: an app is at most {} KiB", MAX_FILE >> 10));
     }
@@ -243,6 +318,7 @@ pub fn run(name: &str, file: &[u8], args: &str, piped: Option<String>) -> Result
         started: now,
         last_yield: now,
         line_start: true,
+        folder: (own_files && valid_name(name)).then(|| format!("{FOLDER}/data/{name}")),
     };
     let result = instance.start(&mut os).and_then(|()| instance.invoke(main, &[], &mut os));
     // Keys typed for the app that it never read are not for the shell.

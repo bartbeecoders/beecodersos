@@ -1646,6 +1646,19 @@ fn apps_sandbox() -> TestResult {
     check_eq!(apps::check("empty", b"\0asm\x01\0\0\0"), Err(String::from("empty: not an app (it has no 'main' without arguments)")));
     let greedy = b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x02\x0a\x01\x03bee\x02rm\0\0\x03\x02\x01\0\x07\x08\x01\x04main\0\x01\x0a\x04\x01\x02\0\x0b";
     check_eq!(apps::check("greedy", greedy), Err(String::from("greedy: it asks for 'bee.rm', which this OS does not offer")));
+    // An app's files have plain names: nothing that leaves its folder.
+    check!(apps::valid_file_name("list.txt") && apps::valid_file_name("a-b_c.1"));
+    for name in ["", ".", "..", ".hidden", "a/b", "../x", "a\\b", "a b", "x\0"] {
+        check!(!apps::valid_file_name(name));
+    }
+    // Run from a file (not as a command) an app has no folder: `todo`
+    // cannot save, and so cannot read or change the real todo's list.
+    let todo = apps::built_in("todo").unwrap_or(&[]);
+    crate::console::capture_start();
+    let result = apps::run("todo", todo, "add spy", None, false);
+    let (said, _) = crate::console::capture_end();
+    check_eq!(said, "todo: the list could not be saved\n");
+    check_eq!(result, Err(String::from("todo: ended with code 1")));
     check!(!apps::valid_name("../x") && !apps::valid_name("") && !apps::valid_name("a.b") && !apps::is_app(b"#!/bin/sh"));
     Ok(())
 }

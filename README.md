@@ -1267,6 +1267,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
     hello        says hello (the smallest app) (comes with the OS)
     mandel       the Mandelbrot set in characters (comes with the OS)
     primes       the prime numbers up to N (comes with the OS)
+    todo         a list of things to do, kept on the disk (comes with the OS)
     bee:/$ primes 1000000
     78498 prime numbers up to 1000000 (520 ms)
     bee:/$ wget http://192.168.0.147:8000/greet.wasm /apps/greet.wasm
@@ -1275,7 +1276,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
 
 - **An app is a `.wasm` file** (WebAssembly). `NAME.wasm` in `/apps` is the
   command `NAME`, at once, with no reboot; `run FILE.wasm [WORDS]` runs one
-  from anywhere; removing an app is `rm`. Four small ones are part of the
+  from anywhere; removing an app is `rm`. Five small ones are part of the
   kernel (`kernel/src/apps/*.wasm`); a file of the same name in `/apps`
   comes first, the shell's own commands always come before both. Tab
   completes app names; pipes and `>` work as for any command (a pipe into
@@ -1288,10 +1289,19 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   and `sqrt` are done on the bits, exactly rounded (tested against the
   host's, 20 000 values each).
 - **What an app can do** is what `kernel/src/apps.rs` answers, nothing else:
-  `bee.print`, `bee.read_line`, `bee.args`, `bee.time_ms`, `bee.exit`. No
-  files, no network, no hardware, no other program's memory. Its own memory
-  is at most 8 MiB, a program file at most 1 MiB; what it prints is shown
-  as text (control codes become dots).
+  `bee.print`, `bee.read_line`, `bee.args`, `bee.time_ms`, `bee.exit`, and
+  its own files (below). No other files, no network, no hardware, no other
+  program's memory. Its own memory is at most 8 MiB, a program file at most
+  1 MiB; what it prints is shown as text (control codes become dots).
+- **An app's own files** (third part): `bee.file_read`, `bee.file_write`,
+  `bee.file_remove` reach the folder `/apps/data/NAME` and nothing else: 32
+  files at most, 1 MiB each, with plain names (letters, digits, `.`, `-`,
+  `_`; no folders, no `..`). Only an app run as the command NAME has that
+  folder; `run FILE.wasm` gets none, so a file cannot pass itself off as
+  another app to read its data. `todo` uses it: `todo add feed the bees`,
+  `todo`, `todo done 1`, `todo clear`; the list is still there after a
+  reboot (`apps-files.scn`). On the HP (build 362) the list survived a
+  deploy and restart.
 - **A broken or hostile app ends with a message**, the kernel carries on:
   every memory access, table call and stack use is checked while it runs,
   calls nest 2048 deep at most, and the file itself is untrusted (every
@@ -1307,8 +1317,8 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   `apps/src/bin/` is an app. `tools/build-apps.sh` compiles them (needs
   `rustup target add wasm32-unknown-unknown`; the kernel build and `make
   check` do not: the built files are in the repository). `hello` is 7 KB.
-- **Tests:** 26 host tests in `beenet/src/wasm/tests.rs` (programs written
-  byte by byte for every kind of instruction and trap, the four apps run and
+- **Tests:** 27 host tests in `beenet/src/wasm/tests.rs` (programs written
+  byte by byte for every kind of instruction and trap, the apps run and
   compared, `mandel` against the same sums done natively); the self-test
   `apps` runs them in the kernel; `apps.scn` (arguments, pipes, typed lines,
   Ctrl+D, Ctrl+C, a file that is no program), `apps-file.scn` (an app
@@ -1317,12 +1327,12 @@ kernel and a reboot, and a mistake in it could take the machine down. An
 - **Over the link** (second part): `tools/beectl.py app hp FILE.wasm
   [--name NAME]` on the host installs an app on a paired machine through
   beehive, in pieces of 4.6 KB; the machine checks it (`apps::install`: a
-  whole program with a `main`, asking only for the five functions above, a
+  whole program with a `main`, asking only for the functions above, a
   name that is no shell command and no path) and writes it to `/apps`.
   It is the command NAME at once. Only where `ai control on` was typed at
   the machine itself; `ai off` stops it (`apps-remote.scn`). Tried on the
   HP with build 359: `mandel.wasm` sent as `fractal` ran a moment later.
-- **Next:** files under the app's own folder, drawing in a window, and the
+- **Next:** drawing in a window, and the
   fast loop the roadmap asks for: `wish "a calculator"` → the AI writes the
   app on the host → it arrives in `/apps` this way.
 - **On the HP** (build 357): `primes 1000000` takes 540 ms, `primes 5000000`
