@@ -183,6 +183,42 @@ impl Host for Os<'_> {
     }
 }
 
+/// Is `file` an app this OS can run? `Err`: why not.
+pub fn check(name: &str, file: &[u8]) -> Result<(), String> {
+    if file.len() > MAX_FILE {
+        return Err(format!("{name}: an app is at most {} KiB", MAX_FILE >> 10));
+    }
+    let module = Module::parse(file).map_err(|trap| format!("{name}: {trap}"))?;
+    match module.export("main").or_else(|| module.export("_start")).map(|main| module.signature(main)) {
+        Some(Some((0, 0))) => {}
+        _ => return Err(format!("{name}: not an app (it has no 'main' without arguments)")),
+    }
+    // What it asks for must be something this OS offers.
+    match module.imports().iter().find(|i| i.module != "bee" || !OFFERED.contains(&i.name.as_str())) {
+        Some(import) => Err(format!("{name}: it asks for '{}.{}', which this OS does not offer", import.module, import.name)),
+        None => Ok(()),
+    }
+}
+
+/// What an app may import from "bee".
+const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit"];
+
+/// Puts an app in `/apps` as the command `name`, after checking that it
+/// is one. Gives what to tell whoever sent it.
+pub fn install(storage: &mut crate::storage::Storage, name: &str, file: &[u8]) -> Result<String, String> {
+    if !valid_name(name) {
+        return Err(String::from("an app's name is 1 to 32 letters, digits, - or _"));
+    }
+    if crate::shell::is_command(name) {
+        return Err(format!("{name} is a command of the shell itself: pick another name"));
+    }
+    check(name, file)?;
+    let path = format!("{FOLDER}/{name}.wasm");
+    let mut fs = storage.fs();
+    fs.mkdir_all(FOLDER).and_then(|()| fs.write_file(&path, file)).map_err(|e| format!("{path}: {e}"))?;
+    Ok(format!("{name} is installed ({} bytes): type {name} to run it, rm {path} to remove it", file.len()))
+}
+
 /// Runs the app `file` (shown as `name` in messages) with `args`; `piped`
 /// is what a pipe feeds it. `Err`: why it did not end well.
 pub fn run(name: &str, file: &[u8], args: &str, piped: Option<String>) -> Result<(), String> {

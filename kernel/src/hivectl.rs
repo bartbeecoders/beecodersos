@@ -14,6 +14,10 @@
 //!       (scale 0: the text on the screen)             {"type":"shot","rid":R,"data":base64}  (pieces)
 //!                                                     {"type":"shot","rid":R,"text":..} / {"done":true}
 //!   {"type":"keys","rid":R,"keys":TEXT}               {"type":"ran","rid":R,"text":..,"done":true}
+//!   {"type":"app","rid":R,"name":N,"size":S,          {"type":"ran","rid":R,"text":..,"done":true}
+//!    "at":OFFSET,"data":base64}
+//!       (an app for /apps, piece by piece from offset 0; the last piece
+//!        installs it, after `apps::install` has checked that it is one)
 //!
 //! Keys are typed into the window that has the focus, as if on the
 //! keyboard, but never into the console's own window: what only the
@@ -127,6 +131,8 @@ pub fn parse_keys(text: &str) -> Option<alloc::vec::Vec<Key>> {
 fn serve() {
     // The shell the commands run in, made when the first one arrives.
     let mut shell: Option<(u32, thread::ThreadId)> = None;
+    // An app on its way in: name, full size, what has arrived.
+    let mut upload: Option<(String, usize, alloc::vec::Vec<u8>)> = None;
     loop {
         let Some(request) = aibridge::take_request() else {
             let tick = time::uptime_ms();
@@ -145,9 +151,49 @@ fn serve() {
                 };
                 aibridge::send(&answer.bool("done", true).finish());
             }
+            Some("app") => {
+                let answer = match app_piece(&mut upload, &request) {
+                    Ok(text) => reply("ran", &rid).str("text", &text),
+                    Err(why) => {
+                        upload = None;
+                        reply("ran", &rid).str("error", &why)
+                    }
+                };
+                aibridge::send(&answer.bool("done", true).finish());
+            }
             _ => {}
         }
     }
+}
+
+/// One piece of an app sent by the host. The pieces must come in order;
+/// the one that completes the file installs it.
+fn app_piece(upload: &mut Option<(String, usize, alloc::vec::Vec<u8>)>, request: &Object) -> Result<String, String> {
+    use crate::apps;
+    let name = request.str("name").unwrap_or("");
+    let size = usize::try_from(request.num("size").unwrap_or(-1)).ok().filter(|&s| s > 0 && s <= apps::MAX_FILE);
+    let size = size.ok_or_else(|| alloc::format!("an app is at most {} KiB", apps::MAX_FILE >> 10))?;
+    let at = request.num("at").unwrap_or(-1);
+    let data = base64::decode(request.str("data").unwrap_or("")).ok_or("a piece that is not base64")?;
+    if at == 0 {
+        if !apps::valid_name(name) {
+            return Err(String::from("an app's name is 1 to 32 letters, digits, - or _"));
+        }
+        let mut room = alloc::vec::Vec::new();
+        room.try_reserve_exact(size).map_err(|_| "no memory for it on the machine")?;
+        *upload = Some((String::from(name), size, room));
+    }
+    let Some((its_name, its_size, bytes)) = upload else { return Err(String::from("a piece without a beginning")) };
+    if its_name != name || *its_size != size || at != bytes.len() as i64 || data.is_empty() || bytes.len() + data.len() > size {
+        return Err(String::from("a piece that does not follow the one before"));
+    }
+    bytes.extend_from_slice(&data);
+    if bytes.len() < size {
+        return Ok(alloc::format!("{} of {size} bytes\n", bytes.len()));
+    }
+    let (name, _, bytes) = upload.take().unwrap_or_default();
+    let mut storage = storage::handle().ok_or("no file system on the machine")?;
+    apps::install(&mut storage, &name, &bytes).map(|text| text + "\n")
 }
 
 fn reply(kind: &str, rid: &str) -> Obj {

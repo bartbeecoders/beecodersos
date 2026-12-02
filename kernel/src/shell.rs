@@ -3646,7 +3646,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("reboot, shutdown", "restart / power off"),
 ];
 
-fn is_command(c: &str) -> bool {
+pub fn is_command(c: &str) -> bool {
     const ALIASES: &[&str] = &[
         "cls", "dir", "type", "del", "rmdir", "move", "copy", "keyboard", "version", "halt", "poweroff", "pwd",
         "about", "reboot", "mem", "uptime",

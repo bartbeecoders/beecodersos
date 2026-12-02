@@ -1311,11 +1311,20 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   byte by byte for every kind of instruction and trap, the four apps run and
   compared, `mandel` against the same sums done natively); the self-test
   `apps` runs them in the kernel; `apps.scn` (arguments, pipes, typed lines,
-  Ctrl+D, Ctrl+C, a file that is no program) and `apps-file.scn` (an app
-  fetched with `wget` into `/apps` is a command; removed, it is gone).
+  Ctrl+D, Ctrl+C, a file that is no program), `apps-file.scn` (an app
+  fetched with `wget` into `/apps` is a command; removed, it is gone) and
+  `apps-remote.scn` (sent by the host over the link).
+- **Over the link** (second part): `tools/beectl.py app hp FILE.wasm
+  [--name NAME]` on the host installs an app on a paired machine through
+  beehive, in pieces of 4.6 KB; the machine checks it (`apps::install`: a
+  whole program with a `main`, asking only for the five functions above, a
+  name that is no shell command and no path) and writes it to `/apps`.
+  It is the command NAME at once. Only where `ai control on` was typed at
+  the machine itself; `ai off` stops it (`apps-remote.scn`). Tried on the
+  HP with build 359: `mandel.wasm` sent as `fractal` ran a moment later.
 - **Next:** files under the app's own folder, drawing in a window, and the
   fast loop the roadmap asks for: `wish "a calculator"` → the AI writes the
-  app on the host → it arrives in `/apps` over the beehive link.
+  app on the host → it arrives in `/apps` this way.
 - **On the HP** (build 357): `primes 1000000` takes 540 ms, `primes 5000000`
   2.8 s; `hello.wasm` uploaded through the file server and copied to
   `/apps/greet.wasm` was the command `greet` at once.

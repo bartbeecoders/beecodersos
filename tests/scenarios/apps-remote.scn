@@ -1,0 +1,35 @@
+# An app delivered over the link to beehive (tools/beectl.py app): it is a
+# command at once. Only where remote control is switched on.
+@ai
+@ctl app {machine} kernel/src/apps/hello.wasm --name greet
+~ remote control is switched off on this machine
+$ greet Maja
+~ greet: command not found
+$ ai control on
+~ ^remote control by the AI host on
+@ctl app {machine} kernel/src/apps/hello.wasm --name greet
+~ ^greet is installed \(\d+ bytes\): type greet to run it, rm /apps/greet\.wasm to remove it
+$ greet Maja
+Hello, Maja! I am an app in the sandbox.
+# in several pieces (10 KB), under its own name
+@ctl app {machine} kernel/src/apps/primes.wasm --name sieve
+~ ^sieve is installed
+$ sieve 20
+2 3 5 7 11 13 17 19
+~ ^8 prime numbers up to 20
+@ctl run {machine} "greet from afar"
+Hello, from afar! I am an app in the sandbox.
+# what is refused: a shell command's name, a name that is a path, no program
+@ctl app {machine} kernel/src/apps/hello.wasm --name ls
+~ ls is a command of the shell itself: pick another name
+@ctl app {machine} kernel/src/apps/hello.wasm --name ../boot
+~ an app's name is 1 to 32 letters, digits, - or _
+@ctl app {machine} README.md
+~ README.md is not a WebAssembly program
+$ ls /apps
+~ greet\.wasm
+~ sieve\.wasm
+!~ ls\.wasm|boot
+$ rm /apps/greet.wasm
+$ greet Maja
+~ greet: command not found

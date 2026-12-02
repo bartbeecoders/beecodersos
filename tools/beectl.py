@@ -17,6 +17,10 @@ through a running beehive (tools/beehive/beehive.py).
                                              {super+enter} {super+w} {super+f} {super+t} ({lbrace}: a {).
                                              The console's own window takes no keys from afar:
                                              open another one first (run MACHINE "terminal")
+    beectl.py app MACHINE FILE.wasm [--name NAME]
+                                             install an app (a WebAssembly program, see apps/ and
+                                             tools/build-apps.sh) on the machine: it becomes the
+                                             command NAME (default: the file's name) at once
     beectl.py deploy MACHINE [--kernel K] [--timeout 300]
                                              put the kernel on offer, have the machine fetch it
                                              and restart (`update`, `reboot`), and wait for its
@@ -41,6 +45,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+APP_MAX = 1 << 20   # as in the OS (kernel/src/apps.rs)
+APP_PIECE = 4608    # bytes of an app per request: 6 KiB as text, within the OS's line limit
 
 
 def request(state: Path, machine: str, kind: str, wait: float, **fields) -> list[dict]:
@@ -126,13 +132,14 @@ def deploy(state: Path, args) -> int:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("action", choices=["machines", "run", "screenshot", "text", "keys", "deploy"])
+    ap.add_argument("action", choices=["machines", "run", "screenshot", "text", "keys", "app", "deploy"])
     ap.add_argument("machine", nargs="?")
     ap.add_argument("argument", nargs="?", help="run: the command; keys: the text to type; screenshot: the file to write")
     ap.add_argument("--timeout", type=float, default=None, help="run: seconds the command may take (30); "
                     "deploy: seconds to wait for the machine's report (300)")
     ap.add_argument("--kernel", type=Path, default=ROOT / "build" / "beecoders.elf", help="deploy: the kernel to offer")
     ap.add_argument("--build", type=int, help="deploy: its build number (default: BUILD_NUMBER)")
+    ap.add_argument("--name", help="app: the command it becomes (default: the file's name without .wasm)")
     ap.add_argument("--scale", type=int, default=4, help="screenshot: take every N-th pixel (1 = all)")
     ap.add_argument("--state-dir", type=Path, default=Path.home() / ".local/state/beehive")
     args = ap.parse_args()
@@ -160,6 +167,23 @@ def main():
         sys.stdout.write("".join(p.get("text", "") for p in pieces))
         if any(p.get("timeout") for p in pieces):
             raise SystemExit(f"(the command did not finish within {args.timeout:.0f} s)")
+    elif args.action == "app":
+        if args.argument is None:
+            ap.error("which .wasm file?")
+        try:
+            data = Path(args.argument).read_bytes()
+        except OSError as e:
+            raise SystemExit(f"{args.argument}: {e.strerror}")
+        if data[:4] != b"\0asm":
+            raise SystemExit(f"{args.argument} is not a WebAssembly program")
+        if len(data) > APP_MAX:
+            raise SystemExit(f"{args.argument}: an app is at most {APP_MAX // 1024} KiB")
+        name = args.name or Path(args.argument).stem
+        pieces = []
+        for at in range(0, len(data), APP_PIECE):  # in pieces that fit a line of the link
+            piece = base64.b64encode(data[at:at + APP_PIECE]).decode()
+            pieces = request(state, args.machine, "app", args.timeout, name=name, size=len(data), at=at, data=piece)
+        sys.stdout.write("".join(p.get("text", "") for p in pieces))
     elif args.action == "keys":
         if args.argument is None:
             ap.error("which keys?")

@@ -1638,6 +1638,14 @@ fn apps_sandbox() -> TestResult {
         // Half a program is refused, not run.
         check!(Module::parse(&file[..file.len() / 2]).is_err());
     }
+    // What may be installed: a whole program with a `main`, asking only
+    // for what the OS offers.
+    let hello = apps::built_in("hello").unwrap_or(&[]);
+    check_eq!(apps::check("hello", hello), Ok(()));
+    check!(apps::check("half", &hello[..hello.len() / 2]).is_err());
+    check_eq!(apps::check("empty", b"\0asm\x01\0\0\0"), Err(String::from("empty: not an app (it has no 'main' without arguments)")));
+    let greedy = b"\0asm\x01\0\0\0\x01\x04\x01\x60\0\0\x02\x0a\x01\x03bee\x02rm\0\0\x03\x02\x01\0\x07\x08\x01\x04main\0\x01\x0a\x04\x01\x02\0\x0b";
+    check_eq!(apps::check("greedy", greedy), Err(String::from("greedy: it asks for 'bee.rm', which this OS does not offer")));
     check!(!apps::valid_name("../x") && !apps::valid_name("") && !apps::valid_name("a.b") && !apps::is_app(b"#!/bin/sh"));
     Ok(())
 }
