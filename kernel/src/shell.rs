@@ -8,7 +8,7 @@ use crate::vga::Color;
 use crate::aibridge::{self, Outcome};
 use crate::json::Obj;
 use crate::ring::Global;
-use crate::{allocator, bootslots, display, fileserver, hivectl, httpd, install, update, remote, session, console, crash, eventlog, keyboard, net, pci, power, selftest, textops, doplan, thread, time, users};
+use crate::{allocator, apps, bootslots, display, fileserver, hivectl, httpd, install, update, remote, session, console, crash, eventlog, keyboard, net, pci, power, selftest, textops, doplan, thread, time, users};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -1910,8 +1910,13 @@ impl Shell {
             ("exit" | "logout" | "quit", _) => {
                 println!("BeeShell is the system console; use 'shutdown' or 'reboot'.")
             }
+            ("apps", []) => self.list_apps(),
             (c, _) if is_command(c) => error(&format!("{c}: wrong arguments (see 'help')")),
-            (c, _) => self.not_found(c),
+            // Not a command of the shell: an app, from /apps or the kernel's own.
+            (c, words) => match self.find_app(c) {
+                Some(file) => self.run_app(c, &file, &words.join(" ")),
+                None => self.not_found(c),
+            },
         }
     }
 
@@ -3275,6 +3280,15 @@ impl Shell {
         if self.scripts >= MAX_DEPTH {
             return error(&format!("run: {file}: scripts run scripts {MAX_DEPTH} deep at most"));
         }
+        // A program for the sandbox runs there; anything else is a script.
+        let path = self.abs(file);
+        let size = self.storage.fs().metadata(&path).map(|m| m.size);
+        if file.ends_with(".wasm") && matches!(size, Ok(size) if size as usize <= apps::MAX_FILE) {
+            let data = self.storage.fs().read_file(&path);
+            if let Ok(data) = data.as_deref().map_err(|_| ()).and_then(|d| if apps::is_app(d) { Ok(d) } else { Err(()) }) {
+                return self.run_app(file, data, &words.join(" "));
+            }
+        }
         let Some(text) = self.read_text(file) else { return };
         if textops::is_binary(text.as_bytes()) {
             return error(&format!("run: {file} is not a text file"));
@@ -3296,6 +3310,56 @@ impl Shell {
             }
         }
         self.scripts -= 1;
+    }
+
+    /// The app behind the command `name`: `/apps/NAME.wasm`, or one of the
+    /// kernel's own. (A command of the shell itself always comes first.)
+    fn find_app(&mut self, name: &str) -> Option<Vec<u8>> {
+        if !apps::valid_name(name) {
+            return None;
+        }
+        let path = format!("{}/{name}.wasm", apps::FOLDER);
+        let mut fs = self.storage.fs();
+        if matches!(fs.metadata(&path), Ok(m) if m.kind == FileKind::File && m.size as usize <= apps::MAX_FILE) {
+            if let Ok(file) = fs.read_file(&path) {
+                return Some(file);
+            }
+        }
+        apps::built_in(name).map(Vec::from)
+    }
+
+    /// Runs an app in the sandbox. No disk is in use meanwhile: the file is
+    /// in memory, and an app cannot reach the disk.
+    fn run_app(&mut self, name: &str, file: &[u8], args: &str) {
+        let piped = self.stdin.take();
+        if let Err(why) = apps::run(name, file, args, piped) {
+            error(&why);
+        }
+    }
+
+    /// `apps`: what there is to run.
+    fn list_apps(&mut self) {
+        let mut names: Vec<(String, String)> = Vec::new();
+        let entries = self.storage.fs().read_dir(apps::FOLDER).unwrap_or_default();
+        for entry in entries {
+            match entry.name.strip_suffix(".wasm") {
+                Some(name) if apps::valid_name(name) && !is_command(name) => {
+                    names.push((String::from(name), format!("{}/{}", apps::FOLDER, entry.name)));
+                }
+                _ => {}
+            }
+        }
+        for (name, about, _) in apps::BUILT_IN {
+            if !names.iter().any(|(n, _)| n == name) {
+                names.push((String::from(*name), format!("{about} (comes with the OS)")));
+            }
+        }
+        names.sort();
+        for (name, about) in &names {
+            println!("{name:<12} {about}");
+        }
+        println!("An app runs in a sandbox: it can print and read what you type, nothing else.");
+        println!("NAME.wasm in {} is the command NAME; 'run FILE.wasm' runs one from anywhere.", apps::FOLDER);
     }
 
     /// `a | b | c`: every command but the last prints into the next one
@@ -3573,7 +3637,8 @@ const COMMANDS: &[(&str, &str)] = &[
     ("files [FOLDER]", "file manager in a window: browse, open in the editor, new folder, rename, delete"),
     ("cpu [start|test|auto on|off]", "the processor: name, how many, clock, features; start the others; measure; at boot or not (saved)"),
     ("sleep SECONDS", "wait (Ctrl+C ends it)"),
-    ("run FILE [WORDS]", "the commands in FILE, line by line ($1..$9, $*: the WORDS); stops at the first that fails"),
+    ("run FILE [WORDS]", "the commands in FILE, line by line ($1..$9, $*: the WORDS); stops at the first that fails; FILE.wasm: an app"),
+    ("apps", "programs in the sandbox (WebAssembly): NAME.wasm in /apps is the command NAME; hello, primes, guess, mandel come with the OS"),
     ("terminal", "one more terminal window on the desktop, with a shell of its own"),
     ("desktop [on|off]", "graphical desktop: the terminal in a window (on by default; saved); 'desktop wallpaper FILE|none'; 'desktop tile on|off' tiles the windows (saved)"),
     ("slots", "A/B kernel slots: which one runs, last trial"),
@@ -3913,6 +3978,12 @@ fn completions(storage: &mut Storage, cwd: &str, word: &str, first: bool) -> Vec
             .filter(|name| !name.is_empty() && name.starts_with(word))
             .map(String::from)
             .collect();
+        // Apps are commands too.
+        names.extend(apps::BUILT_IN.iter().map(|(name, _, _)| String::from(*name)));
+        if let Ok(entries) = storage.fs().read_dir(apps::FOLDER) {
+            names.extend(entries.iter().take(200).filter_map(|e| e.name.strip_suffix(".wasm")).map(String::from));
+        }
+        names.retain(|name| name.starts_with(word));
         names.sort();
         names.dedup();
         return names;

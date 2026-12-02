@@ -36,6 +36,7 @@ pub mod gif;
 pub mod jpeg;
 pub mod avi;
 pub mod uvc;
+pub mod wasm;
 pub mod motion;
 pub mod http;
 pub mod fileserver;

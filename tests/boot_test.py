@@ -651,6 +651,8 @@ class FakeHttp:
         "/big": ("200 OK", [], BIG),
         "/empty": ("204 No Content", [], b""),
         "/binary": ("200 OK", [], bytes(range(256))),
+        # An app for the sandbox (apps-file.scn): the kernel's own `hello`, as a file.
+        "/hello.wasm": ("200 OK", [], (ROOT / "kernel/src/apps/hello.wasm").read_bytes()),
     }
 
     def __init__(self):

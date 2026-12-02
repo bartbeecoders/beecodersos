@@ -11,6 +11,7 @@ extern crate alloc;
 
 mod acpi;
 mod ahci;
+mod apps;
 mod aibridge;
 mod allocator;
 mod ata;

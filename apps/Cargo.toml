@@ -1,0 +1,14 @@
+[package]
+name = "bee"
+version = "0.1.0"
+edition = "2021"
+description = "BeeCodersOs apps: programs that run in the OS's WebAssembly sandbox"
+
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+codegen-units = 1

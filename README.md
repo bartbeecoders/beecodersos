@@ -20,7 +20,7 @@ Current version: **0.0.3** (see [Versioning](#versioning)).
 | 6 | AI bridge: `ask` / `explain` through beehive on the host | ✅ |
 | 7 | Improvement loop: signals → backlog → coding agent → review → ship | ✅ |
 | 8 | A/B kernel slots with automatic rollback | ✅ |
-| 9 | AI-written apps in a WebAssembly sandbox | planned |
+| 9 | Apps in a WebAssembly sandbox (`apps`) ✅; written by the AI and delivered over the link | in progress |
 | N1 | Networking: PCI and the e1000 network card driver | ✅ |
 | N2 | Networking: ARP, IPv4, ICMP: `ping` | ✅ |
 | N3 | Networking: UDP, DHCP (automatic address), DNS (names) | ✅ |
@@ -214,6 +214,8 @@ kernel/
   src/fileserver.rs    file server: one folder over the network, with a key (off by default)
   src/remote.rs        remote shell with a password, Telnet style (off by default)
   src/session.rs       console sessions: a shell that is not on the real screen and keyboard
+  src/apps.rs          apps in the WebAssembly sandbox: what an app may ask the OS for (`apps`)
+  src/apps/*.wasm      the apps that come with the kernel (built from apps/ by tools/build-apps.sh)
   src/rand.rs          random numbers (RDRAND, or a seeded generator)
   src/allocator.rs     kernel heap in free RAM from the Multiboot memory map
   src/console.rs       print!/println! to the screen + serial, line redraw helpers
@@ -372,7 +374,7 @@ they agree (`tab-complete.scn`).
 **Commands:** `help`, `whoami`, `users`, `useradd`, `userdel`, `passwd`, `login`, `logout`, `clear`, `echo`, `ls`, `cd`, `pwd`,
 `cat`, `head`, `tail`, `wc`, `grep`, `touch`, `mkdir`, `rm`, `mv`, `cp`, `tree`, `df`, `layout`, `history`,
 `mem`, `about`, `calc`, `date`, `timezone`, `uptime`, `log`, `wish`, `feedback`, `ask`, `explain`, `do`, `ai`,
-`slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `cpu`, `monitor`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
+`slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
 
 **Text tools** (`kernel/src/textops.rs`, self-tested; `text-tools.scn`):
 `head` / `tail [-n N | -N] FILE` show the first or last lines (10 unless N
@@ -1253,6 +1255,68 @@ do over the serial port. Plan: `Docs/beehive-network-plan.html`.
 - **Not done:** the link's state on the status page (that page is protected);
   a new kernel over the link (H4). On the HP the key is lost at every restart
   until BeeFS lives on a disk there (it runs from a RAM disk).
+
+## Phase 9 (first part): apps in a WebAssembly sandbox ✅ in QEMU
+
+Until now every command was part of the kernel: a new one meant a new
+kernel and a reboot, and a mistake in it could take the machine down. An
+**app** is a program that runs inside the kernel but cannot reach it.
+
+    bee:/$ apps
+    guess        guess the number it thinks of (comes with the OS)
+    hello        says hello (the smallest app) (comes with the OS)
+    mandel       the Mandelbrot set in characters (comes with the OS)
+    primes       the prime numbers up to N (comes with the OS)
+    bee:/$ primes 1000000
+    78498 prime numbers up to 1000000 (520 ms)
+    bee:/$ wget http://192.168.0.147:8000/greet.wasm /apps/greet.wasm
+    bee:/$ greet Maja
+    Hello, Maja! I am an app in the sandbox.
+
+- **An app is a `.wasm` file** (WebAssembly). `NAME.wasm` in `/apps` is the
+  command `NAME`, at once, with no reboot; `run FILE.wasm [WORDS]` runs one
+  from anywhere; removing an app is `rm`. Four small ones are part of the
+  kernel (`kernel/src/apps/*.wasm`); a file of the same name in `/apps`
+  comes first, the shell's own commands always come before both. Tab
+  completes app names; pipes and `>` work as for any command (a pipe into
+  an app is what its `read_line` gets).
+- **The interpreter** is `beenet/src/wasm.rs`, written for this OS (no
+  crates): WebAssembly 1.0 with what today's compilers use by default (sign
+  extension, saturating conversions, `memory.copy` / `fill` / `init`, blocks
+  with several results). No SIMD, threads, or imported memories. Floating
+  point works although the kernel is built without it: `floor`, `nearest`
+  and `sqrt` are done on the bits, exactly rounded (tested against the
+  host's, 20 000 values each).
+- **What an app can do** is what `kernel/src/apps.rs` answers, nothing else:
+  `bee.print`, `bee.read_line`, `bee.args`, `bee.time_ms`, `bee.exit`. No
+  files, no network, no hardware, no other program's memory. Its own memory
+  is at most 8 MiB, a program file at most 1 MiB; what it prints is shown
+  as text (control codes become dots).
+- **A broken or hostile app ends with a message**, the kernel carries on:
+  every memory access, table call and stack use is checked while it runs,
+  calls nest 2048 deep at most, and the file itself is untrusted (every
+  length checked; cut-off and changed files are part of the tests).
+  **Ctrl+C** stops an app; where nobody can press it (a command from
+  beehive) it gets 30 seconds. While it computes, the other threads (network,
+  windows) get their turn every millisecond.
+- **Accounts:** once the machine has accounts, `/apps` belongs to the
+  admins (what is put there becomes a command for everyone).
+- **Writing one:** `apps/` is a small Rust crate (`no_std`): `apps/src/lib.rs`
+  is what an app sees of the OS (`bee::println!`, `bee::read_line()`,
+  `bee::args()`, an allocator, so `String` and `Vec` work), each file in
+  `apps/src/bin/` is an app. `tools/build-apps.sh` compiles them (needs
+  `rustup target add wasm32-unknown-unknown`; the kernel build and `make
+  check` do not: the built files are in the repository). `hello` is 7 KB.
+- **Tests:** 26 host tests in `beenet/src/wasm/tests.rs` (programs written
+  byte by byte for every kind of instruction and trap, the four apps run and
+  compared, `mandel` against the same sums done natively); the self-test
+  `apps` runs them in the kernel; `apps.scn` (arguments, pipes, typed lines,
+  Ctrl+D, Ctrl+C, a file that is no program) and `apps-file.scn` (an app
+  fetched with `wget` into `/apps` is a command; removed, it is gone).
+- **Next:** files under the app's own folder, drawing in a window, and the
+  fast loop the roadmap asks for: `wish "a calculator"` → the AI writes the
+  app on the host → it arrives in `/apps` over the beehive link.
+- Not yet tried on the HP (it was switched off when this was made).
 
 ## Accounts: `useradd`, `login`, `whoami` ✅ in QEMU
 
@@ -2169,8 +2233,8 @@ honey bees (854 KB, ECDSA up to ISRG Root X2) checks out in 0.7 s.
 
 ## Next phases
 
-Following `Docs/self-improving-os-plan.html`: phase 9, AI-written apps in a
-WebAssembly sandbox (new commands without touching the kernel). Other
-candidates: the next display phases (`Docs/display-driver-plan.html`), a text editor, tab
-completion, more layouts (Belgian Comma, French, …), physical memory manager /
-paging, user programs.
+Following `Docs/self-improving-os-plan.html`: the rest of phase 9 (the
+sandbox is there; next, apps written by the AI on the host and delivered to
+`/apps` over the link, files and a window for apps). Other candidates: the
+next display phases (`Docs/display-driver-plan.html`), more layouts (Belgian
+Comma, French, …), physical memory manager / paging.

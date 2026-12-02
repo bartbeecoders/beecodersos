@@ -52,6 +52,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("timers: durations and what is left", timer_durations),
     ("launcher: finding programs by name", launcher_search),
     ("sizes for people (du)", human_sizes),
+    ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
     ("crash: restart or halt afterwards", crash_then),
     ("gfx: the fast drawing paths give the same picture", gfx_fast_paths),
@@ -1592,6 +1593,52 @@ fn tab_completion() -> TestResult {
     check_eq!(history_step(&h, 0, "ls", true), None);
     check_eq!(history_step(&h, 0, "ls", false), Some(2));
     check_eq!(history_step(&h, 2, "ls", false), None);
+    Ok(())
+}
+
+/// The interpreter as the kernel has it (no hardware floating point): the
+/// apps that come with the OS give what they should, a damaged one a message.
+fn apps_sandbox() -> TestResult {
+    use crate::apps;
+    use beenet::wasm::{Host, Instance, Limits, Module, Trap};
+    struct Collect(String, &'static str);
+    impl Host for Collect {
+        fn call(&mut self, _: &str, name: &str, args: &[u64], memory: &mut [u8]) -> Result<Option<u64>, Trap> {
+            let arg = |i: usize| args.get(i).copied().unwrap_or(0) as u32 as usize;
+            let (at, len) = (arg(0), arg(1));
+            match name {
+                "print" => self.0.push_str(&String::from_utf8_lossy(memory.get(at..at + len).ok_or(Trap::OutOfBounds)?)),
+                "args" => {
+                    memory.get_mut(at..at + self.1.len()).ok_or(Trap::OutOfBounds)?.copy_from_slice(self.1.as_bytes());
+                    return Ok(Some(self.1.len() as u64));
+                }
+                "exit" => return Err(Trap::Exit(arg(0) as i32)),
+                _ => return Ok(Some(0)),
+            }
+            Ok(None)
+        }
+    }
+    let run = |name: &str, args: &'static str| -> Result<String, Trap> {
+        let module = Module::parse(apps::built_in(name).ok_or(Trap::BadCall)?)?;
+        let mut instance = Instance::new(&module, Limits::default())?;
+        let mut host = Collect(String::new(), args);
+        instance.invoke(module.export("main").ok_or(Trap::BadCall)?, &[], &mut host)?;
+        Ok(host.0)
+    };
+    check_eq!(run("hello", "Maja"), Ok(String::from("Hello, Maja! I am an app in the sandbox.\n")));
+    check_eq!(run("primes", "20"), Ok(String::from("2 3 5 7 11 13 17 19\n8 prime numbers up to 20 (0 ms)\n")));
+    check_eq!(run("primes", "x").err(), Some(Trap::Exit(2)));
+    // Floating point, bit for bit what a processor with an FPU draws.
+    let picture = run("mandel", "40");
+    check_eq!(picture.as_ref().map(|p| p.lines().nth(3)), Ok(Some("....:-------==+++**%-@@@@@@@@@@ *+----::")));
+    check_eq!(beenet::wasm::sqrt(2.0), core::f64::consts::SQRT_2);
+    check!(apps::built_in("format").is_none());
+    for (name, _, file) in apps::BUILT_IN {
+        check!(apps::valid_name(name) && apps::is_app(file) && file.len() < apps::MAX_FILE);
+        // Half a program is refused, not run.
+        check!(Module::parse(&file[..file.len() / 2]).is_err());
+    }
+    check!(!apps::valid_name("../x") && !apps::valid_name("") && !apps::valid_name("a.b") && !apps::is_app(b"#!/bin/sh"));
     Ok(())
 }
 
@@ -3582,6 +3629,8 @@ fn accounts() -> TestResult {
     check_eq!(owner_blocking(some(&bob).as_ref(), false, "/home/bob/notes.txt"), None);
     check_eq!(owner_blocking(some(&bob).as_ref(), false, "/home/bob"), None);
     check_eq!(owner_blocking(some(&bob).as_ref(), false, "/data/shared.txt"), None);
+    check_eq!(owner_blocking(some(&bob).as_ref(), false, "/apps/ls.wasm"), Some(String::from("the admins")));
+    check_eq!(owner_blocking(some(&bob).as_ref(), true, "/apps/ls.wasm"), None);
     check_eq!(owner_blocking(some(&bob).as_ref(), false, "/home/alice/x"), Some(String::from("alice")));
     check_eq!(owner_blocking(some(&bob).as_ref(), false, "/home/bobby/x"), Some(String::from("bobby")));
     check_eq!(owner_blocking(some(&bob).as_ref(), false, "/system/users"), Some(String::from("the admins")));

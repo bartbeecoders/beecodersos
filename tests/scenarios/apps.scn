@@ -1,0 +1,67 @@
+# Apps: programs in the WebAssembly sandbox. Four come with the OS.
+$ apps
+~ ^guess +guess the number it thinks of \(comes with the OS\)
+~ ^hello +says hello
+~ ^primes +the prime numbers up to N
+~ NAME\.wasm in /apps is the command NAME
+$ hello
+Hello, world! I am an app in the sandbox.
+$ hello Maja the bee
+Hello, Maja the bee! I am an app in the sandbox.
+$ primes 50
+2 3 5 7 11 13 17 19 23 29 31 37 41 43 47
+~ ^15 prime numbers up to 50 \(\d+ ms\)
+# a megabyte of its own memory, asked for while it runs
+$ primes 1000000
+~ ^78498 prime numbers up to 1000000 \(\d+ ms\)
+# an app that ends with an error code fails like a command does
+$ primes many
+~ usage: primes
+primes: ended with code 2
+# floating point
+$ mandel 40
+........:::::----------------:::::::::::
+~ @@@@@@@@@@@@@
+# what an app prints goes through pipes and into files like any output
+$ primes 30 | grep 29
+2 3 5 7 11 13 17 19 23 29
+$ hello file > /greeting.txt
+$ cat /greeting.txt
+Hello, file! I am an app in the sandbox.
+# a pipe feeds its lines to an app that reads
+$ echo 37 | guess 37
+~ Yes, 37! Found in 1 try\.
+# typed lines, and Ctrl+D for "no more"
+$& guess 60
+> 50
+> honey
+> 75
+> 60
+$wait
+Higher.
+A number, please.
+Lower.
+Yes, 60! Found in 3 tries.
+$& guess 5
+> 99
+>^D
+$wait
+Lower.
+It was 5.
+# Ctrl+C stops an app that waits for a line
+$^C guess 5
+guess: stopped
+# a file that is no program, as an app
+$ mkdir /apps
+$ echo this is no program > /apps/fake.wasm
+$ fake
+fake: not a program this OS can run (no WebAssembly header)
+# a command of the shell cannot be replaced by an app
+$ echo x > /apps/pwd.wasm
+$ pwd
+/
+$ nosuchapp
+~ nosuchapp: command not found
+# the shell is alive and well
+$ echo done
+done
