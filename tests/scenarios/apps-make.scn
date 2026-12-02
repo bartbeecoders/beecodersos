@@ -1,0 +1,35 @@
+# `apps make NAME WHAT`: the AI writes an app; beehive compiles it on the host
+# and sends it over the link. The fake backend writes no code: asked for "the
+# app X that comes with the OS" it hands over that one (no compiler needed).
+@ai
+$ apps make
+~ ^usage: apps make NAME WHAT IT SHOULD DO
+$ apps make dice
+~ ^usage: apps make NAME WHAT IT SHOULD DO
+$ apps make Dice roll two dice
+~ ^apps make: a name is a lowercase letter
+$ apps make ls list my files
+~ ^apps make: ls is a command of the shell already
+# only where the host may send things to this machine
+$ apps make greet the app hello that comes with the OS
+~ ^apps make: the host sends the app here, and this machine does not let it \('ai control on' allows it\)
+$ greet Maja
+~ greet: command not found
+$ ai control on
+$ apps make greet the app hello that comes with the OS | or so
+~ ^Sending it to the machine \(\d+ bytes\) \.\.\.
+~ ^greet is installed \(\d+ bytes\): type greet to run it
+$ greet Maja
+Hello, Maja! I am an app in the sandbox.
+$ apps
+~ ^greet +/apps/greet\.wasm
+~ ^'apps make NAME WHAT IT SHOULD DO' has the AI write one\.
+# not from the host's remote shell: that is what takes the app in
+@ctl run {machine} "apps make far the app hello that comes with the OS"
+~ apps make: type this on the machine itself
+# the kill switch stops it
+$ ai off
+$ apps make other the app primes that comes with the OS
+~ ^AI is switched off
+$ other 10
+~ other: command not found

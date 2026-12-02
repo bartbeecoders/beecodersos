@@ -146,6 +146,13 @@ class FakeBackend:
     """Deterministic answers without an LLM, for tests and demos."""
     name, model = "fake", "fake"
 
+    def prebuilt_app(self, text: str) -> bytes | None:
+        """For tests without a Rust compiler: asked for "the app NAME that comes with
+        the OS", the fake backend hands over that app instead of writing one."""
+        found = re.search(r"the app (\w+) that comes with the OS", text)
+        path = ROOT / "kernel" / "src" / "apps" / f"{found.group(1)}.wasm" if found else None
+        return path.read_bytes() if path and path.is_file() else None
+
     def stream(self, system: str, prompt: str, cancel: threading.Event):
         if prompt.startswith("Task for the shell: "):
             # `do`: the task itself is the plan, commands separated by ";".
@@ -160,6 +167,10 @@ class FakeBackend:
                 if cancel.is_set():
                     return
                 time.sleep(0.1)
+        if prompt.startswith("Write the BeeCodersOs app "):
+            # An app's source, as an AI would give it (in a code fence it was told not to make).
+            yield "```rust\nuse bee::println;\n\npub fn app() {\n    println!(\"made by the fake backend\");\n}\n```\n"
+            return
         text = ("BeeHive fake backend (no LLM).\n" + prompt + "\n"
                 "This last line is deliberately long, so that it has to be wrapped onto more than "
                 "one line on the 80-column console of BeeCodersOs.")
@@ -580,6 +591,7 @@ class Link(threading.Thread):
         self.sock = None
         self.send_lock = threading.Lock()
         self.cancels: dict[int, threading.Event] = {}
+        self.app_answers: dict[str, list] = {}   # answers of the machine to pieces of an app we are sending
 
     def run(self):
         host, port = self.target.rsplit(":", 1)
@@ -650,8 +662,14 @@ class Link(threading.Thread):
             data = self.hive.state.offer_chunk(max(0, msg["offset"]), UPDATE_CHUNK)
             self.send({"type": "update-data", "id": msg["id"], "offset": msg["offset"],
                        "data": base64.b64encode(data).decode()})
+        elif kind in ("ran", "shot") and msg.get("rid") in self.app_answers:
+            self.app_answers[msg["rid"]].append(msg)  # the machine's word on a piece of an app we sent
         elif kind in ("ran", "shot") and isinstance(msg.get("rid"), str):
             self.hive.control_answer(msg)  # the answer to a request of tools/beectl.py
+        elif kind == "app" and isinstance(msg.get("id"), int):
+            ev = threading.Event()
+            self.cancels[msg["id"]] = ev
+            threading.Thread(target=self.make_app, args=(msg, ev), daemon=True).start()
         elif kind == "signal":
             record = {"received": now_iso(), "target": self.target,
                       **{k: msg.get(k) for k in ("kind", "text", "build", "t")}}
@@ -664,6 +682,31 @@ class Link(threading.Thread):
         elif kind == "cancel":
             if ev := self.cancels.get(msg.get("id")):
                 ev.set()
+
+    def make_app(self, msg: dict, cancel: threading.Event):
+        _make_app(self, msg, cancel)
+
+    def deliver_app(self, name: str, wasm: bytes) -> str:
+        """Send an app to the machine in pieces, as tools/beectl.py does; what it said
+        about the last one. The machine takes it only with `ai control on`."""
+        said = ""
+        for at in range(0, len(wasm), APP_PIECE):
+            rid = secrets.token_hex(8)
+            self.app_answers[rid] = answers = []
+            try:
+                self.send({"type": "app", "rid": rid, "name": name, "size": len(wasm), "at": at,
+                           "data": base64.b64encode(wasm[at:at + APP_PIECE]).decode()})
+                deadline = time.monotonic() + 20
+                while not answers:
+                    if time.monotonic() > deadline:
+                        raise BackendError("the machine did not answer when the app was sent")
+                    time.sleep(0.02)
+            finally:
+                del self.app_answers[rid]
+            if answers[0].get("error"):
+                raise BackendError(str(answers[0]["error"])[:200])
+            said = str(answers[0].get("text") or "").strip()
+        return said
 
     def answer(self, msg: dict, cancel: threading.Event):
         rid, kind = msg["id"], msg["type"]
@@ -701,6 +744,85 @@ class Link(threading.Thread):
             "t": now_iso(), "target": self.target, "backend": self.hive.backend.name,
             "model": self.hive.backend.model, "request": msg, "answer": "\n".join(lines),
             "outcome": outcome, "seconds": round(secs, 2)})
+
+
+class _Stop(Exception):
+    pass
+
+
+def _make_app(link: "Link", msg: dict, cancel: threading.Event):
+    """`apps make NAME WHAT` on a machine: have the AI write the app, check and compile
+    it here, and send it to the machine. Lines for its screen say how far it is."""
+    rid = msg["id"]
+    name, text = str(msg.get("name") or ""), str(msg.get("text") or "").replace("\n", " ")[:500]
+    link.send({"type": "ack", "id": rid})
+    started = time.monotonic()
+    said, outcome, source = [], "done", ""
+
+    def say(line: str):
+        said.append(line)
+        link.send({"type": "line", "id": rid, "text": line})
+
+    def write(prompt: str) -> str:
+        if not link.hive.state.take_request(link.machine):
+            raise BackendError(f"daily request budget reached ({link.hive.state.max_per_day}); "
+                               "raise --max-requests-per-day on the host")
+        answer = "".join(link.hive.backend.stream(APP_SYSTEM, prompt, cancel))
+        if cancel.is_set():
+            raise _Stop()
+        return app_source(answer)
+
+    try:
+        if not APP_NAME.fullmatch(name) or not text.strip():
+            raise BackendError("usage: apps make NAME WHAT IT SHOULD DO   (NAME: lowercase letters, digits, - or _)")
+        prebuilt = getattr(link.hive.backend, "prebuilt_app", lambda text: None)(text)
+        if prebuilt is not None:
+            write("")  # counts as a request, like any other
+            say("The fake backend writes no code: it hands over an app it has.")
+            wasm = prebuilt
+        else:
+            workdir = link.hive.state.path / "app-build"
+            task = APP_TASK.format(name=name, text=text)
+            say(f"Writing {name} ...")
+            source = write(task)
+            for attempt in (1, 2):
+                problem = vet_app_source(source)
+                if problem:
+                    raise BackendError(f"the AI's answer was refused: {problem}")
+                say("Compiling it ..." if attempt == 1 else "Compiling the corrected one ...")
+                try:
+                    wasm = build_app(source, workdir)
+                    break
+                except AppBuildError as e:
+                    if attempt == 2:
+                        raise BackendError("the app did not compile, also not at the second try")
+                    say("It did not compile: asking the AI to correct it ...")
+                    source = write(APP_RETRY.format(task=task, errors=e.errors, source=source))
+            kept = link.hive.state.path / "apps"
+            kept.mkdir(parents=True, exist_ok=True)
+            (kept / f"{name}.rs").write_text(source)   # what was written, for the owner to read
+            (kept / f"{name}.wasm").write_bytes(wasm)
+        if cancel.is_set():
+            raise _Stop()
+        say(f"Sending it to the machine ({len(wasm)} bytes) ...")
+        say(link.deliver_app(name, wasm))
+        link.send({"type": "done", "id": rid})
+    except _Stop:
+        outcome = "cancelled"
+    except BackendError as e:
+        outcome = f"error: {e}"
+        link.send({"type": "error", "id": rid, "text": str(e)})
+    except Exception as e:  # never let one request kill the link
+        outcome = f"error: {e!r}"
+        link.send({"type": "error", "id": rid, "text": f"beehive: {type(e).__name__}: {e}"[:200]})
+    finally:
+        link.cancels.pop(rid, None)
+    secs = time.monotonic() - started
+    log(f"{link.target}: app #{rid} ({name}): {outcome} ({secs:.1f}s)")
+    link.hive.state.append("exchanges.jsonl", {
+        "t": now_iso(), "target": link.target, "backend": link.hive.backend.name,
+        "model": link.hive.backend.model, "request": msg, "answer": source or "\n".join(said),
+        "outcome": outcome, "seconds": round(secs, 2)})
 
 
 class Peer(Link):
@@ -940,6 +1062,202 @@ def offer_kernel(state: State, action: list[str], build: int | None) -> int:
     print(f"kernel b{build} is on offer ({len(data) // 1024} KiB): machines get it with `update`, "
           "or by themselves with `update auto on`")
     return 0
+
+
+
+# --- apps written by the AI (`apps make NAME WHAT` in the OS) -------------------------
+#
+# The AI answers with the text of one Rust file and nothing else; it has no tools, as
+# for every other request. beehive checks that text (vet_app_source), compiles it to
+# WebAssembly with no dependency but the `bee` library in apps/ (build_app), and sends
+# the result to the machine, which checks it again before it keeps it (apps::install
+# in the kernel) and runs it in its sandbox. What must never happen: text from a
+# machine making the compiler read a file of this computer into the app, or run
+# anything here. So: no build script, no procedural macros (there are no
+# dependencies to bring one), and none of the words below in the source.
+
+APP_NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+APP_MAX_SOURCE = 64 * 1024
+APP_MAX_WASM = 1 << 20      # as in the OS (kernel/src/apps.rs)
+APP_PIECE = 4608            # bytes of an app per message, as tools/beectl.py sends them
+APP_BUILD_SECONDS = 180
+
+APP_SYSTEM = """You write small apps for BeeCodersOs, a hobby operating system. An app is one Rust \
+source file, compiled to WebAssembly and run in a sandbox. Answer with the Rust source only: no \
+explanation, no Markdown, no code fence.
+
+The file is a module of a `no_std` crate. It must define `pub fn app()`, which runs when the user \
+types the app's name. `alloc` is there (`use alloc::string::String; use alloc::vec::Vec; use \
+alloc::format;`), `std` is not. What the app can do is the `bee` library, and nothing else:
+
+  bee::println!("..."), bee::print!("...")   print text (as std's macros)
+  bee::args() -> String                      what was typed after the app's name
+  bee::words() -> Vec<String>                the same, word by word
+  bee::read_line() -> Option<String>         a line typed by the user; None: no more (Ctrl+D)
+  bee::time_ms() -> u64                      milliseconds since the machine started
+  bee::exit(code: i32) -> !                  end now; a code other than 0 means it failed
+  bee::read_file(name: &str) -> Option<Vec<u8>>     a file of the app's own (plain name, no folders)
+  bee::write_file(name: &str, data: &[u8]) -> bool  write one (1 MiB at most, 32 files)
+  bee::remove_file(name: &str) -> bool
+
+Rules, checked by the build (a file that breaks one is refused):
+- No `unsafe`, no `extern`, no attributes other than #[derive(...)] and #[allow(...)], no \
+`include!` / `include_str!` / `include_bytes!` / `env!` macros, no `mod` declarations, no \
+`macro_rules!`.
+- No floating-point formatting tricks or big tables: keep it small, under 300 lines.
+- Numbers are 32-bit `usize` (WebAssembly): use u64 where a product may exceed 4 billion.
+- Wrong input gets a one-line "usage: ..." message and bee::exit(2), never a panic.
+- The screen is 80 columns of plain text.
+
+Example, an app that greets:
+
+use alloc::string::String;
+use bee::println;
+
+pub fn app() {
+    let name: String = bee::args().trim().into();
+    println!("Hello, {}!", if name.is_empty() { "world" } else { &name });
+}"""
+
+APP_TASK = """Write the BeeCodersOs app `{name}`.
+What the user asked for: {text}"""
+
+APP_RETRY = """{task}
+
+Your previous answer did not compile. The compiler said:
+{errors}
+
+Your previous answer was:
+{source}
+
+Answer with the corrected Rust source only."""
+
+# Words that have no place in an app's source: reading files of this computer at
+# compile time, leaving the safe language, or reaching outside the one file.
+APP_FORBIDDEN = [
+    (re.compile(r"\binclude(_str|_bytes)?\b"), "an include macro"),
+    (re.compile(r"\b(option_)?env\b"), "the env macro"),
+    (re.compile(r"\bunsafe\b"), "unsafe"),
+    (re.compile(r"\bextern\b"), "extern"),
+    (re.compile(r"\bmod\b"), "a mod declaration"),
+    (re.compile(r"\bmacro_rules\b|\bmacro\b"), "a macro definition"),
+    (re.compile(r"\b(asm|global_asm|proc_macro|concat_idents)\b"), "assembly or a procedural macro"),
+    (re.compile(r"\bpath\s*="), "a path attribute"),
+    (re.compile(r"\bstd\s*::"), "std (an app has core and alloc only)"),
+]
+APP_ATTRIBUTE = re.compile(r"#\s*!?\s*\[\s*([A-Za-z_:]+)")
+
+
+def app_source(answer: str) -> str:
+    """The Rust source in the AI's answer: without a code fence, if it made one anyway."""
+    text = answer.strip()
+    fence = re.search(r"```[a-zA-Z]*\n(.*?)```", text, re.S)
+    return (fence.group(1) if fence else text).strip() + "\n"
+
+
+def vet_app_source(source: str) -> str | None:
+    """Why this source is not compiled; None if it may be."""
+    if len(source.encode()) > APP_MAX_SOURCE:
+        return f"the source is larger than {APP_MAX_SOURCE // 1024} KiB"
+    if "\0" in source or not source.strip():
+        return "the answer is not a source file"
+    for pattern, what in APP_FORBIDDEN:
+        if pattern.search(source):
+            return f"the source uses {what}"
+    for attribute in APP_ATTRIBUTE.findall(source):
+        if attribute not in ("derive", "allow"):
+            return f"the source uses the attribute #[{attribute}]"
+    if not re.search(r"\bpub\s+fn\s+app\s*\(\s*\)", source):
+        return "the source has no `pub fn app()`"
+    return None
+
+
+APP_MAIN = """#![no_std]
+#![no_main]
+extern crate alloc;
+extern crate bee;
+mod app;
+
+#[no_mangle]
+pub extern "C" fn main() {
+    app::app();
+}
+"""
+
+APP_CARGO = """[package]
+name = "madeapp"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+bee = {{ path = {bee} }}
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+codegen-units = 1
+
+[workspace]
+"""
+
+APP_CARGO_CONFIG = """[build]
+target = "wasm32-unknown-unknown"
+
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=65536"]
+"""
+
+
+class AppBuildError(Exception):
+    """The source did not compile; `errors` is what the compiler said."""
+
+    def __init__(self, errors: str):
+        super().__init__("the app did not compile")
+        self.errors = errors
+
+
+def build_app(source: str, workdir: Path, bee: Path = ROOT / "apps", seconds: float = APP_BUILD_SECONDS) -> bytes:
+    """Compile a vetted source to WebAssembly: a crate of our own making around it (no
+    build script, no dependency but `bee`), offline, with a time limit."""
+    problem = vet_app_source(source)
+    if problem:
+        raise BackendError(problem)
+    crate = workdir / "crate"
+    shutil.rmtree(crate, ignore_errors=True)
+    (crate / "src").mkdir(parents=True)
+    (crate / ".cargo").mkdir()
+    (crate / "Cargo.toml").write_text(APP_CARGO.format(bee=json.dumps(str(bee))))
+    (crate / ".cargo" / "config.toml").write_text(APP_CARGO_CONFIG)
+    (crate / "src" / "main.rs").write_text(APP_MAIN)
+    (crate / "src" / "app.rs").write_text("#![forbid(unsafe_code)]\n" + source)
+    env = {**os.environ, "CARGO_TARGET_DIR": str(workdir / "target"), "CARGO_TERM_COLOR": "never"}
+    env.pop("RUSTFLAGS", None)
+    try:
+        # A group of its own, so that the time limit ends the compiler too, not only cargo.
+        cargo = subprocess.Popen(["cargo", "build", "--release", "--offline", "--quiet"], cwd=crate, env=env,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                 text=True, start_new_session=True)
+    except FileNotFoundError:
+        raise BackendError("the host has no Rust compiler (cargo) to build apps with")
+    try:
+        _, stderr = cargo.communicate(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(cargo.pid, 9)
+        except OSError:
+            pass
+        cargo.communicate()
+        raise BackendError(f"the app took more than {seconds:.0f} s to compile")
+    if cargo.returncode != 0:
+        if "wasm32-unknown-unknown" in stderr and "target may not be installed" in stderr:
+            raise BackendError("the host cannot build apps: run `rustup target add wasm32-unknown-unknown` there")
+        raise AppBuildError(stderr.replace(str(crate), "").replace(str(ROOT), "")[-3000:])
+    wasm = (workdir / "target" / "wasm32-unknown-unknown" / "release" / "madeapp.wasm").read_bytes()
+    if wasm[:4] != b"\0asm" or len(wasm) > APP_MAX_WASM:
+        raise BackendError(f"the app is too large ({len(wasm) // 1024} KiB)")
+    return wasm
 
 
 class Control(threading.Thread):

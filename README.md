@@ -1267,6 +1267,8 @@ kernel and a reboot, and a mistake in it could take the machine down. An
     hello        says hello (the smallest app) (comes with the OS)
     mandel       the Mandelbrot set in characters (comes with the OS)
     primes       the prime numbers up to N (comes with the OS)
+    apps make NAME WHAT   the AI writes the app NAME that does WHAT (compiled
+                 on the host, sent here, checked; needs 'ai control on')
     life         cells that live and die, in a window (comes with the OS)
     todo         a list of things to do, kept on the disk (comes with the OS)
     bee:/$ primes 1000000
@@ -1347,9 +1349,33 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   It is the command NAME at once. Only where `ai control on` was typed at
   the machine itself; `ai off` stops it (`apps-remote.scn`). Tried on the
   HP with build 359: `mandel.wasm` sent as `fractal` ran a moment later.
-- **Next:** the mouse and sound for apps, and the
-  fast loop the roadmap asks for: `wish "a calculator"` → the AI writes the
-  app on the host → it arrives in `/apps` this way.
+- **Apps written by the AI** (fifth part): `apps make NAME WHAT IT SHOULD
+  DO` (e.g. `apps make dice roll two dice and draw their faces`). The OS
+  sends the name and the words to beehive; the AI answers with the text of
+  one Rust file and nothing else (it has no tools, as for every request);
+  beehive checks that text, compiles it to WebAssembly on the host, and
+  sends it over the link in pieces, as `beectl app` does; the OS checks it
+  as any app (`apps::install`) and it is a command. On the HP: six seconds
+  from the request to rolling dice. What keeps the host safe: the source
+  is refused before the compiler starts if it uses `unsafe`, `extern`,
+  `mod`, `std::`, `macro_rules!`, an `include…!` or `env!` macro (which
+  would read the host's files into the app), assembly, or any attribute
+  but `derive` and `allow` (so no `#[path]`, `#[no_mangle]`, `#[link…]`);
+  the crate around it is beehive's own (no build script, no dependency but
+  `bee`, so no procedural macros, `#![forbid(unsafe_code)]`), built
+  `--offline` with a 3-minute limit that ends the whole compiler. If it
+  does not compile, the AI gets the compiler's words once to correct it.
+  What keeps the machine safe: the sandbox, as for every app; and it takes
+  an app from the host only with `ai control on` (and not at all after
+  `ai off`). `/apps` belongs to the admins. Each one counts against the
+  day's budget; what was written is kept in beehive's state folder
+  (`apps/NAME.rs`) for you to read. Tests: `apps-make.scn` (with the fake
+  backend, which hands over an app it has, so `make check` needs no
+  WebAssembly compiler), and in `tests/test_beehive.py` the source check
+  (22 sources that must be refused), the pieces, the budget, and, where
+  the computer has the compiler, a real build.
+- **Next:** the mouse and sound for apps; apps with a window written by
+  the AI; `wish` offering to make the app when a command is missing.
 - **On the HP** (build 357): `primes 1000000` takes 540 ms, `primes 5000000`
   2.8 s; `hello.wasm` uploaded through the file server and copied to
   `/apps/greet.wasm` was the command `greet` at once.
@@ -2270,7 +2296,7 @@ honey bees (854 KB, ECDSA up to ISRG Root X2) checks out in 0.7 s.
 ## Next phases
 
 Following `Docs/self-improving-os-plan.html`: the rest of phase 9 (the
-sandbox is there; next, apps written by the AI on the host and delivered to
-`/apps` over the link, files and a window for apps). Other candidates: the
+sandbox, files, a window and apps written by the AI are there; next, the
+mouse and sound for apps, and AI-written apps that draw). Other candidates: the
 next display phases (`Docs/display-driver-plan.html`), more layouts (Belgian
 Comma, French, …), physical memory manager / paging.

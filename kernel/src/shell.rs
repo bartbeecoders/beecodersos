@@ -1911,6 +1911,8 @@ impl Shell {
                 println!("BeeShell is the system console; use 'shutdown' or 'reboot'.")
             }
             ("apps", []) => self.list_apps(),
+            ("apps", ["make", name, what @ ..]) if !what.is_empty() => self.make_app(name, &what.join(" ")),
+            ("apps", ["make", ..]) => error("usage: apps make NAME WHAT IT SHOULD DO   (e.g. apps make dice roll two dice and print them)"),
             (c, _) if is_command(c) => error(&format!("{c}: wrong arguments (see 'help')")),
             // Not a command of the shell: an app, from /apps or the kernel's own.
             (c, words) => match self.find_app(c) {
@@ -3346,6 +3348,31 @@ impl Shell {
     }
 
     /// `apps`: what there is to run.
+    /// `apps make NAME WHAT`: the AI writes the app. It is written and
+    /// compiled on the host (beehive), which sends it here over the link
+    /// like `beectl app` does; the OS checks it as any other app
+    /// (`apps::install`) before it is a command.
+    fn make_app(&mut self, name: &str, what: &str) {
+        if !apps::valid_name(name) || !name.starts_with(|c: char| c.is_ascii_lowercase()) || name.chars().any(|c| c.is_ascii_uppercase()) {
+            return error("apps make: a name is a lowercase letter, then letters, digits, - or _ (32 at most)");
+        }
+        if is_command(name) {
+            return error(&format!("apps make: {name} is a command of the shell already"));
+        }
+        if self.host {
+            // This shell is what takes the app in: it cannot wait for it too.
+            return error("apps make: type this on the machine itself (from the host, tools/beectl.py app sends an app)");
+        }
+        if !self.ai_ready() || !self.may_change(&format!("{}/{name}.wasm", apps::FOLDER)) {
+            return;
+        }
+        if !aibridge::control() {
+            return error("apps make: the host sends the app here, and this machine does not let it ('ai control on' allows it)");
+        }
+        let fields = Obj::new().str("name", name).str("text", what);
+        self.ai_request("app", fields);
+    }
+
     fn list_apps(&mut self) {
         let mut names: Vec<(String, String)> = Vec::new();
         let entries = self.storage.fs().read_dir(apps::FOLDER).unwrap_or_default();
@@ -3368,6 +3395,7 @@ impl Shell {
         }
         println!("An app runs in a sandbox: it can print, read what you type, keep files of its own and draw in a window of its own, nothing else.");
         println!("NAME.wasm in {} is the command NAME; 'run FILE.wasm' runs one from anywhere.", apps::FOLDER);
+        println!("'apps make NAME WHAT IT SHOULD DO' has the AI write one.");
     }
 
     /// `a | b | c`: every command but the last prints into the next one
@@ -3647,6 +3675,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("sleep SECONDS", "wait (Ctrl+C ends it)"),
     ("run FILE [WORDS]", "the commands in FILE, line by line ($1..$9, $*: the WORDS); stops at the first that fails; FILE.wasm: an app"),
     ("apps", "programs in the sandbox (WebAssembly): NAME.wasm in /apps is the command NAME; hello, primes, guess, mandel, todo, life come with the OS"),
+    ("apps make NAME WHAT", "the AI writes the app NAME that does WHAT: written and compiled on the host, sent here, checked, then a command (needs 'ai control on')"),
     ("terminal", "one more terminal window on the desktop, with a shell of its own"),
     ("desktop [on|off]", "graphical desktop: the terminal in a window (on by default; saved); 'desktop wallpaper FILE|none'; 'desktop tile on|off' tiles the windows (saved)"),
     ("slots", "A/B kernel slots: which one runs, last trial"),
@@ -3796,7 +3825,7 @@ fn error(msg: &str) {
 /// for the AI, a wish) are never cut.
 pub(crate) fn split_pipes(line: &str) -> Vec<&str> {
     let first = line.split_whitespace().next().unwrap_or("");
-    if matches!(first, "ask" | "do" | "wish" | "feedback") {
+    if matches!(first, "ask" | "do" | "wish" | "feedback") || line.trim_start().starts_with("apps make ") {
         return alloc::vec![line];
     }
     let mut out = Vec::new();
