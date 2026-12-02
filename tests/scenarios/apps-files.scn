@@ -1,0 +1,29 @@
+# An app's own files: `todo` keeps its list in /apps/data/todo, on the disk.
+@disk
+$ todo
+Nothing to do. ('todo add TEXT' adds something)
+$ todo add feed the bees
+  1. feed the bees
+$ todo add paint the hive
+  2. paint the hive
+$ cat /apps/data/todo/list.txt
+feed the bees
+paint the hive
+@reboot
+$ todo
+  1. feed the bees
+  2. paint the hive
+$ todo done 1
+Done: feed the bees
+  1. paint the hive
+$ todo done 9
+todo: there is no number '9' on the list (1 to 1)
+todo: ended with code 1
+$ todo | grep hive
+  1. paint the hive
+$ todo clear
+The list is empty.
+$ ls /apps/data/todo
+!~ list
+$ echo done
+done

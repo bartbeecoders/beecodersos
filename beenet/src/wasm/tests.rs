@@ -184,6 +184,8 @@ struct TestHost {
     ticks: u32,
     /// Stop after this many ticks (0: never).
     budget: u32,
+    /// The app's own files.
+    files: std::collections::BTreeMap<String, Vec<u8>>,
 }
 
 fn put(memory: &mut [u8], at: u64, size: u64, text: &[u8]) -> Result<Option<u64>, Trap> {
@@ -196,6 +198,7 @@ fn put(memory: &mut [u8], at: u64, size: u64, text: &[u8]) -> Result<Option<u64>
 impl Host for TestHost {
     fn call(&mut self, module: &str, name: &str, args: &[u64], memory: &mut [u8]) -> Result<Option<u64>, Trap> {
         // (A damaged file may ask for anything, with any arguments.)
+        let all = args;
         let args = [args.first().copied().unwrap_or(0), args.get(1).copied().unwrap_or(0)];
         match name {
             _ if module != "bee" => Err(Trap::Host("no such function")),
@@ -215,6 +218,23 @@ impl Host for TestHost {
             "time_ms" => Ok(Some(1234)),
             "exit" => Err(Trap::Exit(args[0] as i32)),
             "seven" => Ok(Some(7)),
+            "file_read" | "file_write" | "file_remove" => {
+                let file = String::from_utf8_lossy(&memory[span(args[0] as u32 as u64, args[1] as u32 as u64, memory.len())?]).into_owned();
+                let (at, size) = (all.get(2).copied().unwrap_or(0) as u32 as u64, all.get(3).copied().unwrap_or(0) as u32 as u64);
+                let no = Ok(Some(-1i32 as u32 as u64));
+                match name {
+                    "file_read" => match self.files.get(&file) {
+                        Some(data) => put(memory, at, size, data).map(|_| Some(data.len() as u64)),
+                        None => no,
+                    },
+                    "file_write" => {
+                        let data = memory[span(at, size, memory.len())?].to_vec();
+                        self.files.insert(file, data);
+                        Ok(Some(0))
+                    }
+                    _ => if self.files.remove(&file).is_some() { Ok(Some(0)) } else { no },
+                }
+            }
             _ => Err(Trap::Host("no such function")),
         }
     }
@@ -805,6 +825,31 @@ fn app_guess() {
     let (_, out) = app(GUESS, "", &["0"]);
     let secret: u32 = out.trim_end().rsplit(' ').next().unwrap().trim_end_matches('.').parse().unwrap();
     assert!((1..=100).contains(&secret), "{out}");
+}
+
+const TODO: &[u8] = include_bytes!("../../../kernel/src/apps/todo.wasm");
+
+/// An app that keeps a file: every run is a new instance, the file stays.
+#[test]
+fn app_todo_keeps_its_list() {
+    let mut host = TestHost::default();
+    let mut todo = |args: &'static str| {
+        host.args = args;
+        host.out.clear();
+        let result = call_with(TODO, "main", &[], &mut host);
+        (result, host.out.clone(), host.files.get("list.txt").map(|f| String::from_utf8_lossy(f).into_owned()))
+    };
+    assert_eq!(todo(""), (Ok(vec![]), "Nothing to do. ('todo add TEXT' adds something)\n".to_string(), None));
+    assert_eq!(todo("add feed the bees").1, "  1. feed the bees\n");
+    assert_eq!(todo("add  paint the hive ").2.as_deref(), Some("feed the bees\npaint the hive\n"));
+    assert_eq!(todo("").1, "  1. feed the bees\n  2. paint the hive\n");
+    assert_eq!(todo("done 1").1, "Done: feed the bees\n  1. paint the hive\n");
+    let (result, out, list) = todo("done 7");
+    assert_eq!(result, Err(Trap::Exit(1)));
+    assert_eq!(out, "todo: there is no number '7' on the list (1 to 1)\n");
+    assert_eq!(list.as_deref(), Some("paint the hive\n"));
+    assert_eq!(todo("sing").0, Err(Trap::Exit(2)));
+    assert_eq!(todo("clear"), (Ok(vec![]), "The list is empty.\n".to_string(), None));
 }
 
 #[test]

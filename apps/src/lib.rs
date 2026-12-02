@@ -35,6 +35,9 @@ mod sys {
         pub fn args(buffer: *mut u8, size: usize) -> i32;
         pub fn time_ms() -> i64;
         pub fn exit(code: i32) -> !;
+        pub fn file_read(name: *const u8, name_len: usize, buffer: *mut u8, size: usize) -> i32;
+        pub fn file_write(name: *const u8, name_len: usize, data: *const u8, size: usize) -> i32;
+        pub fn file_remove(name: *const u8, name_len: usize) -> i32;
     }
 }
 
@@ -73,6 +76,25 @@ pub fn time_ms() -> u64 {
 /// Ends the app; a code other than 0 means it failed.
 pub fn exit(code: i32) -> ! {
     unsafe { sys::exit(code) }
+}
+
+/// One of the app's own files (in `/apps/data/APP` on the OS): a plain
+/// name like "list.txt", no folders. `None`: there is no such file.
+pub fn read_file(name: &str) -> Option<Vec<u8>> {
+    let size = unsafe { sys::file_read(name.as_ptr(), name.len(), core::ptr::null_mut(), 0) };
+    let mut data = alloc::vec![0u8; usize::try_from(size).ok()?];
+    let again = unsafe { sys::file_read(name.as_ptr(), name.len(), data.as_mut_ptr(), data.len()) };
+    (again == size).then_some(data)
+}
+
+/// Writes one of the app's own files (1 MiB at most, 32 files); `false`:
+/// the OS refused (no room, no folder for this app, not a plain name).
+pub fn write_file(name: &str, data: &[u8]) -> bool {
+    unsafe { sys::file_write(name.as_ptr(), name.len(), data.as_ptr(), data.len()) == 0 }
+}
+
+pub fn remove_file(name: &str) -> bool {
+    unsafe { sys::file_remove(name.as_ptr(), name.len()) == 0 }
 }
 
 pub struct Out;
