@@ -83,6 +83,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("certificates: real RSA and ECDSA chains to trusted roots, wrong names and dates refused", certificates),
     ("web pictures: lines kept for them, where they are drawn", web_pictures),
     ("remote desktop: a viewer's keys, the tiles that changed", vnc_parts),
+    ("remote desktop: the PIN, and the door closing after wrong ones", vnc_pin),
     ("accounts: the file, passwords, what needs an admin", accounts),
     ("heap: alloc and free", heap_alloc_free),
     ("heap: 1 MiB buffer", heap_large_buffer),
@@ -4010,5 +4011,30 @@ fn llm_wrap() -> TestResult {
     check_eq!(narrow.piece("0123456789"), "0123456789");
     check_eq!(narrow.piece(" 0123456789"), "\n0123456789");
     check_eq!(narrow.piece(" x"), " x");
+    Ok(())
+}
+
+fn vnc_pin() -> TestResult {
+    use crate::vnc::{lock_ms, pin_from, LOCK_MS, PIN_DIGITS, WRONG_BEFORE_LOCK};
+    // Always four digits, zeros in front included.
+    check_eq!(PIN_DIGITS, 4);
+    check_eq!(pin_from(0), "0000");
+    check_eq!(pin_from(42), "0042");
+    check_eq!(pin_from(9999), "9999");
+    check_eq!(pin_from(10_000), "0000");
+    check_eq!(pin_from(123_456_789), "6789");
+    let mut state = 7u64;
+    for _ in 0..200 {
+        let pin = pin_from(rand::xorshift(&mut state));
+        check!(pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit()));
+    }
+    // Four wrong PINs in a row: still open. The fifth closes it for ten minutes.
+    for wrong in 0..WRONG_BEFORE_LOCK {
+        check_eq!(lock_ms(wrong), 0);
+    }
+    check_eq!(lock_ms(WRONG_BEFORE_LOCK), LOCK_MS);
+    check_eq!(LOCK_MS, 600_000);
+    // Guessing all 10,000 then takes at least 2,000 locks: about two weeks.
+    check!(10_000 / WRONG_BEFORE_LOCK as u64 * LOCK_MS > 13 * 24 * 3600 * 1000);
     Ok(())
 }

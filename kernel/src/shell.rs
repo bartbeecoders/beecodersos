@@ -2305,9 +2305,13 @@ impl Shell {
         };
         println!("remote desktop (VNC): on, {how}");
         println!(
-            "since boot: {logins} logins, {failures} wrong passwords; {}",
+            "since boot: {logins} logins, {failures} wrong PINs; {}",
             if connected { "a viewer is connected now" } else { "no viewer is connected" }
         );
+        match crate::vnc::locked_minutes() {
+            0 => {}
+            minutes => println!("closed for {minutes} more minutes after {} wrong PINs in a row ('vnc password' opens it, with a new PIN)", crate::vnc::WRONG_BEFORE_LOCK),
+        }
     }
 
     /// `vnc on [PORT]` / `vnc off` (Some) or `vnc password` (None); like
@@ -2334,8 +2338,8 @@ impl Shell {
             },
         };
         match password {
-            Some(p) => println!("password: {p}   (shown only now; 'vnc password' makes a new one)"),
-            None => println!("password: as before ('vnc password' makes a new one)"),
+            Some(p) => println!("PIN: {p}   (the viewer asks for it as the password; shown only now; 'vnc password' makes a new one)"),
+            None => println!("PIN: as before ('vnc password' makes a new one)"),
         }
         if switch.is_some() {
             println!("not encrypted: the screen and all that is typed can be seen on the network; use it on your own network only");

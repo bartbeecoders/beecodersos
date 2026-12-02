@@ -41,16 +41,16 @@
     <h3 id="on">1. Switch it on, at the machine</h3>
     <pre class="code"><span class="p">bee:/$ </span>vnc on
 remote desktop (VNC) on, port 5900 (saved)
-password: <span class="m">4fqfqhgu</span>   (shown only now; 'vnc password' makes a new one)
+PIN: <span class="m">4821</span>   (the viewer asks for it as the password; shown only now; 'vnc password' makes a new one)
 not encrypted: the screen and all that is typed can be seen on the network; use it on your own network only
 <span class="p">bee:/$ </span>net</pre>
-    <p class="sub">Write the password down: it is shown once. <code>net</code> shows the machine's address
+    <p class="sub">Remember the PIN, four digits: it is shown once. <code>net</code> shows the machine's address
       (something like <code>192.168.0.40</code>), which the viewer needs.</p>
     <dl class="cmds">
       <div class="cmd"><dt><code>vnc on [PORT]</code></dt><dd>start it (port 5900 unless given); it is back after a restart</dd></div>
       <div class="cmd"><dt><code>vnc off</code></dt><dd>stop it: the machine listens on that port no more, and a viewer is disconnected</dd></div>
-      <div class="cmd"><dt><code>vnc</code></dt><dd>is it on, on which port, how many logins and wrong passwords</dd></div>
-      <div class="cmd"><dt><code>vnc password</code></dt><dd>a new password; the old one stops working</dd></div>
+      <div class="cmd"><dt><code>vnc</code></dt><dd>is it on, on which port, how many logins and wrong PINs</dd></div>
+      <div class="cmd"><dt><code>vnc password</code></dt><dd>a new PIN; the old one stops working</dd></div>
     </dl>
     <p class="sub">These three changes work only on the machine's own keyboard: a remote session or the AI host can look,
       never switch it on.</p>
@@ -62,7 +62,7 @@ not encrypted: the screen and all that is typed can be seen on the network; use 
       <div class="cmd"><dt>Windows</dt><dd>a VNC viewer such as TigerVNC or RealVNC Viewer, server <code>192.168.0.40</code>; not Remote Desktop Connection</dd></div>
       <div class="cmd"><dt>Another port</dt><dd>after <code>vnc on 5901</code>: <code>192.168.0.40:5901</code> (or <code>192.168.0.40::5901</code> in TigerVNC)</dd></div>
     </dl>
-    <p class="sub">Type the password when the viewer asks; there is no user name. If the viewer warns that the
+    <p class="sub">Type the PIN when the viewer asks for a password; there is no user name. Five wrong PINs in a row close the door for ten minutes. If the viewer warns that the
       connection is not encrypted, that is true: see below.</p>
 
     <h3 id="use">3. Use it</h3>

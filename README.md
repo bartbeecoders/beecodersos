@@ -1423,7 +1423,7 @@ password).
 ```
 bee:/$ vnc on
 remote desktop (VNC) on, port 5900 (saved)
-password: 4fqfqhgu   (shown only now; 'vnc password' makes a new one)
+PIN: 4821   (the viewer asks for it as the password; shown only now; 'vnc password' makes a new one)
 not encrypted: the screen and all that is typed can be seen on the network; use it on your own network only
 ```
 
@@ -1432,10 +1432,18 @@ VNC viewer (TigerVNC, Remmina, `gvncviewer`, macOS Screen Sharing) shows
 the screen and works the keyboard and mouse. Off by default; `vnc on
 [PORT]`, `vnc off` and `vnc password` work only on the machine's own
 console (a remote session or the AI host can't switch it on), like the
-remote shell. The password is made up by the OS (8 characters, the most
-VNC Authentication uses) and never crosses the network: VNC Authentication
-answers a random challenge with DES (checked against openssl's answers).
-One viewer at a time, a 2 s pause after a wrong password, 30 s to log in,
+remote shell. The password is a PIN of four digits made up by the OS, easy
+to type (type it when the viewer asks for a password); it never crosses the
+network: VNC Authentication answers a random challenge with DES (checked
+against openssl's answers). A PIN has only 10,000 values, so guessing is
+made slow: a 2 s pause after a wrong one, and after 5 wrong ones in a row
+nobody gets in for ten minutes, not with the right PIN either (`vnc` says
+so; `vnc password` on the console opens it again with a new PIN). Trying
+them all takes two weeks that way. Someone who can record the network
+traffic of a login can work a PIN out in no time, as with any VNC password
+only slower: one more reason to keep it to your own network. A password of
+8 characters from an older build keeps working until `vnc password`.
+One viewer at a time, 30 s to log in,
 30 minutes without input ends a session; logins are counted (`vnc`),
 addresses never logged. **Not encrypted**: what is on the screen and what
 is typed can be seen on the network.
