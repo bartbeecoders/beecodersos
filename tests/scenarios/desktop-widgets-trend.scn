@@ -1,0 +1,19 @@
+# A trend: numbers as one line. The gallery's (486..654, 292..332 on the
+# screen, on the line it stands on at 331) remembers the levels of the
+# slider: one at first, a dot at its right end, half way up.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 1
+@screenshot 1920x1080 pixels 651,310=3a6ea5 488,326=f4f6fa 570,310=f4f6fa 570,331=b4bfcd
+# The slider's knob (278,268) dragged to the right end: the level went from
+# 50 to 100, so the line begins at the bottom left and ends at the top right.
+@mouse -682 -272
+@button left down
+@mouse 136 0
+@button left up
+@mouse 0 100
+$ sleep 1
+@screenshot 1920x1080 pixels 488,326=3a6ea5 651,294=3a6ea5 651,310=f4f6fa 488,294=f4f6fa 570,331=b4bfcd
+@keys esc

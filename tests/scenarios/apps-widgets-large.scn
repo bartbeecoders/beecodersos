@@ -1,0 +1,18 @@
+# Widgets follow their window: with tiling on, `tasks` gets the right half
+# of the screen, far larger than the 640 x 400 it was laid out for.
+@usb kbd mouse
+$ layout us
+$ desktop tile on
+~ windows are tiled
+$ tasks
+tasks in a new window (closing the window ends it)
+$ sleep 1
+# "Add" keeps to the right edge, the list reaches down to the buttons at
+# the bottom: white where a window of 640 x 400 would long have ended.
+@screenshot 1920x1080 pixels 1775,128=3a6ea5 1800,960=ffffff 1500,128=ffffff
+$ threads
+~ app +(waiting|ready)
+@keys esc
+$ sleep 1
+$ threads
+!~ app

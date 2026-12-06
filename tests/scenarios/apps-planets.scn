@@ -1,0 +1,55 @@
+# A table: `planets`, a list with columns; a click on a column's name sorts.
+# Its window's content is at 38,62; the table is at 62..654, 118..376: the
+# names of the columns at 121..145, the rows from 145 down, 24 pixels each.
+# The column "Moons" is at 327..399.
+@usb kbd mouse
+$ layout us
+$ apps
+~ ^planets +the planets in a table to sort, in a window
+$ planets
+planets in a new window (closing the window ends it)
+$ sleep 1
+# By the length of the year at first: Mercury, with no moon; in the third
+# digit's place of the first row's "Moons" there is nothing.
+@screenshot 1920x1080 pixels 345,155=3a6ea5 600,157=3a6ea5 600,205=ffffff
+# Under the table the years as bars (62..654, 370..454, each 74 wide, the floor
+# at 434): the last, Neptune's, is the highest; Mercury's is next to nothing.
+@screenshot 1920x1080 pixels 617,410=3a6ea5 98,410=f4f6fa
+# The pointer starts at 960,540. A click on "Moons", and once more: the
+# largest first.
+@mouse -600 -407
+@button left down
+@button left up
+@button left down
+@button left up
+@mouse 200 250
+$ sleep 1
+# Saturn with its 146 first: a digit there now. The first row is the chosen one still.
+# After "Moons" an arrow that points down: its top line is at 373..379, 131.
+@screenshot 1920x1080 pixels 345,155=ffffff 600,157=3a6ea5 376,131=1b2430 373,131=1b2430 373,134=ffffff
+# The bars are the moons now: Saturn's first and highest, Mercury's last with none.
+@screenshot 1920x1080 pixels 98,410=3a6ea5 617,410=f4f6fa
+# A click on the third row chooses it.
+@mouse -260 -178
+@button left down
+@button left up
+@mouse 260 178
+$ sleep 1
+@screenshot 1920x1080 pixels 600,205=3a6ea5 600,157=ffffff
+# No notice yet (it will be at 302..662, 414..446, over the chart).
+@screenshot 1920x1080 pixels 320,418=f4f6fa
+# The row is wanted, not only chosen: a word about Uranus in a notice, which
+# goes again. Enter says so here; a double click says the same, but the two
+# clicks of this test are half a second apart, more than a double click
+# allows (400 ms), so that one is tried in the self-test, with exact times.
+@keys ret
+$ sleep 1
+@screenshot 1920x1080 pixels 320,418=1b2430 650,440=1b2430 600,205=3a6ea5
+$ sleep 3
+@screenshot 1920x1080 pixels 320,418=f4f6fa
+$ threads
+~ app +(waiting|ready)
+@keys esc
+$ sleep 1
+$ threads
+!~ app

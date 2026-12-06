@@ -20,3 +20,9 @@ panic = "abort"
 [profile.release]
 panic = "abort"
 opt-level = 2
+# No symbol table in the kernel file: nothing reads it (not the boot loader,
+# not the kernel, not the tools), and it was half a megabyte of the 4 MiB
+# an A/B slot holds (the Makefile stops a kernel that outgrows it). To look
+# up an address of a crash report, build once with
+# `cargo build --release --config 'profile.release.strip=false'`.
+strip = "symbols"

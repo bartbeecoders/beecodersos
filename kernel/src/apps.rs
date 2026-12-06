@@ -17,6 +17,23 @@
 //!   bee.show(pixels, width, height)           a picture in its window (0; -1: closed)
 //!   bee.key(wait_ms)                          a key typed in its window (0: none; -1: closed)
 //!
+//!   bee.ui_add(kind, x, y, w, h, text, len, a, b)   a widget in its window: its number (-1: refused)
+//!   bee.ui_set(widget, what, value)                 its value, enabled, visible, symbol, secret; the dark theme
+//!   bee.ui_get(widget)                              its value
+//!   bee.ui_text(widget, text, len)                  other text (a list: other lines)
+//!   bee.ui_read(widget, buffer, size)               its text (a list: the chosen line): how long
+//!   bee.ui_hint(widget, text, len)                  pale words in a field while it is empty
+//!   bee.ui_notice(text, len)                        a few words in a corner of the window, for a moment
+//!   bee.ui_tip(widget, text, len)                   a few words shown when the pointer rests on it
+//!   bee.ui_picture(widget, pixels, width, height)   the pixels a picture widget shows
+//!   bee.ui_ask(title, len, text, len, buttons, len) a question over the form
+//!   bee.ui_event(wait_ms)                           what the user did (0: nothing; -1: closed)
+//!
+//! An app that asks for a `ui_` function builds its window from the
+//! widgets of `ui.rs` (buttons, sliders, lists...; the numbers are listed in
+//! `appui.rs`) instead of drawing pixels: `ui_event` draws the form, waits,
+//! and tells which widget was clicked, changed or chosen.
+//!
 //! An app that asks for `show` gets a window on the desktop and a thread of
 //! its own (`desk::open_app`); the shell goes on. Its picture is `width` x
 //! `height` pixels of 0xRRGGBB, scaled to the window whatever its size.
@@ -46,6 +63,10 @@ pub const BUILT_IN: &[(&str, &str, &[u8])] = &[
     ("mandel", "the Mandelbrot set in characters", include_bytes!("apps/mandel.wasm")),
     ("todo", "a list of things to do, kept on the disk", include_bytes!("apps/todo.wasm")),
     ("life", "cells that live and die, in a window", include_bytes!("apps/life.wasm")),
+    ("tasks", "a list of tasks in a window, made of widgets", include_bytes!("apps/tasks.wasm")),
+    ("paint", "draw with the mouse, in a window", include_bytes!("apps/paint.wasm")),
+    ("memo", "a page of notes in a window, kept in a file", include_bytes!("apps/memo.wasm")),
+    ("planets", "the planets in a table to sort, in a window", include_bytes!("apps/planets.wasm")),
 ];
 
 /// The folder whose `NAME.wasm` files are commands.
@@ -93,6 +114,8 @@ struct Os<'a> {
     folder: Option<String>,
     /// Its window on the desktop, for an app that draws.
     window: Option<usize>,
+    /// The widgets in that window, for an app that has some.
+    ui: crate::appui::AppUi,
 }
 
 /// The largest picture an app may show, each way.
@@ -172,6 +195,101 @@ impl Os<'_> {
         }
         pixels.extend(raw.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], 0])));
         Ok(if console::pane_pixels(window, width, height, &pixels).is_some() { Some(0) } else { NO })
+    }
+
+    /// `bee.ui_event`: draw the app's form if it changed, then wait
+    /// (`wait_ms`, 10 s at most) for something to tell the app.
+    fn ui_event(&mut self, wait_ms: u64) -> Option<u64> {
+        const CLOSED: Option<u64> = Some(u64::MAX);
+        let Some(window) = self.window else { return CLOSED };
+        if !self.ui.started {
+            self.ui.started = console::pane_pointer(window);
+        }
+        let deadline = time::uptime_ms() + (wait_ms as u32 as u64).min(10_000);
+        loop {
+            if !self.window_open() {
+                return CLOSED;
+            }
+            // A tip shows when the pointer has rested: the form says when to look again.
+            let tip_due = self.ui.form.tick(time::uptime_ms());
+            if self.ui.form.take_dirty() {
+                let form = &mut self.ui.form;
+                if !console::pane_draw(window, |canvas| form.draw(canvas)) {
+                    return CLOSED;
+                }
+            }
+            if input::pending() {
+                let event = match input::read_key() {
+                    Key::Pointer(x, y, down) => self.ui.form.pointer(x as usize, y as usize, down),
+                    Key::Resized => {
+                        self.ui.form.touch();
+                        None
+                    }
+                    // Esc closes a menu or a question; otherwise it is the app's to act on.
+                    Key::Escape if !self.ui.form.popup() => return Some(crate::appui::AppUi::key_code(27)),
+                    key => self.ui.form.key(key),
+                };
+                match event {
+                    Some(event) => return Some(crate::appui::AppUi::code(event)),
+                    None => continue,
+                }
+            }
+            if time::uptime_ms() >= deadline {
+                return Some(0);
+            }
+            let wake = tip_due.map_or(deadline, |due| due.min(deadline));
+            thread::pause(|| input::pending() || time::uptime_ms() >= wake);
+        }
+    }
+
+    /// The other `bee.ui_*` functions: text comes from the app's memory.
+    fn ui_call(&mut self, name: &str, arg: &dyn Fn(usize) -> u64, memory: &mut [u8]) -> Result<Option<u64>, Trap> {
+        use crate::appui::MAX_TEXT;
+        let text = |memory: &mut [u8], at: u64, len: u64| -> Result<String, Trap> {
+            Ok(String::from_utf8_lossy(bytes(memory, at, (len as u32 as u64).min(MAX_TEXT as u64))?).into_owned())
+        };
+        let id = arg(0) as u32 as usize;
+        Ok(match name {
+            "ui_add" => {
+                let name = text(memory, arg(5), arg(6))?;
+                let place = [arg(1) as u32 as u64, arg(2) as u32 as u64, arg(3) as u32 as u64, arg(4) as u32 as u64];
+                self.ui.add(arg(0) as u32, place, &name, arg(7) as u32, arg(8) as u32).map_or(NO, |id| Some(id as u64))
+            }
+            "ui_set" => if self.ui.set(id, arg(1) as u32, arg(2) as u32) { Some(0) } else { NO },
+            "ui_get" => Some(self.ui.form.value(id) as u64),
+            "ui_text" => {
+                let new = text(memory, arg(1), arg(2))?;
+                if self.ui.set_text(id, &new) { Some(0) } else { NO }
+            }
+            "ui_read" => give(memory, arg(1), arg(2), self.ui.text(id).as_bytes())?,
+            "ui_tip" => {
+                let tip = text(memory, arg(1), arg(2))?;
+                if self.ui.set_tip(id, &tip) { Some(0) } else { NO }
+            }
+            "ui_hint" => {
+                let hint = text(memory, arg(1), arg(2))?;
+                if self.ui.set_hint(id, &hint) { Some(0) } else { NO }
+            }
+            "ui_picture" => {
+                let (width, height) = (arg(2) as u32 as usize, arg(3) as u32 as usize);
+                if width > crate::appui::MAX_PICTURE || height > crate::appui::MAX_PICTURE {
+                    return Ok(NO);
+                }
+                let raw = bytes(memory, arg(1), (width * height * 4) as u64)?;
+                if self.ui.set_picture(id, width, height, raw) { Some(0) } else { NO }
+            }
+            "ui_notice" => {
+                let words = text(memory, arg(0), arg(1))?;
+                self.ui.form.notice(&words);
+                Some(0)
+            }
+            "ui_ask" => {
+                let (title, body, buttons) = (text(memory, arg(0), arg(1))?, text(memory, arg(2), arg(3))?, text(memory, arg(4), arg(5))?);
+                self.ui.ask(&title, &body, &buttons);
+                Some(0)
+            }
+            _ => return Err(Trap::Host("it asks for something this OS does not offer")),
+        })
     }
 
     /// `bee.key`: the next key typed in the app's window, waiting for it
@@ -278,6 +396,8 @@ impl Host for Os<'_> {
         match name {
             "show" => self.show(memory, arg(0), arg(1), arg(2)),
             "key" => Ok(self.key(arg(0))),
+            "ui_event" => Ok(self.ui_event(arg(0))),
+            _ if name.starts_with("ui_") => self.ui_call(name, &arg, memory),
             // An app in a window has nowhere to print and nobody to ask.
             "print" if self.window.is_some() => Ok(None),
             "read_line" if self.window.is_some() => Ok(NO),
@@ -364,11 +484,11 @@ pub fn check(name: &str, file: &[u8]) -> Result<(), String> {
 }
 
 /// What an app may import from "bee".
-const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove", "show", "key"];
+const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove", "show", "key", "ui_add", "ui_set", "ui_get", "ui_text", "ui_read", "ui_tip", "ui_hint", "ui_notice", "ui_picture", "ui_ask", "ui_event"];
 
 /// Does this app draw (so: does it run in a window of its own)?
 pub fn wants_window(file: &[u8]) -> bool {
-    file.len() <= MAX_FILE && Module::parse(file).is_ok_and(|m| m.imports().iter().any(|i| i.module == "bee" && i.name == "show"))
+    file.len() <= MAX_FILE && Module::parse(file).is_ok_and(|m| m.imports().iter().any(|i| i.module == "bee" && (i.name == "show" || i.name.starts_with("ui_"))))
 }
 
 /// Puts an app in `/apps` as the command `name`, after checking that it
@@ -434,6 +554,7 @@ fn run_with(name: &str, file: &[u8], args: &str, piped: Option<String>, own_file
         line_start: true,
         folder: (own_files && valid_name(name)).then(|| format!("{FOLDER}/data/{name}")),
         window,
+        ui: crate::appui::AppUi::new(),
     };
     let result = instance.start(&mut os).and_then(|()| instance.invoke(main, &[], &mut os));
     if !os.line_start && window.is_none() {

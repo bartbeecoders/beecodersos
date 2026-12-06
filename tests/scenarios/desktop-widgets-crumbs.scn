@@ -1,0 +1,26 @@
+# Crumbs: the way to where one is. The gallery's first page has
+# "Hive > Comb > Cell > Honey" (from 62 on, 394..414 on the screen; Comb
+# begins at 118, Cell at 174, Honey at 230): the last is plain text, the
+# ones before it are links in the accent color.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 1
+@screenshot 1920x1080 pixels 62,400=3a6ea5 118,400=3a6ea5 230,400=1b2430 176,412=f4f6fa
+# Beside them three avatars, discs of 32 pixels (from 486, 526 and 566 on,
+# 388..420), each in the color of its name: round, so not in their corners.
+@screenshot 1920x1080 pixels 488,404=c0392b 528,404=2e8b57 568,404=16808a 487,389=f4f6fa 522,404=f4f6fa
+# The pointer (it starts at 960,540) on "Cell": a line under it.
+@mouse -770 -136
+$ sleep 1
+@screenshot 1920x1080 pixels 176,412=3a6ea5 120,412=f4f6fa
+# A click on "Comb": back there. It is the last now, in plain text, and
+# "Cell" and "Honey" are gone.
+@mouse -56 0
+@button left down
+@button left up
+@mouse 300 -60
+$ sleep 1
+@screenshot 1920x1080 pixels 62,400=3a6ea5 118,404=1b2430 174,400=f4f6fa 230,400=f4f6fa
+@keys esc

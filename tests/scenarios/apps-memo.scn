@@ -1,0 +1,94 @@
+# A text area: `memo`, an app with a page of many lines, kept in its file.
+# Its window's content is at 38,62; the page is at 62..654, 106..398,
+# under a menu bar (File, Page, Help: 56 pixels each, from 38; 62..92 high).
+@disk
+@usb kbd mouse
+$ layout us
+$ apps
+~ ^memo +a page of notes in a window, kept in a file
+$ memo
+memo in a new window (closing the window ends it)
+$ sleep 1
+# A click in the page (the pointer starts at 960,540), then two lines.
+@mouse -760 -340
+@button left down
+@button left up
+@keys h o n e y ret b e e s
+$ sleep 1
+# Beside "Save" it says "Not saved yet", in red (its words begin at 198, 422).
+@screenshot 1920x1080 pixels 198,428=c0392b
+# "Save" is at 62..178, 414..446.
+@mouse -100 230
+@button left down
+@button left up
+$ sleep 1
+# It says so for a moment, in a dark box in the bottom right corner (494..662, 414..446).
+@screenshot 1920x1080 pixels 510,416=1b2430 640,440=1b2430
+# And beside "Save" how much is kept, pale now: nothing is to be lost.
+@screenshot 1920x1080 pixels 199,428=7a8698 198,428=f4f6fa
+$ cat /apps/data/memo/memo.txt
+honey
+bees
+$ sleep 3
+@screenshot 1920x1080 pixels 510,416=f4f6fa 640,440=f4f6fa
+$ threads
+~ app +(waiting|ready)
+# Saved: Esc leaves at once.
+@keys esc
+$ sleep 1
+$ threads
+!~ app
+# Started again it shows what was kept; one more letter goes in at the
+# start (where the cursor is after a click there), and now Esc asks:
+# its last button, which Enter presses, saves and leaves.
+$ memo
+memo in a new window (closing the window ends it)
+$ sleep 1
+@mouse -28 -312
+@button left down
+@button left up
+@keys shift+a
+$ sleep 1
+@keys esc
+$ sleep 1
+$ threads
+~ app +(waiting|ready)
+@keys ret
+$ sleep 1
+$ threads
+!~ app
+$ cat /apps/data/memo/memo.txt
+Ahoney
+bees
+# The menus: "Page" > "Clear the page" (its menu's first row is at 96..120),
+# then "File" > "Save": the file is empty.
+$ memo
+memo in a new window (closing the window ends it)
+$ sleep 1
+@mouse 48 -41
+@button left down
+@button left up
+@mouse 0 31
+@button left down
+@button left up
+@mouse -60 -31
+@button left down
+@button left up
+@mouse 0 31
+@button left down
+@button left up
+$ sleep 1
+$ cat /apps/data/memo/memo.txt
+!~ honey
+# "File" > "Leave" (after the line: at 144..168): nothing unsaved, so it ends.
+$ threads
+~ app +(waiting|ready)
+@mouse 0 -31
+@button left down
+@button left up
+@mouse 0 79
+@button left down
+@button left up
+$ sleep 1
+$ threads
+!~ app

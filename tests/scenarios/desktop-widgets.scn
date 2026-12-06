@@ -4,10 +4,10 @@
 @usb kbd mouse
 $ layout us
 $ widgets
-the widget gallery in a new window: q leaves
+the widget gallery in a new window: Esc leaves
 $ sleep 1
 # Light background, the button in the accent color, the bar half full.
-@screenshot 1920x1080 pixels 43,67=f4f6fa 68,158=3a6ea5 200,308=3a6ea5 468,308=d3dae4
+@screenshot 1920x1080 pixels 43,67=f4f6fa 68,158=3a6ea5 200,308=3a6ea5 408,308=d3dae4
 # The pointer starts in the middle (960,540). On the button: it lights up.
 @mouse -860 -370
 $ sleep 1
@@ -16,28 +16,86 @@ $ sleep 1
 @mouse 0 100
 $ sleep 1
 @screenshot 1920x1080 pixels 68,158=3a6ea5
-# The slider's knob is at 314,268 (50 of 100). Dragged 172 pixels to the
+# The slider's knob is at 278,268 (50 of 100). Dragged 136 pixels to the
 # right, and on beyond the window: 100, and the bar below it is full.
-@mouse 214 -2
+@mouse 178 -2
 @button left down
-@mouse 172 0
+@mouse 136 0
 @mouse 600 300
 $ sleep 1
-@screenshot 1920x1080 pixels 468,308=3a6ea5
+@screenshot 1920x1080 pixels 408,308=3a6ea5
 @button left up
 # The switch "Dark theme" at 310..346, 210..230.
-@mouse -758 -348
+@mouse -686 -348
 @button left down
 @button left up
 $ sleep 1
-@screenshot 1920x1080 pixels 43,67=1b2130 468,308=5b9be0
+@screenshot 1920x1080 pixels 43,67=1b2130 408,308=5b9be0
 # The switch has the keys now: Space switches it back.
 @keys spc
 $ sleep 1
 @screenshot 1920x1080 pixels 43,67=f4f6fa
+# The select "Blue accent" at 486..654, 154..186: a click opens its menu
+# under it (over the window's background), a click on its second row
+# (215..239) makes green what was blue.
+@screenshot 1920x1080 pixels 546,190=f4f6fa
+@mouse 232 -50
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 546,190=ffffff 68,158=3a6ea5
+@mouse 0 57
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 546,190=f4f6fa 68,158=2e8b57
+# "Reset" (194..290, 154..186) asks first: the window is dimmed behind the
+# question. Enter is its button "Reset": blue again.
+@mouse -318 -57
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 43,67=8b8c8e
+@keys ret
+$ sleep 1
+@screenshot 1920x1080 pixels 43,67=f4f6fa 68,158=3a6ea5
+# The tab "Text and lists" at 150..286, 114..144: its page has a list at
+# 374..654, 162..312, whose first line is chosen; a click on its fifth row
+# (261..285) chooses that one.
+@mouse -24 -39
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 628,273=ffffff 628,177=3a6ea5
+@mouse 220 142
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 628,273=3a6ea5 628,177=ffffff
+# The text field at 62..342, 190..222: a click gives it the keys (its
+# border turns blue), and then q is a letter, not the way out.
+@screenshot 1920x1080 pixels 200,190=b4bfcd
+@mouse -238 -67
+@button left down
+@button left up
+@keys q ret
+$ sleep 1
+@screenshot 1920x1080 pixels 200,190=3a6ea5
+# The tab "Icons" at 286..350: the field is gone, and there is the plus
+# (the third symbol, twice its size at 256,166: its upright bar at 270..274).
+@mouse 118 -75
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 200,190=f4f6fa 271,172=1b2430 265,172=f4f6fa
+# Under the buttons a paragraph in two rows (from 62 on, at 378 and 396):
+# the first goes nearly to the right edge, the second ends at 401.
+@screenshot 1920x1080 pixels 62,384=1b2430 620,384=1b2430 62,404=1b2430 401,404=1b2430 420,404=f4f6fa
+# The button "Delete" (170..282, 330..362) warns, in red; "Search" beside it does not.
+@screenshot 1920x1080 pixels 226,330=c0392b 350,330=b4bfcd
 $ threads
 ~ widgets +(waiting|ready|running)
-@keys q
+@keys esc
 $ sleep 1
 $ threads
 !~ widgets

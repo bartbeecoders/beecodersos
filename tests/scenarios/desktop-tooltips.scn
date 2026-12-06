@@ -1,0 +1,26 @@
+# A tip shows when the pointer has rested on a widget, and goes when it
+# leaves. The gallery's content is at 38,62; "Click me" at 62..182, 154..186.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 1
+# The pointer starts at 960,540; to 100,170, on the button.
+@mouse -860 -370
+$ sleep 2
+# Its tip, in the color of text, under the pointer: at 100..324, 192..216.
+@screenshot 1920x1080 pixels 180,193=1b2430 250,193=1b2430 180,190=f4f6fa
+# Off the button: gone.
+@mouse 300 150
+$ sleep 1
+@screenshot 1920x1080 pixels 180,193=f4f6fa 250,193=f4f6fa
+# Back on it and pressed before the tip shows: no tip while the pointer stays.
+@mouse -300 -150
+@button left down
+@button left up
+$ sleep 2
+@screenshot 1920x1080 pixels 180,193=f4f6fa
+@keys esc
+$ sleep 1
+$ threads
+!~ widgets

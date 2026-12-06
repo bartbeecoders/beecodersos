@@ -1,0 +1,29 @@
+# The busy sign in the widget gallery: a ring of eight dots with a light
+# going round (which dot is lit depends on the time, so the colors of the
+# dots are looked at in the self-test). The window's content is at 38,62;
+# the sign (448..472, 194..218 in the window) is at 486..510, 256..280 on
+# the screen: its middle (498,268) and its corners stay empty.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 2
+@screenshot 1920x1080 pixels 498,268=f4f6fa 487,257=f4f6fa 509,279=f4f6fa
+# It turns while nothing else happens, and the gallery goes on working:
+# the first tab is still the chosen one, the button is as it was.
+$ sleep 2
+@screenshot 1920x1080 pixels 498,268=f4f6fa 68,158=3a6ea5
+$ threads
+~ widgets +(waiting|ready|running)
+# On another page it is out of sight: the list of that page is there,
+# white, with no dots on it. The pointer starts at 960,540; the tab "Text
+# and lists" is at 150..286, 114..144.
+@mouse -760 -410
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 498,268=ffffff 497,258=ffffff 508,268=ffffff 497,278=ffffff 487,268=ffffff
+@keys esc
+$ sleep 1
+$ threads
+!~ widgets

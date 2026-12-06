@@ -56,6 +56,38 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("launcher: finding programs by name", launcher_search),
     ("widgets: clicks, drags and keys become events, and what is drawn", ui_widgets),
     ("widgets: the gallery does what its widgets say", ui_gallery),
+    ("widgets: typing in a text field, choosing and scrolling in a list", ui_field_list),
+    ("widgets: tabs, hidden widgets, symbols and buttons with one", ui_tabs_symbols),
+    ("widgets: a select's menu and a question lie over the rest", ui_popups),
+    ("widgets for apps: numbers in, numbers out, limits on all of it", ui_for_apps),
+    ("widgets: in a larger window they follow its edges or grow, as anchored", ui_anchors),
+    ("widgets: a picture of the program's pixels, and the pointer on it", ui_picture),
+    ("widgets: a text area of many lines, its rows and its cursor", ui_area),
+    ("widgets: a tip shows when the pointer has rested, and goes again", ui_tips),
+    ("widgets: a menu bar, its menus by the pointer and by the keys", ui_menus),
+    ("widgets: radio buttons, one of a group on; the gallery's last page", ui_radio),
+    ("widgets: a stepper, one less and one more", ui_stepper),
+    ("widgets: a table is a list with columns, whose names can be clicked", ui_table),
+    ("widgets: swatches, colors to choose one from", ui_swatches),
+    ("widgets: a panel around others and a line between them take no clicks", ui_panel),
+    ("widgets: a notice shows for a moment and goes by itself", ui_notice),
+    ("widgets: a chart, numbers as bars", ui_chart),
+    ("widgets: a link, words to click", ui_link),
+    ("widgets: a badge, a number in a pill", ui_badge),
+    ("widgets: segments, choices side by side", ui_segments),
+    ("widgets: a secret field shows stars", ui_secret),
+    ("widgets: a hint in a field while it is empty", ui_hint),
+    ("widgets: a busy sign, a light going round", ui_busy),
+    ("widgets: a label at the left, in the middle or at the right", ui_align),
+    ("widgets: a paragraph goes on in the next row", ui_paragraph),
+    ("widgets: a double click on a line of a list", ui_double_click),
+    ("widgets: a button that warns is red", ui_danger),
+    ("widgets: a rating, stars to light", ui_rating),
+    ("widgets: a toggle, a button that stays down", ui_toggle),
+    ("widgets: words that are pale, in the accent color or red", ui_ink),
+    ("widgets: a trend, numbers as a line", ui_trend),
+    ("widgets: crumbs, the way back", ui_crumbs),
+    ("widgets: an avatar, a disc with letters", ui_avatar),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -1771,6 +1803,2245 @@ fn ui_widgets() -> TestResult {
     Ok(())
 }
 
+fn ui_field_list() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_FIELD};
+    let mut form = Form::new(LIGHT);
+    // Room for 10 characters: 8 pixels at each side, 80 for the text.
+    let field = form.add(Rect::new(10, 10, 96, 32), "", Kind::Field { cursor: 0 });
+    // Three rows of 24 pixels, and 3 around them.
+    let list = form.add_list(Rect::new(10, 60, 120, 78), &["one", "two", "three", "four", "five", "six", "seven", "eight"]);
+    let text = |form: &Form, id: usize| form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
+    let cursor = |form: &Form| match form.widget(field).map(|w| w.kind) {
+        Some(Kind::Field { cursor }) => cursor,
+        _ => usize::MAX,
+    };
+    // Keys go nowhere until the field has the focus.
+    check_eq!(form.key(Key::Char('x')), None);
+    check!(!form.typing());
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    check!(form.typing());
+    for c in "helo".chars() {
+        check_eq!(form.key(Key::Char(c)), Some(Event::Edited(field)));
+    }
+    check_eq!(form.key(Key::Left), None);
+    check_eq!(form.key(Key::Char('l')), Some(Event::Edited(field)));
+    check_eq!((text(&form, field), cursor(&form)), (String::from("hello"), 4));
+    // Space is typed, not a press; Backspace and Delete take away around the cursor.
+    form.key(Key::End);
+    check_eq!(form.key(Key::Char(' ')), Some(Event::Edited(field)));
+    check_eq!(form.key(Key::Backspace), Some(Event::Edited(field)));
+    check_eq!(form.key(Key::Delete), None); // nothing after the end
+    form.key(Key::Home);
+    check_eq!(form.key(Key::Backspace), None); // nothing before the start
+    check_eq!(form.key(Key::Delete), Some(Event::Edited(field)));
+    check_eq!(text(&form, field), "ello");
+    // A click puts the cursor in the nearest gap: "el|lo" is 16 pixels in.
+    form.pointer(10 + 8 + 17, 20, true);
+    form.pointer(10 + 8 + 17, 20, false);
+    check_eq!(cursor(&form), 2);
+    form.pointer(100, 20, true); // beyond the text: at its end
+    form.pointer(100, 20, false);
+    check_eq!(cursor(&form), 4);
+    check_eq!(form.key(Key::Enter), Some(Event::Submitted(field)));
+    // No more than it holds; a control character is not text.
+    form.set_text(field, &"x".repeat(MAX_FIELD));
+    check_eq!(cursor(&form), MAX_FIELD);
+    check_eq!(form.key(Key::Char('y')), None);
+    check_eq!(form.key(Key::Char('\u{7}')), None);
+    form.set_text(field, "ab");
+    check_eq!(cursor(&form), 2);
+
+    // The list: a click chooses the row under it; the same row again is no news.
+    let view = |form: &Form| match form.widget(list).map(|w| w.kind) {
+        Some(Kind::List { chosen, top }) => (chosen, top),
+        _ => (usize::MAX, 0),
+    };
+    check_eq!(form.pointer(30, 63 + 24 + 5, true), Some(Event::Chosen(list, 1)));
+    check_eq!(form.pointer(30, 63 + 24 + 5, false), None);
+    form.pointer(30, 63 + 24 + 5, true);
+    check_eq!(form.pointer(30, 63 + 24 + 5, false), None);
+    check!(!form.typing());
+    // The arrows go on, and what is chosen stays in view.
+    check_eq!(form.key(Key::Down), Some(Event::Chosen(list, 2)));
+    check_eq!(form.key(Key::Down), Some(Event::Chosen(list, 3)));
+    check_eq!(view(&form), (3, 1));
+    check_eq!(form.key(Key::End), Some(Event::Chosen(list, 7)));
+    check_eq!(view(&form), (7, 5));
+    check_eq!(form.key(Key::Down), None);
+    check_eq!(form.key(Key::PageUp), Some(Event::Chosen(list, 4)));
+    check_eq!(form.key(Key::Home), Some(Event::Chosen(list, 0)));
+    check_eq!(view(&form), (0, 0));
+    check_eq!(form.key(Key::Enter), Some(Event::Clicked(list)));
+    // The bar at the right, dragged to the bottom: the last lines, the same one chosen.
+    check_eq!(form.pointer(125, 70, true), None);
+    check_eq!(form.pointer(125, 136, true), None);
+    check_eq!(view(&form), (0, 5));
+    check_eq!(form.pointer(30, 70, false), None);
+    // Now the first row is line 5.
+    check_eq!(form.pointer(30, 70, true), Some(Event::Chosen(list, 5)));
+    form.pointer(30, 70, false);
+    // Fewer lines than rows: a click below them chooses nothing; no lines: no trouble.
+    form.set_items(list, vec![String::from("only")]);
+    check_eq!(form.pointer(30, 63 + 30, true), None);
+    form.pointer(30, 63 + 30, false);
+    form.set_items(list, Vec::new());
+    form.pointer(30, 70, true);
+    form.pointer(30, 70, false);
+    check_eq!(form.key(Key::Down), None);
+    form.set_value(list, 3);
+    check_eq!(form.value(list), 0);
+
+    // Drawn: the chosen row in the accent color, a focused field's border too.
+    form.set_items(list, vec![String::from("a"), String::from("b")]);
+    form.set_value(list, 1);
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    form.key(Key::End); // (the click put the cursor at the start)
+    form.pointer(199, 0, false);
+    let surface = Surface::new(200, 150, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 63 + 36), canvas.pixel(100, 63 + 12)), (LIGHT.accent, LIGHT.control));
+    check_eq!((canvas.pixel(50, 10), canvas.pixel(100, 60)), (LIGHT.accent, LIGHT.border));
+    // The cursor after "ab": 16 pixels into the text.
+    check_eq!((canvas.pixel(10 + 8 + 16, 26), canvas.pixel(10 + 8 + 20, 26)), (LIGHT.accent, LIGHT.control));
+    Ok(())
+}
+
+fn ui_tabs_symbols() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::symbols::{self, Symbol};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    // Every symbol has pixels, none two the same, and nothing outside its square.
+    for (i, (symbol, name)) in symbols::ALL.iter().enumerate() {
+        let pixels = |s: Symbol| (0..256).filter(|at| s.pixel(at % 16, at / 16)).count();
+        check!(pixels(*symbol) >= 20 && !name.is_empty());
+        check!(!symbol.pixel(16, 0) && !symbol.pixel(0, 16));
+        for (other, _) in &symbols::ALL[..i] {
+            check!((0..256).any(|at| symbol.pixel(at % 16, at / 16) != other.pixel(at % 16, at / 16)));
+        }
+    }
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    // Drawn twice as large, every pixel of the symbol is 2 x 2; the rest is left alone.
+    canvas.fill_rect(canvas.bounds(), 0x101010);
+    symbols::draw(&canvas, 10, 10, Symbol::Plus, 0xABCDEF, 2);
+    check!(Symbol::Plus.pixel(7, 2) && !Symbol::Plus.pixel(6, 2));
+    check_eq!((canvas.pixel(10 + 14, 10 + 4), canvas.pixel(10 + 15, 10 + 5), canvas.pixel(10 + 13, 10 + 4)), (0xABCDEF, 0xABCDEF, 0x101010));
+    symbols::draw(&canvas, 195, 115, Symbol::Info, 0xFFFFFF, 4); // over the edge: no harm
+
+    let mut form = Form::new(LIGHT);
+    // "One" is 48 pixels wide (3 letters and 12 at each side), "Second" 72.
+    let tabs = form.add_tabs(Rect::new(10, 10, 180, 30), &["One", "Second", "3"]);
+    let first = form.add(Rect::new(10, 50, 100, 30), "Go", Kind::Button { primary: false });
+    let second = form.add(Rect::new(10, 50, 100, 30), "Other", Kind::Button { primary: false });
+    form.set_visible(second, false);
+    // Two buttons at the same place: only the one that shows is clicked.
+    form.pointer(20, 60, true);
+    check_eq!(form.pointer(20, 60, false), Some(Event::Clicked(first)));
+    check_eq!(form.pointer(70, 20, true), Some(Event::Chosen(tabs, 1)));
+    check_eq!(form.pointer(70, 20, false), None);
+    form.pointer(70, 20, true);
+    check_eq!(form.pointer(70, 20, false), None); // it was chosen already
+    form.set_visible(first, false);
+    form.set_visible(second, true);
+    form.pointer(20, 60, true);
+    check_eq!(form.pointer(20, 60, false), Some(Event::Clicked(second)));
+    // Hidden while it had the keys: they go nowhere, and Tab passes it by.
+    check_eq!(form.focus(), Some(second));
+    form.set_visible(second, false);
+    check_eq!((form.focus(), form.key(Key::Enter)), (None, None));
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(tabs));
+    check_eq!(form.key(Key::Right), Some(Event::Chosen(tabs, 2)));
+    check_eq!(form.key(Key::Right), None);
+    check_eq!(form.key(Key::Left), Some(Event::Chosen(tabs, 1)));
+    form.pointer(185, 20, true); // right of the last tab: nothing
+    check_eq!((form.pointer(185, 20, false), form.value(tabs)), (None, 1));
+    form.set_value(tabs, 9);
+    check_eq!(form.value(tabs), 2);
+
+    // Drawn: the line under the chosen tab; a hidden button leaves the
+    // background; a button with only a symbol has it in its middle.
+    let star = form.add(Rect::new(120, 50, 40, 32), "", Kind::Button { primary: false });
+    form.set_icon(star, Some(Symbol::Minus));
+    form.set_value(tabs, 0);
+    form.pointer(199, 119, false);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(30, 38), canvas.pixel(90, 38), canvas.pixel(90, 39)), (LIGHT.accent, LIGHT.surface, LIGHT.border));
+    check_eq!(canvas.pixel(60, 65), LIGHT.surface);
+    // The minus is rows 7 and 8, columns 2 to 13, of a symbol at 132,58.
+    check_eq!((canvas.pixel(132 + 2, 58 + 7), canvas.pixel(132 + 13, 58 + 8), canvas.pixel(132 + 7, 58 + 6)), (LIGHT.text, LIGHT.text, LIGHT.control));
+    let big = form.add_icon(Rect::new(10, 84, 40, 34), Symbol::Minus);
+    form.draw(&canvas);
+    // Twice as large in a place of 40 x 34: at 14,85, so its bar starts at 18,99.
+    check_eq!((canvas.pixel(18, 99), canvas.pixel(17, 99)), (LIGHT.text, LIGHT.surface));
+    form.pointer(20, 100, true);
+    check_eq!((form.pointer(20, 100, false), form.widget(big).map(|w| w.kind)), (None, Some(Kind::Icon)));
+    Ok(())
+}
+
+fn ui_popups() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{mix, Event, Form, Kind, LIGHT};
+    let surface = Surface::new(400, 200, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    let select = form.add_select(Rect::new(10, 10, 120, 32), &["Red", "Green", "Blue"]);
+    // Under the select, where its menu opens (44..122: three rows from 47).
+    let under = form.add(Rect::new(10, 50, 120, 30), "Under", Kind::Button { primary: false });
+    let click = |form: &mut Form, x: usize, y: usize| {
+        form.pointer(x, y, true);
+        form.pointer(x, y, false)
+    };
+    check!(!form.popup());
+    check_eq!(click(&mut form, 20, 20), None);
+    check!(form.popup());
+    // The second row: chosen, and the button under it is not clicked.
+    check_eq!(form.pointer(20, 47 + 30, true), Some(Event::Chosen(select, 1)));
+    check_eq!(form.pointer(20, 47 + 30, false), None);
+    check!(!form.popup());
+    check_eq!(form.value(select), 1);
+    // Open, and a press beside the menu: closed, nothing chosen, nothing clicked.
+    click(&mut form, 20, 20);
+    check_eq!(click(&mut form, 300, 60), None);
+    check_eq!((form.popup(), form.value(select)), (false, 1));
+    click(&mut form, 20, 20);
+    check_eq!(form.pointer(20, 47 + 30, true), None); // the row it had already
+    form.pointer(20, 47 + 30, false);
+    check_eq!(click(&mut form, 20, 60), Some(Event::Clicked(under))); // closed: the button again
+    // The keys: Down and Up choose, Space opens, Esc closes, Tab closes and goes on.
+    click(&mut form, 20, 20);
+    click(&mut form, 20, 20); // a press on the select itself closes its menu
+    check_eq!((form.popup(), form.focus()), (false, Some(select)));
+    check_eq!(form.key(Key::Down), Some(Event::Chosen(select, 2)));
+    check_eq!(form.key(Key::Down), None);
+    check_eq!(form.key(Key::Up), Some(Event::Chosen(select, 1)));
+    check_eq!((form.key(Key::Char(' ')), form.popup()), (None, true));
+    check_eq!((form.key(Key::Escape), form.popup(), form.focus()), (None, false, Some(select)));
+    form.key(Key::Enter);
+    check_eq!((form.key(Key::Tab), form.popup(), form.focus()), (None, false, Some(under)));
+    // Drawn open: the menu covers the button under the select; a tick at the chosen row.
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(100, 65), LIGHT.control);
+    click(&mut form, 20, 20);
+    form.pointer(399, 199, false);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(60, 46), canvas.pixel(100, 65)), (LIGHT.control, LIGHT.control));
+    check!((0..16).any(|x| canvas.pixel(107 + x, 47 + 24 + 12) == LIGHT.accent)); // the tick
+    check!((0..16).all(|x| canvas.pixel(107 + x, 47 + 12) != LIGHT.accent));
+    form.set_visible(select, false); // hidden while open: its menu goes too
+    check!(!form.popup());
+    form.set_visible(select, true);
+
+    // A question: on a picture of 400 x 200 its panel is 380 x 152 at 10,24,
+    // "Delete" (80 wide) at 294..374, 128..160 and "Keep" (64) at 222..286.
+    form.ask("Delete it?", "It is gone for good.\nReally.", &["Keep", "Delete"]);
+    check!(form.popup());
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(2, 2), mix(LIGHT.surface, 0, 110)); // the form is dimmed
+    check_eq!((canvas.pixel(200, 30), canvas.pixel(300, 134), canvas.pixel(230, 134)), (LIGHT.surface, LIGHT.accent, LIGHT.control));
+    // Nothing behind it takes a click or a key.
+    check_eq!(click(&mut form, 20, 60), None);
+    check_eq!(form.value(select), 1);
+    check_eq!(form.key(Key::Down), None);
+    // Pressed on a button and let go beside it: no answer. On it: the answer.
+    form.pointer(300, 140, true);
+    check_eq!(form.pointer(200, 60, false), None);
+    check!(form.popup());
+    check_eq!(click(&mut form, 230, 140), Some(Event::Answered(0)));
+    check!(!form.popup());
+    check_eq!(click(&mut form, 20, 60), Some(Event::Clicked(under)));
+    // Enter is the last button, Left or Tab goes to the other, Esc is the first.
+    let buttons = ["Keep", "Delete"];
+    form.ask("Delete it?", "", &buttons);
+    check_eq!(form.key(Key::Enter), Some(Event::Answered(1)));
+    form.ask("Delete it?", "", &buttons);
+    form.key(Key::Left);
+    check_eq!(form.key(Key::Char(' ')), Some(Event::Answered(0)));
+    form.ask("Delete it?", "", &buttons);
+    form.key(Key::Tab);
+    form.key(Key::Tab);
+    check_eq!(form.key(Key::Enter), Some(Event::Answered(1)));
+    form.ask("Delete it?", "", &buttons);
+    check_eq!(form.key(Key::Escape), Some(Event::Answered(0)));
+    // No buttons: no question (it could never be answered). A tiny picture: no trouble.
+    form.ask("Stuck?", "", &[]);
+    check!(!form.popup());
+    form.ask("A question with a very long title that does not fit", "and a long line of text below it, too", &["A long button", "Another long button"]);
+    let tiny = Surface::new(30, 20, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&tiny.canvas());
+    click(&mut form, 5, 5);
+    check_eq!(form.key(Key::Escape), Some(Event::Answered(0)));
+    Ok(())
+}
+
+fn ui_for_apps() -> TestResult {
+    use crate::appui::{AppUi, MAX_ITEMS, MAX_WIDGETS};
+    use crate::apps;
+    use crate::ui::{Event, Kind};
+    let mut ui = AppUi::new();
+    let at = [10, 10, 100, 30];
+    let button = ui.add(3, at, "Go", 0, 0).ok_or("no button")?;
+    let slider = ui.add(6, [10, 50, 116, 20], "", 500, 100).ok_or("no slider")?;
+    let list = ui.add(9, [10, 80, 200, 78], "one\ntwo\nthree", 0, 0).ok_or("no list")?;
+    let field = ui.add(8, [10, 170, 200, 32], "typed", 0, 0).ok_or("no field")?;
+    check_eq!((button, slider, list, field), (0, 1, 2, 3));
+    check_eq!(ui.form.widget(button).map(|w| w.kind), Some(Kind::Button { primary: true }));
+    check_eq!(ui.form.value(slider), 100); // no more than its most
+    check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
+    // No such kind, no such symbol, a place beyond any window: refused.
+    check_eq!(ui.add(33, at, "", 0, 0), None);
+    check_eq!(ui.add(12, at, "", 99, 0), None);
+    check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
+    check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
+    let icon = ui.add(12, at, "", 13, 0).ok_or("no symbol")?;
+    // Setting: a value, the chosen line, a symbol; what is not there is refused.
+    check!(ui.set(slider, 0, 40) && ui.set(list, 0, 2));
+    check_eq!((ui.form.value(slider), ui.text(list)), (40, String::from("three")));
+    check!(ui.set(button, 3, 3) && ui.set(button, 3, 0) && !ui.set(button, 3, 99));
+    check!(!ui.set(99, 0, 1) && !ui.set(button, 11, 1) && !ui.set_text(99, "x"));
+    check!(ui.set(button, 2, 0));
+    check_eq!(ui.form.widget(button).map(|w| w.visible), Some(false));
+    check!(ui.set(0, 4, 1));
+    check_eq!(ui.form.theme, crate::ui::DARK);
+    // Other lines for a list; a control character is no text; long texts are cut.
+    check!(ui.set_text(list, "a\nb") && ui.set_text(field, "be\u{7}ep"));
+    check_eq!((ui.text(list), ui.text(field)), (String::from("a"), String::from("beep")));
+    let many = "line\n".repeat(MAX_ITEMS + 50);
+    ui.set_text(list, &many);
+    check_eq!(ui.form.widget(list).map(|w| w.items.len()), Some(MAX_ITEMS));
+    ui.set_text(field, &"x".repeat(5000));
+    check_eq!(ui.text(field).len(), 256);
+    // Events as numbers: kind, widget, value.
+    check_eq!(AppUi::code(Event::Clicked(3)), 1 << 48 | 3 << 32);
+    check_eq!(AppUi::code(Event::Changed(1, 40)), 3 << 48 | 1 << 32 | 40);
+    check_eq!(AppUi::code(Event::Chosen(2, 7)), 6 << 48 | 2 << 32 | 7);
+    check_eq!((AppUi::code(Event::Answered(1)), AppUi::key_code(27)), (7 << 48 | 1, 8 << 48 | 27));
+    // A question takes four buttons at most; none: no question.
+    ui.ask("Sure?", "Really?", "");
+    check!(!ui.form.popup());
+    ui.ask("Sure?", "Really?", "a\nb\nc\nd\ne\nf");
+    check_eq!(ui.form.key(Key::Enter), Some(Event::Answered(3)));
+    // No more widgets than the limit.
+    let mut last = icon;
+    while let Some(id) = ui.add(0, at, "x", 0, 0) {
+        last = id;
+    }
+    check_eq!(last, MAX_WIDGETS - 1);
+    // The app that comes with the OS asks only for what is offered, and gets a window.
+    let tasks = apps::built_in("tasks").ok_or("no tasks app")?;
+    check_eq!(apps::check("tasks", tasks), Ok(()));
+    check!(apps::wants_window(tasks) && !apps::wants_window(apps::built_in("hello").unwrap_or(&[])));
+    Ok(())
+}
+
+fn ui_anchors() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Anchor, Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let button = |form: &mut Form, x: usize, y: usize| form.add(Rect::new(x, y, 40, 20), "b", Kind::Button { primary: false });
+    let stays = button(&mut form, 10, 10);
+    let right = button(&mut form, 150, 10);
+    let corner = button(&mut form, 150, 90);
+    // Three rows of 24 pixels (and 3 around them) for eight lines.
+    let list = form.add_list(Rect::new(10, 36, 120, 78), &["1", "2", "3", "4", "5", "6", "7", "8"]);
+    form.set_anchor(right, Anchor { right: true, ..Anchor::default() });
+    form.set_anchor(corner, Anchor { right: true, bottom: true, ..Anchor::default() });
+    form.set_anchor(list, Anchor { wide: true, tall: true, ..Anchor::default() });
+    let place = |form: &Form, id: usize| form.widget(id).map(|w| w.rect);
+    let click = |form: &mut Form, x: usize, y: usize| {
+        form.pointer(x, y, true);
+        form.pointer(x, y, false)
+    };
+    // In a window of the size it was made for: where it was put.
+    let exact = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&exact.canvas());
+    check_eq!((place(&form, right), place(&form, list)), (Some(Rect::new(150, 10, 40, 20)), Some(Rect::new(10, 36, 120, 78))));
+    form.set_value(list, 7); // the last line: lines 6 to 8 show
+    check_eq!(form.widget(list).map(|w| w.kind), Some(Kind::List { chosen: 7, top: 5 }));
+    // 100 wider and 72 taller: each as anchored, and clicks land where the widgets are now.
+    let large = Surface::new(300, 192, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&large.canvas());
+    check_eq!(place(&form, stays), Some(Rect::new(10, 10, 40, 20)));
+    check_eq!(place(&form, right), Some(Rect::new(250, 10, 40, 20)));
+    check_eq!(place(&form, corner), Some(Rect::new(250, 162, 40, 20)));
+    check_eq!(place(&form, list), Some(Rect::new(10, 36, 220, 150)));
+    check_eq!(click(&mut form, 260, 170), Some(Event::Clicked(corner)));
+    check_eq!(click(&mut form, 160, 20), None); // where "right" was: nothing now
+    check_eq!(large.canvas().pixel(270, 20), LIGHT.control);
+    // Six rows now: the list shows its last six lines, not three and a gap.
+    check_eq!(form.widget(list).map(|w| w.kind), Some(Kind::List { chosen: 7, top: 2 }));
+    check_eq!(form.pointer(30, 36 + 3 + 5 * 24 + 5, true), None); // the sixth row is line 8, chosen already
+    form.pointer(30, 36 + 3 + 5 * 24 + 5, false);
+    check_eq!(click(&mut form, 30, 36 + 3 + 5), None);
+    check_eq!(form.value(list), 2); // the first row is line 3
+    // 40 narrower and 30 lower than it was made for: what is anchored makes room.
+    let small = Surface::new(160, 90, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&small.canvas());
+    check_eq!((place(&form, stays), place(&form, right)), (Some(Rect::new(10, 10, 40, 20)), Some(Rect::new(110, 10, 40, 20))));
+    check_eq!((place(&form, corner), place(&form, list)), (Some(Rect::new(110, 60, 40, 20)), Some(Rect::new(10, 36, 80, 48))));
+    check_eq!(click(&mut form, 120, 70), Some(Event::Clicked(corner)));
+    // Far smaller: as in a window half the size it was made for, cut off
+    // there; nothing shrinks below 32 pixels or leaves at the left or top.
+    let tiny = Surface::new(30, 20, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&tiny.canvas());
+    check_eq!((place(&form, corner), place(&form, list)), (Some(Rect::new(50, 30, 40, 20)), Some(Rect::new(10, 36, 32, 32))));
+    form.set_anchor(stays, Anchor { right: true, bottom: true, ..Anchor::default() });
+    form.draw(&tiny.canvas());
+    check_eq!(place(&form, stays), Some(Rect::new(0, 0, 40, 20)));
+    form.set_anchor(stays, Anchor::default());
+    // A widget added later is placed at the next drawing, like the others.
+    let late = button(&mut form, 100, 10);
+    form.set_anchor(late, Anchor { right: true, ..Anchor::default() });
+    form.draw(&large.canvas());
+    check_eq!(place(&form, late), Some(Rect::new(200, 10, 40, 20)));
+    // For apps: the bits of `ui_set(widget, 5, bits)`; made for 640 x 400.
+    let mut ui = crate::appui::AppUi::new();
+    let id = ui.add(2, [500, 300, 100, 30], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set(id, 5, 1 | 2));
+    let window = Surface::new(700, 450, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    ui.form.draw(&window.canvas());
+    check_eq!(ui.form.widget(id).map(|w| w.rect), Some(Rect::new(560, 350, 100, 30)));
+    check!(ui.set(id, 5, 4 | 8));
+    ui.form.draw(&window.canvas());
+    check_eq!(ui.form.widget(id).map(|w| w.rect), Some(Rect::new(500, 300, 160, 80)));
+    Ok(())
+}
+
+fn ui_picture() -> TestResult {
+    use crate::appui::{AppUi, MAX_PICTURES};
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let button = form.add(Rect::new(10, 90, 60, 24), "b", Kind::Button { primary: false });
+    // A place of 120 x 60 for a picture of 4 x 2: every pixel shows 30 x 30.
+    let picture = form.add_picture(Rect::new(40, 20, 120, 60));
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas); // nothing to show yet: no trouble
+    form.pointer(50, 30, true);
+    check_eq!(form.pointer(50, 30, false), None);
+    // Too few pixels, no size, not a picture: refused.
+    check!(!form.set_picture(picture, 4, 2, vec![0; 7]) && !form.set_picture(picture, 0, 2, vec![]) && !form.set_picture(button, 1, 1, vec![0]));
+    check!(!form.set_picture(picture, usize::MAX, 2, vec![0; 8]));
+    check!(form.set_picture(picture, 4, 2, vec![0x110000, 0x220000, 0x330000, 0x440000, 0x000011, 0x000022, 0x000033, 0x000044]));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(40, 20), canvas.pixel(69, 49), canvas.pixel(70, 49), canvas.pixel(70, 50)), (0x110000, 0x110000, 0x220000, 0x000022));
+    check_eq!((canvas.pixel(159, 79), canvas.pixel(160, 79), canvas.pixel(39, 20)), (0x000044, LIGHT.surface, LIGHT.surface));
+    // The button down on it: which pixel; dragged: each new pixel once.
+    check_eq!(form.pointer(75, 25, true), Some(Event::Pointed(picture, 1, 0, true)));
+    check_eq!(form.pointer(80, 30, true), None); // the same pixel still
+    check_eq!(form.pointer(80, 55, true), Some(Event::Pointed(picture, 1, 1, false)));
+    // Dragged off the picture: the nearest pixel, and no other widget is pressed.
+    check_eq!(form.pointer(190, 100, true), Some(Event::Pointed(picture, 3, 1, false)));
+    check_eq!(form.pointer(20, 100, true), Some(Event::Pointed(picture, 0, 1, false)));
+    check_eq!(form.pointer(20, 100, false), None);
+    // Pressed again on the same pixel: told again (a new stroke).
+    check_eq!(form.pointer(45, 70, true), Some(Event::Pointed(picture, 0, 1, true)));
+    form.pointer(45, 70, false);
+    // It takes no keys: Tab goes to the button and stays there.
+    check_eq!(form.focus(), None);
+    form.key(Key::Tab);
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(button));
+    // A tall picture in a wide place: its shape is kept, in the middle (30 x 60 at 85).
+    check!(form.set_picture(picture, 1, 2, vec![0xAAAAAA, 0xBBBBBB]));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(84, 30), canvas.pixel(85, 30), canvas.pixel(114, 60), canvas.pixel(115, 60)), (LIGHT.surface, 0xAAAAAA, 0xBBBBBB, LIGHT.surface));
+    // Beside it, in its place: the nearest pixel.
+    check_eq!(form.pointer(50, 60, true), Some(Event::Pointed(picture, 0, 1, true)));
+    form.pointer(50, 60, false);
+
+    // For apps: bytes as they have them, limits, and the event's number.
+    let mut ui = AppUi::new();
+    let id = ui.add(13, [0, 0, 100, 100], "", 0, 0).ok_or("no picture")?;
+    check!(ui.set_picture(id, 2, 1, &[0x33, 0x22, 0x11, 0xFF, 1, 2, 3, 4]));
+    check_eq!(ui.form.widget(id).and_then(|w| w.picture.as_ref()).map(|p| p.pixels.clone()), Some(vec![0x112233, 0x030201]));
+    check!(!ui.set_picture(id, 2, 1, &[0; 7]) && !ui.set_picture(id, 0, 1, &[]) && !ui.set_picture(id, 2000, 1, &[0; 8000]) && !ui.set_picture(99, 1, 1, &[0; 4]));
+    for _ in 1..MAX_PICTURES {
+        check!(ui.add(13, [0, 0, 10, 10], "", 0, 0).is_some());
+    }
+    check_eq!(ui.add(13, [0, 0, 10, 10], "", 0, 0), None);
+    check_eq!(AppUi::code(Event::Pointed(2, 287, 159, true)), 9 << 48 | 2 << 32 | 1 << 24 | 287 << 12 | 159);
+    let paint = crate::apps::built_in("paint").ok_or("no paint app")?;
+    check!(crate::apps::check("paint", paint).is_ok() && crate::apps::wants_window(paint));
+    Ok(())
+}
+
+fn ui_area() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_AREA};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    // Ten characters in a row (8 pixels at the left, 18 at the right),
+    // three rows of 18 pixels (6 above and under them).
+    let area = form.add(Rect::new(10, 10, 106, 66), "", Kind::Area { cursor: 0, top: 0 });
+    let button = form.add(Rect::new(10, 90, 60, 24), "b", Kind::Button { primary: false });
+    let text = |form: &Form| form.widget(area).map(|w| w.text.clone()).unwrap_or_default();
+    let at = |form: &Form| match form.widget(area).map(|w| w.kind) {
+        Some(Kind::Area { cursor, top }) => (cursor, top),
+        _ => (usize::MAX, usize::MAX),
+    };
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas); // nothing in it: one row, no trouble
+    check_eq!(form.key(Key::Char('x')), None);
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    check!(form.typing() && form.focus() == Some(area));
+    check_eq!((form.key(Key::Up), form.key(Key::Down), form.key(Key::Backspace), form.key(Key::Delete)), (None, None, None, None));
+    // Enter starts a new line (and says nothing is done, as a field would).
+    for c in "hello".chars() {
+        check_eq!(form.key(Key::Char(c)), Some(Event::Edited(area)));
+    }
+    check_eq!(form.key(Key::Enter), Some(Event::Edited(area)));
+    for c in "world".chars() {
+        form.key(Key::Char(c));
+    }
+    check_eq!((text(&form).as_str(), at(&form)), ("hello\nworld", (11, 0)));
+    // Up and down stay as far along the row; Home and End are the row's.
+    form.key(Key::Up);
+    check_eq!(at(&form).0, 5);
+    form.key(Key::Home);
+    check_eq!(at(&form).0, 0);
+    form.key(Key::Down);
+    check_eq!(at(&form).0, 6);
+    form.key(Key::End);
+    check_eq!(at(&form).0, 11);
+    form.key(Key::Left);
+    form.key(Key::Left);
+    check_eq!(form.key(Key::Backspace), Some(Event::Edited(area)));
+    check_eq!(form.key(Key::Delete), Some(Event::Edited(area)));
+    check_eq!((text(&form).as_str(), at(&form).0), ("hello\nwod", 8));
+    // Backspace at the start of a line joins it to the one before.
+    form.key(Key::Home);
+    check_eq!(form.key(Key::Backspace), Some(Event::Edited(area)));
+    check_eq!((text(&form).as_str(), at(&form).0), ("hellowod", 5));
+
+    // A line of 15 characters takes two rows: 10 and 5. Other text: the cursor at the start.
+    form.set_text(area, "abcdefghijklmno\nxy");
+    check_eq!(at(&form), (0, 0));
+    form.key(Key::Down);
+    check_eq!(at(&form).0, 10);
+    form.key(Key::End);
+    check_eq!(at(&form).0, 15);
+    form.key(Key::Up);
+    check_eq!(at(&form).0, 5);
+    // The end of a row that goes on: before its last character (after it
+    // is the next row's start, where Right goes).
+    form.key(Key::End);
+    check_eq!(at(&form).0, 9);
+    form.key(Key::Right);
+    form.key(Key::Home);
+    check_eq!(at(&form).0, 10);
+    // Words stay whole: a row ends after the last space that fits.
+    form.set_text(area, "aaa bbb ccc ddd");
+    form.key(Key::Down);
+    check_eq!(at(&form).0, 8);
+    form.key(Key::Up);
+    form.key(Key::End);
+    check_eq!(at(&form).0, 7);
+    form.set_text(area, "abcdefghijklmno\nxy");
+    // A click: the row under the pointer, the nearest gap, at most the row's end.
+    let click = |form: &mut Form, x: usize, y: usize| {
+        form.pointer(x, y, true);
+        form.pointer(x, y, false);
+    };
+    click(&mut form, 100, 57);
+    check_eq!(at(&form).0, 18);
+    click(&mut form, 37, 20); // between c and d: nearer to the gap after c
+    check_eq!(at(&form).0, 2);
+    click(&mut form, 39, 38);
+    check_eq!(at(&form).0, 13);
+
+    // More rows than fit: the rows move so that the cursor's is shown.
+    click(&mut form, 100, 57);
+    for _ in 0..3 {
+        form.key(Key::Enter);
+    }
+    check_eq!((text(&form).as_str(), at(&form)), ("abcdefghijklmno\nxy\n\n\n", (21, 3)));
+    form.key(Key::PageUp);
+    check_eq!(at(&form), (16, 2));
+    // Drawn: the cursor in the first row shown, at its start; white under it.
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(18, 20), canvas.pixel(18, 40), canvas.pixel(30, 60)), (LIGHT.accent, LIGHT.control, LIGHT.control));
+    // A click in the third row shown is in the text's fifth.
+    click(&mut form, 20, 57);
+    check_eq!(at(&form), (20, 2));
+    form.key(Key::PageDown);
+    check_eq!(at(&form), (21, 3));
+    form.key(Key::PageUp);
+    form.key(Key::PageUp);
+    check_eq!(at(&form), (0, 0));
+    // Tab goes on to the next widget; it is no character.
+    check_eq!(form.key(Key::Tab), None);
+    check_eq!((form.focus(), text(&form).len()), (Some(button), 21));
+
+    // Full: no more goes in, by a letter or by Enter.
+    let full: String = core::iter::repeat_n('a', MAX_AREA).collect();
+    form.set_text(area, &full);
+    click(&mut form, 20, 20);
+    check_eq!((form.key(Key::Char('b')), form.key(Key::Enter)), (None, None));
+    check_eq!(form.key(Key::Delete), Some(Event::Edited(area)));
+    check_eq!(form.key(Key::Enter), Some(Event::Edited(area)));
+    form.key(Key::PageDown);
+    form.draw(&canvas);
+    // Far too small for a character: still one in a row, and no trouble.
+    let mut small = Form::new(LIGHT);
+    let tiny = small.add(Rect::new(0, 0, 4, 4), "abc\nd", Kind::Area { cursor: 99, top: 99 });
+    small.draw(&canvas);
+    small.pointer(1, 1, true);
+    small.pointer(1, 1, false);
+    // The row in view was the last (the cursor was beyond the end): the click is in it.
+    check_eq!(small.widget(tiny).map(|w| w.kind), Some(Kind::Area { cursor: 4, top: 3 }));
+    small.key(Key::Down);
+    small.key(Key::End);
+    check_eq!(small.widget(tiny).map(|w| w.kind), Some(Kind::Area { cursor: 5, top: 3 }));
+    small.key(Key::PageUp);
+    check_eq!(small.widget(tiny).map(|w| w.kind), Some(Kind::Area { cursor: 3, top: 2 }));
+
+    // For apps: kind 14; lines stay, other control characters go, and so does what is too much.
+    let mut ui = AppUi::new();
+    let id = ui.add(14, [0, 0, 200, 100], "a\tb\r\nc", 0, 0).ok_or("no text area")?;
+    check_eq!(ui.text(id).as_str(), "ab\nc");
+    let long: String = core::iter::repeat_n('z', MAX_AREA + 50).collect();
+    check!(ui.set_text(id, &long));
+    check_eq!(ui.text(id).chars().count(), MAX_AREA);
+    let memo = crate::apps::built_in("memo").ok_or("no memo app")?;
+    check!(crate::apps::check("memo", memo).is_ok() && crate::apps::wants_window(memo));
+    Ok(())
+}
+
+fn ui_tips() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_TIP, TIP_DELAY};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let told = form.add(Rect::new(10, 10, 60, 24), "a", Kind::Button { primary: false });
+    let plain = form.add(Rect::new(100, 10, 60, 24), "b", Kind::Button { primary: false });
+    let low = form.add(Rect::new(130, 90, 60, 24), "c", Kind::Button { primary: false });
+    form.set_tip(told, "Tip");
+    form.set_tip(low, "A longer tip");
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    // Nothing under the pointer, or a widget without a tip: nothing to wait for.
+    check_eq!(form.tick(1000), None);
+    form.pointer(120, 20, false);
+    check_eq!((form.tick(1000), form.tip()), (None, None));
+    // On a widget with one: it shows when the pointer has rested there.
+    form.pointer(20, 20, false);
+    check_eq!(form.tick(1100), Some(1100 + TIP_DELAY));
+    check_eq!((form.tick(1100 + TIP_DELAY - 1), form.tip()), (Some(1100 + TIP_DELAY), None));
+    // It moved meanwhile: the wait starts again.
+    form.pointer(22, 20, false);
+    check_eq!((form.tick(1500), form.tick(1100 + TIP_DELAY), form.tip()), (Some(1500 + TIP_DELAY), Some(1500 + TIP_DELAY), None));
+    form.take_dirty();
+    check_eq!((form.tick(1500 + TIP_DELAY), form.tip()), (None, Some(told)));
+    check!(form.take_dirty());
+    // Drawn under the pointer (22, 20): 40 x 24 at 22, 42, in the color of text.
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(26, 46), canvas.pixel(60, 60), canvas.pixel(21, 50), canvas.pixel(26, 67)), (LIGHT.text, LIGHT.text, LIGHT.surface, LIGHT.surface));
+    // It stays while the pointer moves on the widget, and goes when it leaves.
+    form.pointer(30, 22, false);
+    check_eq!((form.tick(5000), form.tip()), (None, Some(told)));
+    form.pointer(80, 60, false);
+    check_eq!((form.tip(), form.tick(5001)), (None, None));
+    check!(form.take_dirty());
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(26, 46), LIGHT.surface);
+    // A press takes it away, and it stays away until the pointer has left the widget.
+    form.pointer(20, 20, false);
+    form.tick(6000);
+    form.tick(6000 + TIP_DELAY);
+    check_eq!(form.tip(), Some(told));
+    form.pointer(20, 20, true);
+    check_eq!((form.tip(), form.tick(9000)), (None, None));
+    check_eq!(form.pointer(20, 20, false), Some(Event::Clicked(told)));
+    check_eq!((form.tick(9100), form.tick(20_000), form.tip()), (None, None, None));
+    form.pointer(80, 60, false);
+    form.pointer(20, 20, false);
+    check_eq!(form.tick(21_000), Some(21_000 + TIP_DELAY));
+    form.tick(21_000 + TIP_DELAY);
+    check_eq!(form.tip(), Some(told));
+    // So does a key.
+    form.key(Key::Tab);
+    check_eq!((form.tip(), form.tick(30_000)), (None, None));
+    // At the bottom right: above the pointer, and within the window (112 wide: from 84).
+    form.pointer(180, 100, false);
+    form.tick(40_000);
+    form.tick(40_000 + TIP_DELAY);
+    check_eq!(form.tip(), Some(low));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(88, 74), canvas.pixel(190, 90), canvas.pixel(82, 80), canvas.pixel(198, 80)), (LIGHT.text, LIGHT.text, LIGHT.surface, LIGHT.surface));
+    // Its words taken away while it shows: gone. A question: no tips under it.
+    form.set_tip(low, "");
+    check_eq!((form.tip(), form.tick(50_000)), (None, None));
+    form.set_tip(low, "Back");
+    form.pointer(182, 100, false);
+    form.ask("Sure?", "", &["No", "Yes"]);
+    check_eq!((form.tick(60_000), form.tick(70_000), form.tip()), (None, None, None));
+    // No more than 60 characters, and no control characters.
+    let long: String = core::iter::repeat_n('x', MAX_TIP + 20).collect();
+    form.set_tip(plain, &long);
+    form.set_tip(told, "a\nb");
+    check_eq!((form.widget(plain).map(|w| w.tip.len()), form.widget(told).map(|w| w.tip.as_str())), (Some(MAX_TIP), Some("ab")));
+    // For apps: only for a widget there is.
+    let mut ui = AppUi::new();
+    let id = ui.add(2, [0, 0, 100, 30], "ok", 0, 0).ok_or("no button")?;
+    check!(ui.set_tip(id, "Fine") && !ui.set_tip(id + 1, "None"));
+    check_eq!(ui.form.widget(id).map(|w| w.tip.as_str()), Some("Fine"));
+    Ok(())
+}
+
+fn ui_menus() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 150);
+    // Titles of 56 pixels each (their name and 12 at each side): at 0, 56 and 112.
+    let bar = form.add_menus(Rect::new(0, 0, 200, 30), &[("File", &["New", "-", "Quit"]), ("Edit", &["Copy"]), ("Help", &["About"])]);
+    let button = form.add(Rect::new(120, 120, 60, 24), "b", Kind::Button { primary: false });
+    let surface = Surface::new(200, 150, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    let shown = |form: &Form| match form.widget(bar).map(|w| w.kind) {
+        Some(Kind::Menus { shown }) => shown,
+        _ => usize::MAX,
+    };
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    // A click on a title opens its menu: 140 wide under it, rows of 24 from 34 down.
+    check_eq!(click(&mut form, 10, 10), None);
+    check!(form.popup() && shown(&form) == 0);
+    // The pointer on another title: that menu instead. Beside the titles: nothing changes.
+    form.pointer(70, 10, false);
+    check_eq!(shown(&form), 1);
+    form.pointer(190, 10, false);
+    check_eq!(shown(&form), 1);
+    form.pointer(10, 10, false);
+    check_eq!(shown(&form), 0);
+    // On an entry it lights up, and a click picks it.
+    form.pointer(20, 90, false);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 90), canvas.pixel(100, 40), canvas.pixel(100, 70)), (LIGHT.accent, LIGHT.control, LIGHT.border));
+    check_eq!(click(&mut form, 20, 90), Some(Event::Picked(bar, 0, 2)));
+    check!(!form.popup());
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(100, 90), LIGHT.surface);
+    // The line between entries is none to pick; a click there, or anywhere
+    // else, only closes the menu (the button under it is not pressed).
+    click(&mut form, 10, 10);
+    check_eq!((click(&mut form, 20, 70), form.popup()), (None, false));
+    click(&mut form, 10, 10);
+    check_eq!((click(&mut form, 150, 130), form.popup()), (None, false));
+    check_eq!(click(&mut form, 150, 130), Some(Event::Clicked(button)));
+    // A click on the title of the open menu closes it.
+    click(&mut form, 70, 10);
+    check!(form.popup() && shown(&form) == 1);
+    check_eq!((click(&mut form, 70, 10), form.popup()), (None, false));
+    // The last menu stays within the window: from 58 (200 - 140 - 2), not from 112.
+    click(&mut form, 120, 10);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(57, 45), canvas.pixel(64, 36), canvas.pixel(196, 36)), (LIGHT.surface, LIGHT.control, LIGHT.control));
+    check_eq!(click(&mut form, 64, 40), Some(Event::Picked(bar, 2, 0)));
+
+    // With the keys: the bar has them after the click; Left and Right go along the titles.
+    check_eq!(form.focus(), Some(bar));
+    form.key(Key::Left);
+    form.key(Key::Left);
+    form.key(Key::Left);
+    check_eq!(shown(&form), 0);
+    // Down (or Enter) opens the menu at its first entry; Down and Up skip the line and go around.
+    check_eq!((form.key(Key::Down), form.popup()), (None, true));
+    form.key(Key::Down);
+    check_eq!(form.key(Key::Enter), Some(Event::Picked(bar, 0, 2)));
+    form.key(Key::Enter);
+    form.key(Key::Up);
+    check_eq!(form.key(Key::Char(' ')), Some(Event::Picked(bar, 0, 2)));
+    form.key(Key::Enter);
+    form.key(Key::Down);
+    form.key(Key::Down);
+    check_eq!(form.key(Key::Enter), Some(Event::Picked(bar, 0, 0)));
+    // Right: the next menu, at its first entry; around the ends.
+    form.key(Key::Enter);
+    form.key(Key::Right);
+    check_eq!(form.key(Key::Enter), Some(Event::Picked(bar, 1, 0)));
+    form.key(Key::Enter);
+    form.key(Key::Right);
+    form.key(Key::Right);
+    form.key(Key::Left);
+    check_eq!(form.key(Key::Enter), Some(Event::Picked(bar, 2, 0)));
+    // Esc closes it, and so does Tab; a letter does nothing.
+    form.key(Key::Enter);
+    check_eq!((form.key(Key::Char('x')), form.popup()), (None, true));
+    check_eq!((form.key(Key::Escape), form.popup()), (None, false));
+    form.key(Key::Enter);
+    check_eq!((form.key(Key::Tab), form.popup(), form.focus()), (None, false, Some(bar)));
+    // Other menus while one is open: it closes. A bar without menus, a
+    // menu without entries: nothing to open or pick, and no trouble.
+    form.key(Key::Enter);
+    form.set_menus(bar, vec![(String::from("Empty"), Vec::new()), (String::from("Lines"), vec![String::from("-")])]);
+    check!(!form.popup());
+    check_eq!((form.key(Key::Enter), form.key(Key::Down), form.key(Key::Enter), form.popup()), (None, None, None, true));
+    form.draw(&canvas);
+    form.key(Key::Right);
+    check_eq!((form.key(Key::Down), form.key(Key::Enter)), (None, None));
+    form.draw(&canvas);
+    form.key(Key::Escape);
+    form.set_menus(bar, Vec::new());
+    check_eq!((form.key(Key::Enter), form.key(Key::Right), form.key(Key::Enter), click(&mut form, 10, 10)), (None, None, None, None));
+    form.draw(&canvas);
+
+    // For apps: kind 15; a line for each title, its entries under it after a space.
+    let mut ui = AppUi::new();
+    let id = ui.add(15, [0, 0, 640, 30], " lost\nFile\n Save\n -\n\tLeave\nPage\n Clear", 0, 0).ok_or("no menu bar")?;
+    let w = ui.form.widget(id).ok_or("no widget")?;
+    check_eq!(w.items, vec![String::from("File"), String::from("Page")]);
+    check_eq!(w.menus, vec![vec![String::from("Save"), String::from("-"), String::from("Leave")], vec![String::from("Clear")]]);
+    // Eight menus of sixteen entries at most.
+    let many: String = (0..10).map(|menu| format!("M{menu}\n{}", " e\n".repeat(20))).collect();
+    check!(ui.set_text(id, &many));
+    let w = ui.form.widget(id).ok_or("no widget")?;
+    check_eq!((w.items.len(), w.menus.iter().map(|entries| entries.len()).max()), (8, Some(16)));
+    check_eq!(AppUi::code(Event::Picked(3, 2, 5)), 10 << 48 | 3 << 32 | 2 << 16 | 5);
+    Ok(())
+}
+
+fn ui_radio() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::{comb, Gallery};
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let radio = |form: &mut Form, y: usize, on: bool, group: u8| form.add(Rect::new(10, y, 100, 20), "r", Kind::Radio { on, group });
+    let (a, b, c) = (radio(&mut form, 10, true, 0), radio(&mut form, 35, false, 0), radio(&mut form, 60, false, 0));
+    let (other, lone) = (radio(&mut form, 85, true, 1), radio(&mut form, 85, false, 2));
+    let on = |form: &Form| [a, b, c, other, lone].map(|id| form.value(id));
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    // A click turns one on and the one of its group that was on off; other groups stay.
+    check_eq!(click(&mut form, 20, 45), Some(Event::Toggled(b, true)));
+    check_eq!(on(&form), [0, 1, 0, 1, 0]);
+    // One that is on stays on, without a word.
+    check_eq!((click(&mut form, 20, 45), on(&form)), (None, [0, 1, 0, 1, 0]));
+    // Space on the one the keys are at does the same.
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(c));
+    check_eq!(form.key(Key::Char(' ')), Some(Event::Toggled(c, true)));
+    check_eq!(on(&form), [0, 0, 1, 1, 0]);
+    // Set by the program: on turns the others off; off leaves none on.
+    form.set_value(a, 1);
+    check_eq!(on(&form), [1, 0, 0, 1, 0]);
+    form.set_value(a, 0);
+    form.set_value(lone, 7);
+    check_eq!(on(&form), [0, 0, 0, 1, 1]);
+    // Drawn: a round box of 18 pixels with a dot in the accent color when on.
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.set_value(b, 1);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(19, 45), canvas.pixel(19, 20), canvas.pixel(10, 36), canvas.pixel(13, 45)), (LIGHT.accent, LIGHT.control, LIGHT.surface, LIGHT.control));
+
+    // For apps: kind 16, with its group; one that starts on turns the others off.
+    let mut ui = AppUi::new();
+    let first = ui.add(16, [0, 0, 100, 20], "one", 1, 3).ok_or("no radio button")?;
+    let second = ui.add(16, [0, 30, 100, 20], "two", 1, 3).ok_or("no radio button")?;
+    let apart = ui.add(16, [0, 60, 100, 20], "three", 1, 4).ok_or("no radio button")?;
+    check_eq!([first, second, apart].map(|id| ui.form.value(id)), [0, 1, 1]);
+    check!(ui.set(first, 0, 1));
+    check_eq!([first, second, apart].map(|id| ui.form.value(id)), [1, 0, 1]);
+
+    // The gallery's last page: the radio buttons choose the picture's cells, a menu entry is named.
+    let mut gallery = Gallery::new();
+    let pixels = |gallery: &Gallery| gallery.form.widget(gallery.picture).and_then(|w| w.picture.as_ref()).map(|p| p.pixels.clone()).unwrap_or_default();
+    check!(gallery.form.value(gallery.sizes[1]) == 1 && pixels(&gallery) == comb(140, 105, 10));
+    gallery.form.set_value(gallery.sizes[2], 1);
+    gallery.event(Event::Toggled(gallery.sizes[2], true));
+    check!(pixels(&gallery) == comb(140, 105, 16) && pixels(&gallery) != comb(140, 105, 10));
+    gallery.event(Event::Picked(gallery.menus, 0, 3));
+    check_eq!(gallery.form.widget(gallery.picked).map(|w| w.text.as_str()), Some("Picked: Hive > Count the bees"));
+    gallery.event(Event::Picked(gallery.menus, 9, 9));
+    gallery.event(Event::Answered(1));
+    check!(gallery.form.value(gallery.sizes[1]) == 1 && pixels(&gallery) == comb(140, 105, 10));
+    check_eq!(gallery.form.widget(gallery.picked).map(|w| w.text.as_str()), Some("Pick something from a menu"));
+    // A comb has honey and walls, whatever its size (also none, or cells of nothing).
+    let honey = comb(40, 30, 6);
+    check!(honey.len() == 1200 && honey.contains(&0xF5B301) && honey.contains(&0xB87A00));
+    check!(comb(0, 0, 6).is_empty() && comb(8, 8, 0).len() == 64);
+    Ok(())
+}
+
+fn ui_stepper() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    // The minus in its first 30 pixels, the plus in its last 30.
+    let stepper = form.add(Rect::new(10, 10, 110, 32), "", Kind::Stepper { value: 1, max: 3 });
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    check_eq!(click(&mut form, 100, 20), Some(Event::Changed(stepper, 2)));
+    check_eq!(click(&mut form, 119, 20), Some(Event::Changed(stepper, 3)));
+    // At its end: no more, and no word.
+    check_eq!((click(&mut form, 100, 20), form.value(stepper)), (None, 3));
+    // Holding the button and moving is one step, not many; the number itself is no button.
+    check_eq!(form.pointer(20, 20, true), Some(Event::Changed(stepper, 2)));
+    check_eq!((form.pointer(22, 20, true), form.pointer(100, 20, true), form.pointer(100, 20, false)), (None, None, None));
+    check_eq!((click(&mut form, 60, 20), click(&mut form, 40, 20), click(&mut form, 89, 20), form.value(stepper)), (None, None, None, 2));
+    check_eq!(click(&mut form, 39, 20), Some(Event::Changed(stepper, 1)));
+    check_eq!(click(&mut form, 10, 20), Some(Event::Changed(stepper, 0)));
+    check_eq!((click(&mut form, 10, 20), form.value(stepper)), (None, 0));
+    // The keys: the arrows, + and -, Home and End.
+    check_eq!(form.focus(), Some(stepper));
+    check_eq!((form.key(Key::Left), form.key(Key::Char('-'))), (None, None));
+    check_eq!(form.key(Key::Right), Some(Event::Changed(stepper, 1)));
+    check_eq!(form.key(Key::Up), Some(Event::Changed(stepper, 2)));
+    check_eq!(form.key(Key::Char('+')), Some(Event::Changed(stepper, 3)));
+    check_eq!((form.key(Key::Char('+')), form.key(Key::End)), (None, None));
+    check_eq!(form.key(Key::Down), Some(Event::Changed(stepper, 2)));
+    check_eq!(form.key(Key::Home), Some(Event::Changed(stepper, 0)));
+    check_eq!(form.key(Key::End), Some(Event::Changed(stepper, 3)));
+    // Set by the program: within its range.
+    form.set_value(stepper, 99);
+    check_eq!(form.value(stepper), 3);
+    form.set_value(stepper, 1);
+    // Drawn: a box with the number in its middle; the side under the pointer is lit.
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas); // (the first drawing at this size places the widgets anew: nothing is under the pointer then)
+    form.pointer(16, 16, false);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(16, 16), canvas.pixel(112, 16), canvas.pixel(50, 16)), (LIGHT.control_hover, LIGHT.control, LIGHT.control));
+    // Too narrow for both sides: half each, and no trouble.
+    let narrow = form.add(Rect::new(150, 60, 20, 32), "", Kind::Stepper { value: 0, max: 0 });
+    check_eq!((click(&mut form, 155, 70), click(&mut form, 165, 70), form.value(narrow)), (None, None, 0));
+    form.draw(&canvas);
+
+    // For apps: kind 17, its value within its range.
+    let mut ui = AppUi::new();
+    let id = ui.add(17, [0, 0, 100, 32], "", 9, 5).ok_or("no stepper")?;
+    check_eq!(ui.form.value(id), 5);
+    check!(ui.set(id, 0, 2) && ui.form.value(id) == 2);
+    // The gallery's: so many jars, so much honey.
+    let mut gallery = Gallery::new();
+    let text = |gallery: &Gallery| gallery.form.widget(gallery.jars_text).map(|w| w.text.clone()).unwrap_or_default();
+    check_eq!(text(&gallery).as_str(), "That takes 1.35 kg of honey");
+    gallery.form.set_value(gallery.jars, 12);
+    gallery.event(Event::Changed(gallery.jars, 12));
+    check_eq!(text(&gallery).as_str(), "That takes 5.40 kg of honey");
+    gallery.form.set_value(gallery.jars, 0);
+    gallery.event(Event::Changed(gallery.jars, 0));
+    check_eq!(text(&gallery).as_str(), "No honey needed");
+    gallery.event(Event::Answered(1));
+    check_eq!((gallery.form.value(gallery.jars), text(&gallery).as_str()), (3, "That takes 1.35 kg of honey"));
+    Ok(())
+}
+
+fn ui_table() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 150);
+    // 3 pixels around; the names of the columns in the first 24, then three rows of 24.
+    let table = form.add_list(Rect::new(10, 10, 180, 102), &["a\t1", "b\t2", "c", "d\t4\textra", "e\t5"]);
+    form.set_columns(table, &[("Name", 80), ("Number", 40)]);
+    let at = |form: &Form| match form.widget(table).map(|w| w.kind) {
+        Some(Kind::List { chosen, top }) => (chosen, top),
+        _ => (usize::MAX, usize::MAX),
+    };
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    // A click on a name says which column: the first is 80 wide, the last
+    // takes the rest (up to the bar: there are more lines than rows).
+    check_eq!(click(&mut form, 20, 20), Some(Event::Header(table, 0)));
+    check_eq!(click(&mut form, 92, 20), Some(Event::Header(table, 0)));
+    check_eq!(click(&mut form, 93, 20), Some(Event::Header(table, 1)));
+    check_eq!(click(&mut form, 170, 20), Some(Event::Header(table, 1)));
+    check_eq!((click(&mut form, 185, 20), at(&form)), (None, (0, 0)));
+    // The rows are under the names: the first at 37, the third at 85.
+    check_eq!(click(&mut form, 20, 40), None); // (the chosen one already)
+    check_eq!(click(&mut form, 20, 90), Some(Event::Chosen(table, 2)));
+    check_eq!((click(&mut form, 20, 111), at(&form)), (None, (2, 0)));
+    // Three rows are a page; the last line comes into view.
+    form.key(Key::PageDown);
+    check_eq!(at(&form), (4, 2));
+    form.key(Key::Home);
+    // Drawn: the chosen row under the names, not over them; a line under the names.
+    let surface = Surface::new(200, 150, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(150, 16), canvas.pixel(150, 35), canvas.pixel(150, 40), canvas.pixel(150, 65)), (LIGHT.control, LIGHT.border, LIGHT.accent, LIGHT.control));
+    // The column the lines are in the order of: an arrow after its name
+    // ("Number", from 93 + 6: 48 wide, then 6 further; four lines from 23 down), up or down.
+    check_eq!(canvas.pixel(156, 24), LIGHT.control);
+    form.set_sorted(table, Some((1, false)));
+    check!(form.take_dirty());
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(156, 23), canvas.pixel(153, 23), canvas.pixel(153, 26), canvas.pixel(159, 26)), (LIGHT.text, LIGHT.control, LIGHT.text, LIGHT.text));
+    form.set_sorted(table, Some((1, true)));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(156, 26), canvas.pixel(153, 26), canvas.pixel(153, 23), canvas.pixel(159, 23)), (LIGHT.text, LIGHT.control, LIGHT.text, LIGHT.text));
+    // The same again changes nothing; a column there is not, or none: no arrow.
+    check!(form.take_dirty());
+    form.set_sorted(table, Some((1, true)));
+    check!(!form.take_dirty());
+    form.set_sorted(table, Some((7, false)));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(156, 23), canvas.pixel(156, 26)), (LIGHT.control, LIGHT.control));
+    form.set_sorted(table, None);
+    // In a taller window (anchored) more rows show.
+    form.set_anchor(table, crate::ui::Anchor { tall: true, ..Default::default() });
+    let tall = Surface::new(200, 200, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&tall.canvas());
+    check_eq!(click(&mut form, 20, 140), Some(Event::Chosen(table, 4)));
+    // No columns: a list again, its first row at the top.
+    form.set_columns(table, &[]);
+    form.draw(&tall.canvas());
+    check_eq!(click(&mut form, 20, 20), Some(Event::Chosen(table, 0)));
+    // Columns wider than the table, or of no width: no trouble.
+    form.set_columns(table, &[("Wide", 5000), ("None", 0), ("Last", 10)]);
+    form.draw(&canvas);
+    check_eq!(click(&mut form, 100, 20), Some(Event::Header(table, 0)));
+    // Not a list: no columns.
+    let button = form.add(Rect::new(10, 120, 60, 24), "b", Kind::Button { primary: false });
+    form.set_columns(button, &[("No", 10)]);
+    check_eq!(form.widget(button).map(|w| w.columns.len()), Some(0));
+
+    // For apps: kind 18; the first line has the columns, the rows keep their tabs.
+    let mut ui = AppUi::new();
+    let id = ui.add(18, [0, 0, 400, 200], "Planet:120\tMoons\tOdd:x\tTiny:1\nEarth\t1\nMars\t2", 0, 0).ok_or("no table")?;
+    let w = ui.form.widget(id).ok_or("no widget")?;
+    check_eq!(w.columns, vec![(String::from("Planet"), 120), (String::from("Moons"), 96), (String::from("Odd"), 96), (String::from("Tiny"), 16)]);
+    check_eq!(w.items, vec![String::from("Earth\t1"), String::from("Mars\t2")]);
+    check!(ui.set_text(id, "Venus\t0\r\nSaturn\t146"));
+    check_eq!(ui.form.widget(id).map(|w| w.items.clone()), Some(vec![String::from("Venus\t0"), String::from("Saturn\t146")]));
+    check_eq!(ui.text(id).as_str(), "Venus\t0");
+    // The sort mark: 1 + 2 * column, + 1 for large to small; 0 for none.
+    check!(ui.set(id, 6, 1 + 2 * 3 + 1));
+    check_eq!(ui.form.widget(id).and_then(|w| w.sorted), Some((3, true)));
+    check!(ui.set(id, 6, 1) && ui.form.widget(id).and_then(|w| w.sorted) == Some((0, false)));
+    check!(ui.set(id, 6, 0) && ui.form.widget(id).and_then(|w| w.sorted).is_none());
+    // A plain list still loses them.
+    let plain = ui.add(9, [0, 0, 100, 100], "a\tb", 0, 0).ok_or("no list")?;
+    check_eq!(ui.text(plain).as_str(), "ab");
+    check_eq!(AppUi::code(Event::Header(4, 3)), 11 << 48 | 4 << 32 | 3);
+    let planets = crate::apps::built_in("planets").ok_or("no planets app")?;
+    check!(crate::apps::check("planets", planets).is_ok() && crate::apps::wants_window(planets));
+    Ok(())
+}
+
+fn ui_swatches() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    // Squares of 32 pixels, 6 apart: at 10, 48 and 86.
+    let colors = form.add_swatches(Rect::new(10, 10, 150, 32), &[0xFF0000, 0x00FF00, 0x0000FF]);
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    check_eq!((form.value(colors), form.color(colors)), (0, Some(0xFF0000)));
+    check_eq!(click(&mut form, 60, 20), Some(Event::Chosen(colors, 1)));
+    check_eq!(form.color(colors), Some(0x00FF00));
+    // The chosen one again, between two, or beyond the last: nothing.
+    check_eq!((click(&mut form, 60, 20), click(&mut form, 44, 20), click(&mut form, 82, 20), click(&mut form, 130, 20)), (None, None, None, None));
+    check_eq!(click(&mut form, 117, 41), Some(Event::Chosen(colors, 2)));
+    // Left and Right, up to the ends.
+    check_eq!(form.focus(), Some(colors));
+    check_eq!((form.key(Key::Right), form.key(Key::Left)), (None, Some(Event::Chosen(colors, 1))));
+    check_eq!((form.key(Key::Left), form.key(Key::Left)), (Some(Event::Chosen(colors, 0)), None));
+    // Set by the program: the last one, for a number too large.
+    form.set_value(colors, 9);
+    check_eq!((form.value(colors), form.color(colors)), (2, Some(0x0000FF)));
+    // Drawn: each color in the middle of its square, a ring in the accent color around the chosen one.
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(26, 26), canvas.pixel(64, 26), canvas.pixel(102, 26)), (0xFF0000, 0x00FF00, 0x0000FF));
+    check_eq!((canvas.pixel(102, 10), canvas.pixel(64, 10), canvas.pixel(45, 26)), (LIGHT.accent, LIGHT.surface, LIGHT.surface));
+    // None: nothing to choose, and no trouble; a button has no color.
+    let none = form.add_swatches(Rect::new(10, 60, 150, 32), &[]);
+    let button = form.add(Rect::new(10, 96, 60, 20), "b", Kind::Button { primary: false });
+    check_eq!((click(&mut form, 20, 70), form.color(none), form.color(button), form.color(99)), (None, None, None, None));
+    form.set_value(none, 3);
+    form.draw(&canvas);
+
+    // For apps: kind 19; a line of six hex digits for each color, 16 at most; what is none is left out.
+    let mut ui = AppUi::new();
+    let id = ui.add(19, [0, 0, 300, 32], "000000\nD63B3B\nnot a color\n1234567\n ffffff \n", 2, 0).ok_or("no swatches")?;
+    check_eq!(ui.form.widget(id).map(|w| w.colors.clone()), Some(vec![0x000000, 0xD63B3B, 0xFFFFFF]));
+    check_eq!(ui.form.value(id), 2);
+    let many = "112233\n".repeat(40);
+    let id = ui.add(19, [0, 40, 300, 32], &many, 0, 0).ok_or("no swatches")?;
+    check_eq!(ui.form.widget(id).map(|w| w.colors.len()), Some(16));
+    Ok(())
+}
+
+fn ui_panel() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 150);
+    // The panel first: what is inside it is drawn over it, and gets the clicks.
+    let panel = form.add(Rect::new(10, 10, 180, 80), "Name", Kind::Panel);
+    let button = form.add(Rect::new(30, 40, 60, 24), "b", Kind::Button { primary: false });
+    let across = form.add(Rect::new(10, 100, 180, 11), "", Kind::Line);
+    let down = form.add(Rect::new(100, 115, 9, 30), "", Kind::Line);
+    let plain = form.add(Rect::new(120, 116, 60, 28), "", Kind::Panel);
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    check_eq!(click(&mut form, 40, 50), Some(Event::Clicked(button)));
+    // On the frame, in it beside the button, on a line: nothing, and the keys stay where they were.
+    check_eq!((click(&mut form, 10, 50), click(&mut form, 150, 60), click(&mut form, 50, 105), click(&mut form, 104, 130)), (None, None, None, None));
+    check_eq!(form.focus(), Some(button));
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(button)); // the only one Tab stops at
+    let _ = (panel, across, down, plain);
+    // Drawn: the frame's top edge through the middle of the name's row (at 18), broken by
+    // the name; not filled, the button on it; the lines through the middle of their places.
+    let surface = Surface::new(200, 150, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 18), canvas.pixel(100, 17), canvas.pixel(24, 18), canvas.pixel(10, 50), canvas.pixel(189, 50), canvas.pixel(100, 89)), (LIGHT.border, LIGHT.surface, LIGHT.surface, LIGHT.border, LIGHT.border, LIGHT.border));
+    check_eq!((canvas.pixel(150, 60), canvas.pixel(35, 45)), (LIGHT.surface, LIGHT.control));
+    check_eq!((canvas.pixel(50, 105), canvas.pixel(50, 104), canvas.pixel(104, 130), canvas.pixel(103, 130)), (LIGHT.border, LIGHT.surface, LIGHT.border, LIGHT.surface));
+    // Without a name: a frame from its very top.
+    check_eq!((canvas.pixel(150, 116), canvas.pixel(150, 130)), (LIGHT.border, LIGHT.surface));
+    // Too small for its name, or for anything: no trouble.
+    form.add(Rect::new(0, 0, 20, 4), "A long name", Kind::Panel);
+    form.add(Rect::new(0, 0, 0, 0), "", Kind::Line);
+    form.draw(&canvas);
+    // For apps: kinds 20 and 21.
+    let mut ui = AppUi::new();
+    let frame = ui.add(20, [0, 0, 100, 60], "Frame", 0, 0).ok_or("no panel")?;
+    let line = ui.add(21, [0, 70, 100, 3], "", 0, 0).ok_or("no line")?;
+    check_eq!((ui.form.widget(frame).map(|w| w.kind), ui.form.widget(line).map(|w| w.kind)), (Some(Kind::Panel), Some(Kind::Line)));
+    check_eq!(ui.text(frame).as_str(), "Frame");
+    Ok(())
+}
+
+fn ui_notice() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_TIP, NOTICE_TIME, TIP_DELAY};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let button = form.add(Rect::new(10, 10, 60, 24), "b", Kind::Button { primary: false });
+    form.set_tip(button, "Tip");
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    form.take_dirty();
+    check_eq!((form.tick(100), form.noticed()), (None, None));
+    // It shows at once, and its time counts from the next tick.
+    form.notice("Saved");
+    check!(form.take_dirty() && form.noticed() == Some("Saved"));
+    check_eq!(form.tick(5000), Some(5000 + NOTICE_TIME));
+    check_eq!((form.tick(5000 + NOTICE_TIME - 1), form.noticed()), (Some(5000 + NOTICE_TIME), Some("Saved")));
+    // Drawn in the bottom right corner (72 x 32 at 112, 72: 16 from the edges), in the color of text.
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(150, 75), canvas.pixel(118, 100), canvas.pixel(110, 88), canvas.pixel(150, 70), canvas.pixel(186, 88)), (LIGHT.text, LIGHT.text, LIGHT.surface, LIGHT.surface, LIGHT.surface));
+    // Clicks and keys go on under it.
+    form.pointer(20, 20, true);
+    check_eq!((form.pointer(20, 20, false), form.noticed()), (Some(Event::Clicked(button)), Some("Saved")));
+    form.take_dirty();
+    // Its time is up: gone, and the window is to be drawn again.
+    check_eq!((form.tick(5000 + NOTICE_TIME), form.noticed()), (None, None));
+    check!(form.take_dirty());
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(150, 75), LIGHT.surface);
+    // Another one takes the first one's place, with its own time.
+    form.notice("One");
+    form.tick(10_000);
+    form.notice("Two");
+    check_eq!((form.tick(11_000), form.noticed()), (Some(11_000 + NOTICE_TIME), Some("Two")));
+    check_eq!((form.tick(10_000 + NOTICE_TIME), form.noticed()), (Some(11_000 + NOTICE_TIME), Some("Two")));
+    // With a tip waiting too: the one that is due first.
+    form.pointer(80, 60, false);
+    form.pointer(20, 20, false);
+    check_eq!(form.tick(11_100), Some(11_100 + TIP_DELAY));
+    check_eq!((form.tick(11_100 + TIP_DELAY), form.tip()), (Some(11_000 + NOTICE_TIME), Some(button)));
+    // No words: none any more. Too many: 60 of them; wider than the window: no trouble.
+    form.notice("");
+    check_eq!((form.tick(12_000), form.noticed()), (None, None));
+    let long: String = core::iter::repeat_n('x', MAX_TIP + 30).collect();
+    form.notice(&long);
+    check_eq!(form.noticed().map(|words| words.len()), Some(MAX_TIP));
+    form.draw(&canvas);
+    form.notice("a\nb");
+    check_eq!(form.noticed(), Some("ab"));
+    // The gallery says so when it was reset.
+    let mut gallery = Gallery::new();
+    gallery.event(Event::Answered(1));
+    check_eq!(gallery.form.noticed(), Some("The gallery is as it was"));
+    Ok(())
+}
+
+fn ui_link() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    // Four letters (32 pixels) in a place of 100 x 24: the words at 14..30, the line under them at 30.
+    let link = form.add(Rect::new(10, 10, 100, 24), "More", Kind::Link);
+    let other = form.add(Rect::new(10, 50, 100, 24), "Less", Kind::Link);
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let count = |color: u32, y: usize| (10..110).filter(|x| canvas.pixel(*x, y) == color).count();
+    form.draw(&canvas);
+    // In the accent color, and no line under it.
+    check!((14..30).any(|y| count(LIGHT.accent, y) > 0));
+    check_eq!((count(LIGHT.accent, 30), count(LIGHT.text, 20)), (0, 0));
+    // The pointer on it: the line, as wide as the words.
+    check_eq!(form.pointer(20, 20, false), None);
+    form.draw(&canvas);
+    check_eq!((count(LIGHT.accent, 30), canvas.pixel(10, 30), canvas.pixel(41, 30), canvas.pixel(42, 30)), (32, LIGHT.accent, LIGHT.accent, LIGHT.surface));
+    // A click tells so, and the keys go there; Space and Enter click too, Tab goes on.
+    check_eq!((form.pointer(20, 20, true), form.pointer(20, 20, false), form.focus()), (None, Some(Event::Clicked(link)), Some(link)));
+    check_eq!((form.key(Key::Char(' ')), form.key(Key::Enter)), (Some(Event::Clicked(link)), Some(Event::Clicked(link))));
+    form.key(Key::Tab);
+    check_eq!((form.focus(), form.key(Key::Enter)), (Some(other), Some(Event::Clicked(other))));
+    // Pressed and let go beside it: nothing.
+    form.pointer(20, 20, true);
+    check_eq!(form.pointer(150, 80, false), None);
+    // Switched off: no click, no line, paler.
+    form.set_enabled(link, false);
+    form.pointer(20, 20, true);
+    check_eq!(form.pointer(20, 20, false), None);
+    form.draw(&canvas);
+    check_eq!((count(LIGHT.accent, 30), (14..30).map(|y| count(LIGHT.accent, y)).sum::<usize>()), (0, 0));
+    // No room: no trouble.
+    form.add(Rect::new(0, 0, 3, 0), "Long words", Kind::Link);
+    form.pointer(1, 0, false);
+    form.draw(&canvas);
+    // For apps: kind 23, a click is event 1.
+    let mut ui = AppUi::new();
+    let more = ui.add(23, [0, 0, 100, 24], "More", 0, 0).ok_or("no link")?;
+    check_eq!((ui.form.widget(more).map(|w| w.kind), ui.text(more).as_str()), (Some(Kind::Link), "More"));
+    check_eq!(AppUi::code(Event::Clicked(more)) >> 48, 1);
+    // The gallery's link says something in a notice.
+    let mut gallery = Gallery::new();
+    gallery.event(Event::Clicked(gallery.about));
+    check!(gallery.form.noticed().is_some());
+    Ok(())
+}
+
+fn ui_badge() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let badge = form.add(Rect::new(10, 10, 100, 30), "12", Kind::Badge);
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let count = |color: u32, y: usize| (0..200).filter(|x| canvas.pixel(*x, y) == color).count();
+    form.draw(&canvas);
+    // Two digits: a pill of 32 x 20 at 10, 15 (in the middle of its place's
+    // height), in the accent color, the digits in the color of the window.
+    check_eq!((canvas.pixel(26, 16), canvas.pixel(12, 25), canvas.pixel(40, 25), canvas.pixel(43, 25), canvas.pixel(26, 13), canvas.pixel(26, 36)), (LIGHT.accent, LIGHT.accent, LIGHT.accent, LIGHT.surface, LIGHT.surface, LIGHT.surface));
+    check!((17..33).any(|y| (14..38).any(|x| canvas.pixel(x, y) == LIGHT.surface)));
+    // Round ends: its corner is not filled.
+    check!(canvas.pixel(10, 15) != LIGHT.accent);
+    // Nothing to click, and Tab passes it by.
+    let pressed = form.pointer(20, 25, true);
+    check_eq!((pressed, form.pointer(20, 25, false), form.focus()), (None, None, None));
+    // More text, a wider pill; none, no pill.
+    form.set_text(badge, "1234");
+    canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(50, 16), canvas.pixel(60, 25)), (LIGHT.accent, LIGHT.surface));
+    form.set_text(badge, "");
+    canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((15..35).map(|y| count(LIGHT.accent, y)).sum::<usize>(), 0);
+    // Longer than its place, or no place at all: no trouble, and not outside it.
+    form.set_text(badge, "a very long word for a badge");
+    form.add(Rect::new(150, 50, 10, 3), "9", Kind::Badge);
+    form.add(Rect::new(0, 0, 0, 0), "9", Kind::Badge);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 25), canvas.pixel(112, 25)), (LIGHT.accent, LIGHT.surface));
+    // For apps: kind 24.
+    let mut ui = AppUi::new();
+    let new = ui.add(24, [0, 0, 60, 20], "New", 0, 0).ok_or("no badge")?;
+    check_eq!((ui.form.widget(new).map(|w| w.kind), ui.text(new).as_str()), (Some(Kind::Badge), "New"));
+    Ok(())
+}
+
+fn ui_segments() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let names = |lines: &[&str]| lines.iter().map(|line| String::from(*line)).collect::<Vec<_>>();
+    let mut form = Form::new(LIGHT);
+    form.set_design(220, 100);
+    // Three in 180 pixels: 10..70, 70..130, 130..190.
+    let segments = form.add(Rect::new(10, 10, 180, 32), "", Kind::Segments { chosen: 0 });
+    form.set_items(segments, names(&["One", "Two", "Three"]));
+    let surface = Surface::new(220, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    // The first is chosen: a block in the accent color inside the frame; the others are not.
+    check_eq!((form.value(segments), canvas.pixel(16, 16), canvas.pixel(100, 16), canvas.pixel(160, 16), canvas.pixel(100, 10)), (0, LIGHT.accent, LIGHT.control, LIGHT.control, LIGHT.border));
+    // A click on the third chooses it; once more says nothing.
+    check_eq!(form.pointer(150, 20, true), Some(Event::Chosen(segments, 2)));
+    check_eq!((form.pointer(150, 20, false), form.pointer(150, 20, true), form.pointer(150, 20, false)), (None, None, None));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(16, 16), canvas.pixel(136, 16), form.focus()), (LIGHT.control, LIGHT.accent, Some(segments)));
+    // Left and Right, and no further than the ends.
+    check_eq!((form.key(Key::Right), form.key(Key::Left), form.key(Key::Left), form.key(Key::Left)), (None, Some(Event::Chosen(segments, 1)), Some(Event::Chosen(segments, 0)), None));
+    // Set by the program: no event, and too large is the last.
+    form.set_value(segments, 9);
+    check_eq!(form.value(segments), 2);
+    // Other choices: the first is chosen again.
+    form.set_items(segments, names(&["A", "B"]));
+    check_eq!((form.value(segments), form.pointer(120, 20, true)), (0, Some(Event::Chosen(segments, 1))));
+    form.pointer(120, 20, false);
+    // Switched off: no choosing. None at all, or no room: no trouble.
+    form.set_enabled(segments, false);
+    check_eq!((form.pointer(20, 20, true), form.pointer(20, 20, false), form.value(segments)), (None, None, 1));
+    form.draw(&canvas);
+    let empty = form.add(Rect::new(10, 50, 100, 32), "", Kind::Segments { chosen: 0 });
+    let tiny = form.add(Rect::new(10, 90, 5, 4), "", Kind::Segments { chosen: 0 });
+    form.set_items(tiny, names(&["a", "b", "c"]));
+    check_eq!((form.pointer(20, 60, true), form.pointer(20, 60, false)), (None, None));
+    form.set_value(empty, 3);
+    form.pointer(11, 91, true);
+    form.pointer(11, 91, false);
+    form.draw(&canvas);
+    // For apps: kind 25, its text a line for each, `a` the chosen one.
+    let mut ui = AppUi::new();
+    let sizes = ui.add(25, [0, 0, 180, 32], "S\nM\nL\n", 1, 0).ok_or("no segments")?;
+    check_eq!((ui.form.widget(sizes).map(|w| w.kind), ui.text(sizes).as_str()), (Some(Kind::Segments { chosen: 1 }), "M"));
+    check!(ui.set_text(sizes, "X\nY\n"));
+    check_eq!(ui.text(sizes).as_str(), "X");
+    // The gallery's set the level.
+    let mut gallery = Gallery::new();
+    check_eq!(gallery.form.value(gallery.levels), 1);
+    gallery.event(Event::Chosen(gallery.levels, 2));
+    check_eq!((gallery.form.value(gallery.slider), gallery.form.value(gallery.progress)), (100, 100));
+    Ok(())
+}
+
+fn ui_secret() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    // What a field of 180 x 32 looks like with this text, secret or not.
+    let drawn = |text: &str, secret: bool| {
+        let mut form = Form::new(LIGHT);
+        form.set_design(200, 100);
+        let field = form.add(Rect::new(10, 10, 180, 32), text, Kind::Field { cursor: 0 });
+        form.set_secret(field, secret);
+        form.draw(&canvas);
+        (10..42).flat_map(|y| (10..190).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).collect::<Vec<u32>>()
+    };
+    // A secret looks like as many stars, whatever it is; and not like itself.
+    check!(drawn("honey", true) == drawn("*****", false));
+    check!(drawn("honey", true) == drawn("wings", true));
+    check!(drawn("honey", true) != drawn("honey", false));
+    check!(drawn("honey", true) != drawn("honeys", true));
+    check!(drawn("", true) == drawn("", false));
+    // Typing and reading are as ever: the program gets what was typed.
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let field = form.add(Rect::new(10, 10, 180, 32), "", Kind::Field { cursor: 0 });
+    form.set_secret(field, true);
+    form.take_dirty();
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    check_eq!((form.key(Key::Char('b')), form.key(Key::Char('e')), form.key(Key::Char('x')), form.key(Key::Backspace)), (Some(Event::Edited(field)), Some(Event::Edited(field)), Some(Event::Edited(field)), Some(Event::Edited(field))));
+    check_eq!(form.widget(field).map(|w| w.text.as_str()), Some("be"));
+    check_eq!(form.key(Key::Enter), Some(Event::Submitted(field)));
+    // Switching it is something to draw; saying the same again is not. Only a field can be secret.
+    form.take_dirty();
+    form.set_secret(field, true);
+    check!(!form.take_dirty());
+    form.set_secret(field, false);
+    check!(form.take_dirty() && form.widget(field).is_some_and(|w| !w.secret));
+    let label = form.add(Rect::new(10, 60, 100, 20), "words", Kind::Label);
+    form.set_secret(label, true);
+    form.set_secret(99, true);
+    check!(form.widget(label).is_some_and(|w| !w.secret));
+    // For apps: `ui_set` 7, for a field only.
+    let mut ui = AppUi::new();
+    let word = ui.add(8, [0, 0, 100, 32], "", 0, 0).ok_or("no field")?;
+    let button = ui.add(2, [0, 40, 100, 32], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set(word, 7, 1) && ui.form.widget(word).is_some_and(|w| w.secret));
+    check!(ui.set(word, 7, 0) && ui.form.widget(word).is_some_and(|w| !w.secret));
+    check!(!ui.set(button, 7, 1) && !ui.set(99, 7, 1));
+    // The gallery has one.
+    let gallery = Gallery::new();
+    check!(gallery.form.widget(gallery.secret).is_some_and(|w| w.secret));
+    Ok(())
+}
+
+fn ui_hint() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_TIP};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let field = form.add(Rect::new(10, 10, 180, 32), "", Kind::Field { cursor: 0 });
+    // How many pixels inside the field have the color of text, and how many any other than the field's own.
+    let look = |form: &mut Form| {
+        form.draw(&canvas);
+        let inside = (14..38).flat_map(|y| (16..184).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y));
+        (inside.clone().filter(|color| *color == LIGHT.text).count(), inside.filter(|color| *color != LIGHT.control).count())
+    };
+    check_eq!(look(&mut form), (0, 0));
+    // A hint: something in the empty field, and not in the color of what is typed.
+    form.take_dirty();
+    form.set_hint(field, "Name");
+    check!(form.take_dirty());
+    let (dark, hinted) = look(&mut form);
+    check!(dark == 0 && hinted > 0);
+    // With the keys in the field it stays (beside the cursor) until something is typed.
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    check!(look(&mut form).0 == 0 && look(&mut form).1 > hinted);
+    check_eq!(form.key(Key::Char('N')), Some(Event::Edited(field)));
+    let (dark, _) = look(&mut form);
+    check!(dark > 0);
+    // What was typed is the text; the hint never is. Emptied again: the hint again.
+    check_eq!(form.widget(field).map(|w| (w.text.as_str(), w.hint.as_str())), Some(("N", "Name")));
+    form.key(Key::Backspace);
+    check_eq!(look(&mut form).0, 0);
+    // In a secret field the hint is words, not stars.
+    form.key(Key::Tab);
+    let plain = look(&mut form);
+    form.set_secret(field, true);
+    check_eq!(look(&mut form), plain);
+    // 60 characters at most, no control characters; longer than the field: no trouble. Only a field has one.
+    let long: String = core::iter::repeat_n('x', MAX_TIP + 30).collect();
+    form.set_hint(field, &long);
+    check_eq!(form.widget(field).map(|w| w.hint.len()), Some(MAX_TIP));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(195, 26), canvas.pixel(5, 26)), (LIGHT.surface, LIGHT.surface));
+    form.set_hint(field, "a\nb");
+    check_eq!(form.widget(field).map(|w| w.hint.as_str()), Some("ab"));
+    let label = form.add(Rect::new(10, 60, 100, 20), "words", Kind::Label);
+    form.set_hint(label, "no");
+    form.set_hint(99, "no");
+    check!(form.widget(label).is_some_and(|w| w.hint.is_empty()));
+    // For apps: for a field only.
+    let mut ui = AppUi::new();
+    let word = ui.add(8, [0, 0, 100, 32], "", 0, 0).ok_or("no field")?;
+    let button = ui.add(2, [0, 40, 100, 32], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set_hint(word, "Your name") && ui.form.widget(word).is_some_and(|w| w.hint == "Your name"));
+    check!(!ui.set_hint(button, "no") && !ui.set_hint(99, "no"));
+    check_eq!(ui.text(word).as_str(), "");
+    Ok(())
+}
+
+fn ui_busy() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Form, Kind, BUSY_STEP, LIGHT};
+    let surface = Surface::new(100, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(100, 100);
+    // In 60 x 60 at 20, 20: dots of 10, their middles 25 from the middle (50, 50).
+    // The top one is at 45..55, 20..30, the right one at 70..80, 45..55.
+    let busy = form.add(Rect::new(20, 20, 60, 60), "", Kind::Busy);
+    form.draw(&canvas);
+    form.take_dirty();
+    // At time 0 the light is on the top dot; the one after it (to the right, the
+    // light comes to it last) is the palest, the one before it the next brightest.
+    let (top, right, left) = (canvas.pixel(50, 25), canvas.pixel(75, 50), canvas.pixel(25, 50));
+    check_eq!((top, canvas.pixel(50, 50), canvas.pixel(22, 22)), (LIGHT.accent, LIGHT.surface, LIGHT.surface));
+    check!(right != LIGHT.surface && left != LIGHT.surface && right != top && left != top && right != left);
+    // It says when the light moves on, and until then there is nothing to draw.
+    check_eq!((form.tick(0), form.take_dirty()), (Some(BUSY_STEP), false));
+    check_eq!((form.tick(BUSY_STEP - 1), form.take_dirty()), (Some(BUSY_STEP), false));
+    // Two steps on the light is on the right dot, and the top one has faded.
+    check_eq!((form.tick(2 * BUSY_STEP), form.take_dirty()), (Some(3 * BUSY_STEP), true));
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(75, 50), LIGHT.accent);
+    check!(canvas.pixel(50, 25) != LIGHT.accent && canvas.pixel(50, 25) != LIGHT.surface);
+    // After eight steps it is where it was.
+    form.tick(8 * BUSY_STEP);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(50, 25), canvas.pixel(75, 50), canvas.pixel(25, 50)), (top, right, left));
+    // Nothing to click, Tab passes it by.
+    let pressed = form.pointer(50, 25, true);
+    check_eq!((pressed, form.pointer(50, 25, false), form.focus()), (None, None, None));
+    // Out of sight it does not ask to be told the time; in sight again it does.
+    form.take_dirty();
+    form.set_visible(busy, false);
+    check_eq!(form.tick(20 * BUSY_STEP), None);
+    form.take_dirty();
+    check_eq!((form.tick(30 * BUSY_STEP), form.take_dirty()), (None, false));
+    form.set_visible(busy, true);
+    check_eq!(form.tick(31 * BUSY_STEP + 5), Some(32 * BUSY_STEP));
+    // A very late time, or no room: no trouble.
+    form.tick(u64::MAX);
+    form.add(Rect::new(0, 0, 5, 40), "", Kind::Busy);
+    form.add(Rect::new(0, 0, 0, 0), "", Kind::Busy);
+    form.draw(&canvas);
+    // For apps: kind 26.
+    let mut ui = AppUi::new();
+    let sign = ui.add(26, [0, 0, 24, 24], "", 0, 0).ok_or("no busy sign")?;
+    check_eq!(ui.form.widget(sign).map(|w| w.kind), Some(Kind::Busy));
+    // The gallery's turns on its first page only.
+    let mut gallery = Gallery::new();
+    check!(gallery.form.tick(0).is_some() && gallery.form.widget(gallery.busy).is_some_and(|w| w.visible));
+    gallery.form.set_value(gallery.tabs, 1);
+    gallery.event(crate::ui::Event::Chosen(gallery.tabs, 1));
+    check_eq!(gallery.form.tick(BUSY_STEP), None);
+    Ok(())
+}
+
+fn ui_align() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Align, Form, Kind, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    // Two letters (16 pixels) in a place of 160 from 20 on; a heading's are twice as large.
+    let label = form.add(Rect::new(20, 10, 160, 20), "MM", Kind::Label);
+    let heading = form.add(Rect::new(20, 40, 160, 40), "MM", Kind::Heading);
+    // The columns in which there is ink, for the rows of a widget: the first and the one after the last.
+    let ink = |form: &mut Form, rows: core::ops::Range<usize>| {
+        canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+        form.draw(&canvas);
+        let columns: Vec<usize> = (0..200).filter(|x| rows.clone().any(|y| canvas.pixel(*x, y) != LIGHT.surface)).collect();
+        (columns.first().copied().unwrap_or(0), columns.last().map_or(0, |x| x + 1))
+    };
+    // At the left, as ever: within the first 16 (32) pixels of the place.
+    let (from, to) = ink(&mut form, 10..30);
+    check!(from >= 20 && to <= 36);
+    let (left_from, left_to) = (from, to);
+    // In the middle: the same letters 72 pixels further; at the right: 144.
+    form.take_dirty();
+    form.set_align(label, Align::Center);
+    check!(form.take_dirty());
+    check_eq!(ink(&mut form, 10..30), (left_from + 72, left_to + 72));
+    form.set_align(label, Align::Right);
+    check_eq!(ink(&mut form, 10..30), (left_from + 144, left_to + 144));
+    check!(left_to + 144 <= 180);
+    // A heading too: its 32 pixels end at the place's right edge.
+    let (from, to) = ink(&mut form, 40..80);
+    check!(from >= 20 && to <= 52);
+    form.set_align(heading, Align::Right);
+    check_eq!(ink(&mut form, 40..80), (from + 128, to + 128));
+    // The same again is nothing to draw. Words longer than the place: what fits, inside it.
+    form.take_dirty();
+    form.set_align(heading, Align::Right);
+    check!(!form.take_dirty());
+    form.set_text(label, "a great many words that do not fit in here");
+    let (from, to) = ink(&mut form, 10..30);
+    check!(from >= 20 && to <= 180);
+    // Other widgets place their own words.
+    let button = form.add(Rect::new(20, 82, 60, 16), "b", Kind::Button { primary: false });
+    form.set_align(button, Align::Right);
+    form.set_align(99, Align::Right);
+    check_eq!(form.widget(button).map(|w| w.align), Some(Align::Left));
+    // For apps: `ui_set` 8 with 0, 1 or 2, for labels and headings.
+    let mut ui = AppUi::new();
+    let words = ui.add(0, [0, 0, 100, 20], "w", 0, 0).ok_or("no label")?;
+    let title = ui.add(1, [0, 30, 100, 32], "t", 0, 0).ok_or("no heading")?;
+    let press = ui.add(2, [0, 70, 100, 32], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set(words, 8, 2) && ui.set(title, 8, 1));
+    check_eq!((ui.form.widget(words).map(|w| w.align), ui.form.widget(title).map(|w| w.align)), (Some(Align::Right), Some(Align::Center)));
+    check!(ui.set(words, 8, 0) && ui.form.widget(words).is_some_and(|w| w.align == Align::Left));
+    check!(!ui.set(words, 8, 3) && !ui.set(press, 8, 1) && !ui.set(99, 8, 1));
+    Ok(())
+}
+
+fn ui_paragraph() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Form, Kind, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let picture = |form: &mut Form| {
+        canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+        form.draw(&canvas);
+        (0..100).flat_map(|y| (0..200).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).collect::<Vec<u32>>()
+    };
+    // A paragraph of this text in a place of this size looks like these labels, one under the other in rows of 18.
+    let same = |text: &str, width: usize, height: usize, rows: &[&str]| {
+        let mut paragraph = Form::new(LIGHT);
+        paragraph.set_design(200, 100);
+        paragraph.add(Rect::new(10, 10, width, height), text, Kind::Paragraph);
+        let mut labels = Form::new(LIGHT);
+        labels.set_design(200, 100);
+        for (i, row) in rows.iter().enumerate() {
+            labels.add(Rect::new(10, 10 + i * 18, width, 18), row, Kind::Label);
+        }
+        picture(&mut paragraph) == picture(&mut labels)
+    };
+    // Ten letters wide: a row ends after the last word that fits.
+    check!(same("one two three four five", 80, 54, &["one two", "three", "four five"]));
+    check!(!same("one two three four five", 80, 54, &["one two th", "ree four f", "ive"]));
+    // Wider, fewer rows; a new line starts one; an empty line is an empty row.
+    check!(same("one two three four five", 160, 54, &["one two three four", "five"]));
+    check!(same("one\ntwo\n\nfour", 80, 80, &["one", "two", "", "four"]));
+    // A word longer than a row is cut. Rows that have no room are left out.
+    check!(same("abcdefghijklmno", 80, 54, &["abcdefghij", "klmno"]));
+    check!(same("one two three four five", 80, 36, &["one two", "three"]));
+    check!(same("one two three four five", 80, 17, &[]));
+    // Nothing, or no room: no trouble.
+    check!(same("", 80, 54, &[]));
+    check!(same("words", 7, 54, &[]));
+    check!(same("words", 0, 0, &[]));
+    // Nothing to click, Tab passes it by; other text is something to draw.
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let words = form.add(Rect::new(10, 10, 80, 54), "one two", Kind::Paragraph);
+    let pressed = form.pointer(20, 20, true);
+    check_eq!((pressed, form.pointer(20, 20, false), form.focus()), (None, None, None));
+    form.take_dirty();
+    form.set_text(words, "three");
+    check!(form.take_dirty());
+    // For apps: kind 27; its text may be long and have new lines.
+    let mut ui = AppUi::new();
+    let long: String = core::iter::repeat_n("word ", 100).collect();
+    let about = ui.add(27, [0, 0, 300, 200], &long, 0, 0).ok_or("no paragraph")?;
+    check_eq!(ui.form.widget(about).map(|w| (w.kind, w.text.len())), Some((Kind::Paragraph, 500)));
+    check!(ui.set_text(about, "one\ntwo"));
+    check_eq!(ui.text(about).as_str(), "one\ntwo");
+    Ok(())
+}
+
+fn ui_double_click() -> TestResult {
+    use crate::gallery::Gallery;
+    use crate::gfx::Rect;
+    use crate::ui::{Event, Form, LIGHT, DOUBLE_CLICK};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 200);
+    // Rows of 24 from 14 on: the first at 14..38, the second at 38..62.
+    let list = form.add_list(Rect::new(10, 10, 180, 150), &["one", "two", "three"]);
+    let other = form.add_list(Rect::new(10, 165, 180, 30), &["solo"]);
+    let click = |form: &mut Form, y: usize, now: u64| {
+        form.tick(now);
+        let event = form.pointer(50, y, true);
+        event.or(form.pointer(50, y, false))
+    };
+    // A click chooses; one more on the same line in time: the list is clicked.
+    check_eq!(click(&mut form, 50, 1000), Some(Event::Chosen(list, 1)));
+    check_eq!((click(&mut form, 50, 1000 + DOUBLE_CLICK), form.value(list)), (Some(Event::Clicked(list)), 1));
+    // A third click is the first of a new pair, not a double click again.
+    check_eq!(click(&mut form, 50, 1100 + DOUBLE_CLICK), None);
+    check_eq!(click(&mut form, 50, 1200 + DOUBLE_CLICK), Some(Event::Clicked(list)));
+    // Too late: only a click on the line that is chosen already.
+    check_eq!(click(&mut form, 50, 5000), None);
+    check_eq!(click(&mut form, 50, 5001 + DOUBLE_CLICK), None);
+    // The second click was in time for the one before it, though.
+    check_eq!(click(&mut form, 50, 5100 + DOUBLE_CLICK), Some(Event::Clicked(list)));
+    // Two lines one after the other: each is chosen, none is wanted.
+    check_eq!((click(&mut form, 20, 9000), click(&mut form, 50, 9010)), (Some(Event::Chosen(list, 0)), Some(Event::Chosen(list, 1))));
+    // Nor a click in each of two lists, or one under the last line and one on it.
+    check_eq!((click(&mut form, 175, 9020), click(&mut form, 50, 9030), click(&mut form, 175, 9040)), (None, None, None));
+    // (The last click was in the other list: this one starts a pair, the next ends it.)
+    check_eq!((click(&mut form, 50, 9050), click(&mut form, 50, 9060)), (None, Some(Event::Clicked(list))));
+    check_eq!((click(&mut form, 50, 9070), click(&mut form, 120, 9080), click(&mut form, 50, 9090)), (None, None, None));
+    // The first line of the first list by a click, the keys there: Enter says the same as a double click.
+    form.key(Key::Up);
+    check_eq!(form.key(Key::Enter), Some(Event::Clicked(list)));
+    let _ = other;
+    // The gallery says which line was wanted.
+    let mut gallery = Gallery::new();
+    gallery.form.set_value(gallery.list, 2);
+    gallery.event(Event::Clicked(gallery.list));
+    check_eq!(gallery.form.noticed(), Some("Opened: Switches"));
+    Ok(())
+}
+
+fn ui_danger() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, DARK, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let count = |color: u32| (0..100).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|(x, y)| canvas.pixel(*x, *y) == color).count();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let plain = form.add(Rect::new(10, 10, 80, 32), "Delete", Kind::Button { primary: false });
+    let main = form.add(Rect::new(10, 55, 80, 32), "Delete", Kind::Button { primary: true });
+    form.draw(&canvas);
+    check_eq!((count(LIGHT.danger), canvas.pixel(50, 10), canvas.pixel(50, 60)), (0, LIGHT.border, LIGHT.accent));
+    // One that warns: its frame and its words are red, its inside as it was.
+    form.take_dirty();
+    form.set_danger(plain, true);
+    check!(form.take_dirty());
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(50, 10), canvas.pixel(50, 41), canvas.pixel(14, 26), canvas.pixel(50, 60)), (LIGHT.danger, LIGHT.danger, LIGHT.control, LIGHT.accent));
+    check!((18..34).any(|y| (20..80).any(|x| canvas.pixel(x, y) == LIGHT.danger)));
+    check!(!(18..34).any(|y| (20..80).any(|x| canvas.pixel(x, y) == LIGHT.text)));
+    // The primary one: red all over, its words as on any primary button.
+    form.set_danger(main, true);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(50, 60), canvas.pixel(14, 71), count(LIGHT.accent)), (LIGHT.danger, LIGHT.danger, 0));
+    check!((63..79).any(|y| (20..80).any(|x| canvas.pixel(x, y) == LIGHT.accent_text)));
+    // With the pointer on it a little red inside; it is clicked like any button.
+    form.pointer(50, 26, false);
+    form.draw(&canvas);
+    let lit = canvas.pixel(14, 26);
+    check!(lit != LIGHT.control && lit != LIGHT.control_hover && lit != LIGHT.danger);
+    form.pointer(50, 26, true);
+    check_eq!(form.pointer(50, 26, false), Some(Event::Clicked(plain)));
+    // In the dark theme its own red. Switched off: paler. Back to plain again.
+    form.pointer(150, 50, false);
+    form.set_theme(DARK);
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(50, 10), DARK.danger);
+    form.set_theme(LIGHT);
+    form.set_enabled(plain, false);
+    form.draw(&canvas);
+    check!(canvas.pixel(50, 10) != LIGHT.danger && canvas.pixel(50, 10) != LIGHT.border);
+    form.set_enabled(plain, true);
+    form.set_danger(plain, false);
+    form.set_danger(main, false);
+    form.draw(&canvas);
+    check_eq!((count(LIGHT.danger), canvas.pixel(50, 10)), (0, LIGHT.border));
+    // Only a button can warn.
+    let label = form.add(Rect::new(100, 10, 80, 20), "words", Kind::Label);
+    form.set_danger(label, true);
+    form.set_danger(99, true);
+    check!(form.widget(label).is_some_and(|w| !w.danger));
+    // For apps: `ui_set` 9, for buttons only.
+    let mut ui = AppUi::new();
+    let delete = ui.add(2, [0, 0, 100, 32], "Delete", 0, 0).ok_or("no button")?;
+    let words = ui.add(0, [0, 40, 100, 20], "w", 0, 0).ok_or("no label")?;
+    check!(ui.set(delete, 9, 1) && ui.form.widget(delete).is_some_and(|w| w.danger));
+    check!(ui.set(delete, 9, 0) && ui.form.widget(delete).is_some_and(|w| !w.danger));
+    check!(!ui.set(words, 9, 1) && !ui.set(99, 9, 1));
+    Ok(())
+}
+
+fn ui_rating() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let surface = Surface::new(300, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(300, 100);
+    // Five stars of 16, one every 22 pixels from 10 on, their middles at 18, 40, 62, 84, 106 (and 26 down).
+    let stars = form.add(Rect::new(10, 10, 120, 32), "", Kind::Rating { value: 2, max: 5 });
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(18, 26), canvas.pixel(40, 26), canvas.pixel(62, 26), canvas.pixel(106, 26), canvas.pixel(128, 26)), (LIGHT.accent, LIGHT.accent, LIGHT.track, LIGHT.track, LIGHT.surface));
+    let click = |form: &mut Form, x: usize| {
+        let event = form.pointer(x, 26, true);
+        event.or(form.pointer(x, 26, false))
+    };
+    // A click on the fourth lights four; on the first, one.
+    check_eq!((click(&mut form, 84), form.value(stars)), (Some(Event::Changed(stars, 4)), 4));
+    form.draw(&canvas);
+    // (With the pointer on the rating the unlit stars are a little darker: they can be clicked.)
+    check_eq!((canvas.pixel(84, 26), canvas.pixel(106, 26)), (LIGHT.accent, LIGHT.border));
+    check_eq!(click(&mut form, 18), Some(Event::Changed(stars, 1)));
+    // On the last lit one: it goes out. And lit again.
+    check_eq!((click(&mut form, 18), form.value(stars)), (Some(Event::Changed(stars, 0)), 0));
+    check_eq!(click(&mut form, 18), Some(Event::Changed(stars, 1)));
+    // The room after a star belongs to it; beyond the last star there is nothing to click.
+    check_eq!((click(&mut form, 53), click(&mut form, 125)), (Some(Event::Changed(stars, 2)), None));
+    // The keys: Right and Left, Home and End, and no further than the ends.
+    check_eq!(form.focus(), Some(stars));
+    check_eq!((form.key(Key::Right), form.key(Key::End), form.key(Key::Right)), (Some(Event::Changed(stars, 3)), Some(Event::Changed(stars, 5)), None));
+    check_eq!((form.key(Key::Left), form.key(Key::Home), form.key(Key::Left)), (Some(Event::Changed(stars, 4)), Some(Event::Changed(stars, 0)), None));
+    // Set by the program: no more than there are stars.
+    form.set_value(stars, 99);
+    check_eq!(form.value(stars), 5);
+    // Switched off: no click. A great many stars: ten show, and are there to click. No room: no trouble.
+    form.set_enabled(stars, false);
+    check_eq!((click(&mut form, 18), form.value(stars)), (None, 5));
+    let many = form.add(Rect::new(10, 50, 280, 32), "", Kind::Rating { value: 0, max: 1000 });
+    form.add(Rect::new(0, 0, 10, 8), "", Kind::Rating { value: 1, max: 3 });
+    form.add(Rect::new(0, 0, 0, 0), "", Kind::Rating { value: 0, max: 0 });
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(10 + 9 * 22 + 8, 66), canvas.pixel(10 + 10 * 22 + 8, 66)), (LIGHT.track, LIGHT.surface));
+    let event = form.pointer(10 + 10 * 22 + 8, 66, true);
+    check_eq!((event, form.pointer(10 + 9 * 22 + 8, 66, false)), (None, None));
+    check_eq!(form.pointer(10 + 9 * 22 + 8, 66, true), Some(Event::Changed(many, 10)));
+    form.pointer(10 + 9 * 22 + 8, 66, false);
+    // For apps: kind 28, a lit of b, ten at most; a click is event 3.
+    let mut ui = AppUi::new();
+    let rating = ui.add(28, [0, 0, 120, 32], "", 7, 5).ok_or("no rating")?;
+    let huge = ui.add(28, [0, 40, 120, 32], "", 50, 1000).ok_or("no rating")?;
+    check_eq!((ui.form.widget(rating).map(|w| w.kind), ui.form.widget(huge).map(|w| w.kind)), (Some(Kind::Rating { value: 5, max: 5 }), Some(Kind::Rating { value: 10, max: 10 })));
+    check!(ui.set(rating, 0, 2) && ui.form.value(rating) == 2);
+    check_eq!(AppUi::code(Event::Changed(rating, 4)) >> 48, 3);
+    // The gallery has three of five lit.
+    let gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.stars).map(|w| w.kind), Some(Kind::Rating { value: 3, max: 5 }));
+    Ok(())
+}
+
+fn ui_toggle() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::symbols::Symbol;
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let toggle = form.add(Rect::new(10, 10, 80, 32), "Grid", Kind::Toggle { on: false });
+    let button = form.add(Rect::new(110, 10, 80, 32), "Grid", Kind::Button { primary: false });
+    let main = form.add(Rect::new(110, 55, 80, 32), "Grid", Kind::Button { primary: true });
+    // The pixels of a place of 80 x 32 from (x, y) on.
+    let look = |form: &mut Form, x: usize, y: usize| {
+        form.draw(&canvas);
+        (0..32).flat_map(|dy| (0..80).map(move |dx| (dx, dy))).map(|(dx, dy)| canvas.pixel(x + dx, y + dy)).collect::<Vec<u32>>()
+    };
+    // Off it looks like any button.
+    check!(look(&mut form, 10, 10) == look(&mut form, 110, 10));
+    check_eq!(form.value(toggle), 0);
+    // A click: on, and it stays so; it looks like the primary button now.
+    form.pointer(50, 26, true);
+    check_eq!((form.pointer(50, 26, false), form.value(toggle)), (Some(Event::Toggled(toggle, true)), 1));
+    form.pointer(150, 95, false);
+    check!(look(&mut form, 10, 10) == look(&mut form, 110, 55));
+    check_eq!(canvas.pixel(14, 26), LIGHT.accent);
+    // It has the keys: Space turns it off again, Enter on; set by the program there is no event.
+    check_eq!((form.focus(), form.key(Key::Char(' ')), form.key(Key::Enter)), (Some(toggle), Some(Event::Toggled(toggle, false)), Some(Event::Toggled(toggle, true))));
+    form.set_value(toggle, 0);
+    check_eq!(form.value(toggle), 0);
+    // Pressed and let go beside it: nothing. Switched off: nothing.
+    form.pointer(50, 26, true);
+    check_eq!((form.pointer(50, 80, false), form.value(toggle)), (None, 0));
+    form.set_enabled(toggle, false);
+    form.pointer(50, 26, true);
+    check_eq!((form.pointer(50, 26, false), form.value(toggle)), (None, 0));
+    // With a symbol alone, in a small place: no trouble.
+    let star = form.add(Rect::new(10, 55, 40, 32), "", Kind::Toggle { on: true });
+    form.set_icon(star, Some(Symbol::Star));
+    form.add(Rect::new(0, 0, 0, 0), "x", Kind::Toggle { on: true });
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(14, 71), LIGHT.accent);
+    let _ = (button, main);
+    // For apps: kind 29, a is on; a click is event 2.
+    let mut ui = AppUi::new();
+    let bold = ui.add(29, [0, 0, 60, 32], "Bold", 1, 0).ok_or("no toggle")?;
+    check_eq!((ui.form.widget(bold).map(|w| w.kind), ui.text(bold).as_str()), (Some(Kind::Toggle { on: true }), "Bold"));
+    check!(ui.set(bold, 0, 0) && ui.form.value(bold) == 0);
+    check_eq!(AppUi::code(Event::Toggled(bold, true)) >> 48, 2);
+    // The gallery's star is one, off at first.
+    let gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.favorite).map(|w| (w.kind, w.icon)), Some((Kind::Toggle { on: false }, Some(Symbol::Star))));
+    Ok(())
+}
+
+fn ui_ink() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Form, Ink, Kind, DARK, LIGHT};
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let label = form.add(Rect::new(10, 10, 180, 20), "Words", Kind::Label);
+    let heading = form.add(Rect::new(10, 35, 180, 32), "Words", Kind::Heading);
+    let paragraph = form.add(Rect::new(10, 75, 80, 40), "Words that go on", Kind::Paragraph);
+    // The colors other than the window's own in some rows, and how many pixels have them.
+    let colors = |form: &mut Form, rows: core::ops::Range<usize>| {
+        let behind = form.theme.surface;
+        canvas.fill_rect(Rect::new(0, 0, 200, 120), behind);
+        form.draw(&canvas);
+        let mut found: Vec<u32> = rows.clone().flat_map(|y| (0..200).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).filter(|color| *color != behind).collect();
+        let count = found.len();
+        found.sort_unstable();
+        found.dedup();
+        (found, count)
+    };
+    // As all text at first; then each in a color of its own, the same letters in the same places.
+    let (plain, pixels) = colors(&mut form, 10..30);
+    check_eq!(plain, vec![LIGHT.text]);
+    form.take_dirty();
+    form.set_ink(label, Ink::Muted);
+    check!(form.take_dirty());
+    check_eq!(colors(&mut form, 10..30), (vec![LIGHT.muted], pixels));
+    form.set_ink(label, Ink::Accent);
+    check_eq!(colors(&mut form, 10..30), (vec![LIGHT.accent], pixels));
+    form.set_ink(label, Ink::Danger);
+    check_eq!(colors(&mut form, 10..30), (vec![LIGHT.danger], pixels));
+    form.set_ink(heading, Ink::Accent);
+    form.set_ink(paragraph, Ink::Muted);
+    check_eq!((colors(&mut form, 35..67).0, colors(&mut form, 75..115).0), (vec![LIGHT.accent], vec![LIGHT.muted]));
+    // In the dark theme the dark theme's colors. Back to plain; the same again is nothing to draw.
+    form.set_theme(DARK);
+    check_eq!((colors(&mut form, 10..30).0, colors(&mut form, 75..115).0), (vec![DARK.danger], vec![DARK.muted]));
+    form.set_theme(LIGHT);
+    form.set_ink(label, Ink::Text);
+    check_eq!(colors(&mut form, 10..30), (vec![LIGHT.text], pixels));
+    form.take_dirty();
+    form.set_ink(label, Ink::Text);
+    check!(!form.take_dirty());
+    // Other widgets color their own words.
+    let button = form.add(Rect::new(100, 80, 80, 30), "b", Kind::Button { primary: false });
+    form.set_ink(button, Ink::Danger);
+    form.set_ink(99, Ink::Danger);
+    check_eq!(form.widget(button).map(|w| w.ink), Some(Ink::Text));
+    // For apps: `ui_set` 10 with 0 to 3, for labels, headings and paragraphs.
+    let mut ui = AppUi::new();
+    let words = ui.add(0, [0, 0, 100, 20], "w", 0, 0).ok_or("no label")?;
+    let long = ui.add(27, [0, 30, 100, 40], "p", 0, 0).ok_or("no paragraph")?;
+    let press = ui.add(2, [0, 80, 100, 32], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set(words, 10, 3) && ui.set(long, 10, 1));
+    check_eq!((ui.form.widget(words).map(|w| w.ink), ui.form.widget(long).map(|w| w.ink)), (Some(Ink::Danger), Some(Ink::Muted)));
+    check!(ui.set(words, 10, 0) && ui.form.widget(words).is_some_and(|w| w.ink == Ink::Text));
+    check!(!ui.set(words, 10, 4) && !ui.set(press, 10, 1) && !ui.set(99, 10, 1));
+    // The gallery's line of help is pale.
+    let gallery = Gallery::new();
+    check!((0..200).filter_map(|id| gallery.form.widget(id)).any(|w| w.ink == Ink::Muted && w.text.starts_with("Click and drag")));
+    Ok(())
+}
+
+fn ui_trend() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let items = |numbers: &[&str]| numbers.iter().map(|number| String::from(*number)).collect::<Vec<_>>();
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    // In 101 x 60 at 10, 10: the points from x 12 to 108, the line from y 12 (the most) to 64 (the least).
+    let trend = form.add(Rect::new(10, 10, 101, 60), "", Kind::Trend);
+    // Where the line is in a column: its first and last row with the accent color (none: nothing).
+    let at = |x: usize| {
+        let rows: Vec<usize> = (0..100).filter(|y| canvas.pixel(x, *y) == LIGHT.accent).collect();
+        rows.first().copied().zip(rows.last().copied())
+    };
+    let draw = |form: &mut Form| {
+        canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+        form.draw(&canvas);
+    };
+    // Nothing to show: only the line it stands on, under it.
+    draw(&mut form);
+    check_eq!((at(60), canvas.pixel(60, 69), canvas.pixel(60, 40)), (None, LIGHT.border, LIGHT.surface));
+    // From the least to the most: it rises from the bottom left to the top right, through the middle.
+    form.set_items(trend, items(&["0", "10"]));
+    check!(form.take_dirty());
+    draw(&mut form);
+    let (left, middle, right) = (at(14).ok_or("no line at the left")?, at(60).ok_or("no line in the middle")?, at(106).ok_or("no line at the right")?);
+    check!(left.0 > 58 && left.1 <= 66 && right.0 >= 12 && right.1 < 20 && middle.0 > 30 && middle.1 < 46);
+    // It is one line: no column between its ends is without it, and it never goes down again.
+    let mut last = 100;
+    for x in 12..=108 {
+        let (top, _) = at(x).ok_or("a gap in the line")?;
+        check!(top <= last);
+        last = top;
+    }
+    check_eq!((at(5), at(115)), (None, None));
+    // Up and down again: highest in the middle, as low at the right as at the left.
+    form.set_items(trend, items(&["5", "50", "5"]));
+    draw(&mut form);
+    let (left, middle, right) = (at(14).ok_or("no left")?, at(60).ok_or("no middle")?, at(106).ok_or("no right")?);
+    check!(middle.0 < 16 && left.0 > 56 && right.0 > 56);
+    // All the same: a level line through the middle. One number: a dot. Not a number counts as nothing.
+    form.set_items(trend, items(&["7", "7", "7"]));
+    draw(&mut form);
+    check_eq!((at(14).map(|rows| rows.0), at(60).map(|rows| rows.0)), (at(106).map(|rows| rows.0), at(106).map(|rows| rows.0)));
+    check!(at(60).is_some_and(|rows| rows.0 > 30 && rows.1 < 46));
+    form.set_items(trend, items(&["7"]));
+    draw(&mut form);
+    check!(at(60).is_none() && (104..=110).any(|x| at(x).is_some()));
+    form.set_items(trend, items(&["many", "3", "", "18446744073709551615"]));
+    draw(&mut form);
+    check!(at(14).is_some_and(|rows| rows.0 > 58) && at(108).is_some_and(|rows| rows.0 < 14));
+    // Nothing to click, Tab passes it by; no room: no trouble.
+    let pressed = form.pointer(60, 40, true);
+    check_eq!((pressed, form.pointer(60, 40, false), form.focus()), (None, None, None));
+    let small = form.add(Rect::new(150, 10, 3, 3), "", Kind::Trend);
+    form.set_items(small, items(&["1", "2", "3"]));
+    let none = form.add(Rect::new(0, 0, 0, 0), "", Kind::Trend);
+    form.set_items(none, items(&["1", "2"]));
+    draw(&mut form);
+    let _ = Event::Clicked(0);
+    // For apps: kind 30, its text a number in each line; other text, another line.
+    let mut ui = AppUi::new();
+    let line = ui.add(30, [0, 0, 100, 40], "1\n5\n2\n", 0, 0).ok_or("no trend")?;
+    check_eq!(ui.form.widget(line).map(|w| (w.kind, w.items.len())), Some((Kind::Trend, 3)));
+    check!(ui.set_text(line, "4\n4\n"));
+    check_eq!(ui.form.widget(line).map(|w| w.items.clone()), Some(items(&["4", "4"])));
+    // The gallery's remembers the levels of its slider: one at first, one more with every change, 24 at most.
+    let mut gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.trend).map(|w| w.items.clone()), Some(items(&["50"])));
+    gallery.event(Event::Changed(gallery.slider, 80));
+    check_eq!(gallery.form.widget(gallery.trend).map(|w| w.items.clone()), Some(items(&["50", "80"])));
+    for level in 0..40 {
+        gallery.event(Event::Changed(gallery.slider, level));
+    }
+    check_eq!(gallery.form.widget(gallery.trend).map(|w| (w.items.len(), w.items.last().cloned())), Some((24, Some(String::from("39")))));
+    Ok(())
+}
+
+fn ui_crumbs() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::font::GLYPH_WIDTH;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let items = |parts: &[&str]| parts.iter().map(|part| String::from(*part)).collect::<Vec<_>>();
+    let surface = Surface::new(300, 60, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(300, 60);
+    let crumbs = form.add(Rect::new(10, 10, 280, 20), "", Kind::Crumbs);
+    form.set_items(crumbs, items(&["Hive", "Comb", "Cell"]));
+    check!(form.take_dirty());
+    // The colors of the letters in a stretch of columns (not the window's own).
+    let colors = |form: &mut Form, from: usize, wide: usize| {
+        canvas.fill_rect(Rect::new(0, 0, 300, 60), LIGHT.surface);
+        form.draw(&canvas);
+        let mut found: Vec<u32> = (10..30).flat_map(|y| (from..from + wide).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).filter(|color| *color != LIGHT.surface).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    };
+    // Each part as wide as its letters, three letters of room between two for the mark.
+    let g = GLYPH_WIDTH;
+    let (hive, mark, comb, cell) = (10, 10 + 4 * g, 10 + 7 * g, 10 + 14 * g);
+    // The parts to go back to are in the accent color, where one is is plain text, the marks pale.
+    check_eq!(colors(&mut form, hive, 4 * g), vec![LIGHT.accent]);
+    check_eq!(colors(&mut form, mark, 3 * g), vec![LIGHT.muted]);
+    check_eq!(colors(&mut form, comb, 4 * g), vec![LIGHT.accent]);
+    check_eq!(colors(&mut form, cell, 4 * g), vec![LIGHT.text]);
+    check_eq!(colors(&mut form, cell + 4 * g, 100), vec![]);
+    // The pointer on a part: a line under it, and under no other.
+    let under = |form: &mut Form, x: usize| {
+        canvas.fill_rect(Rect::new(0, 0, 300, 60), LIGHT.surface);
+        form.draw(&canvas);
+        (10..30).filter(|y| (x..x + 4 * g).all(|x| canvas.pixel(x, *y) == LIGHT.accent)).count()
+    };
+    check_eq!((under(&mut form, hive), under(&mut form, comb)), (0, 0));
+    form.pointer(comb + 4, 20, false);
+    check_eq!((under(&mut form, hive), under(&mut form, comb), under(&mut form, cell)), (0, 1, 0));
+    // A click on a part: chosen, by its place. The widget stays as it is: the program shows where one is now.
+    check_eq!(form.pointer(comb + 4, 20, true), Some(Event::Chosen(crumbs, 1)));
+    form.pointer(comb + 4, 20, false);
+    check_eq!(form.pointer(hive + 4, 20, true), Some(Event::Chosen(crumbs, 0)));
+    form.pointer(hive + 4, 20, false);
+    check_eq!(form.widget(crumbs).map(|w| w.items.len()), Some(3));
+    // Where one is, a mark, the room after the last: nothing; and no line under the last.
+    for x in [cell + 4, mark + g, cell + 5 * g, 280] {
+        check_eq!(form.pointer(x, 20, true), None);
+        form.pointer(x, 20, false);
+    }
+    form.pointer(cell + 4, 20, false);
+    check_eq!(under(&mut form, cell), 0);
+    // Tab passes it by. Switched off: nothing.
+    form.pointer(280, 55, false);
+    form.key(Key::Tab);
+    check_eq!(form.focus(), None);
+    form.set_enabled(crumbs, false);
+    check_eq!(form.pointer(hive + 4, 20, true), None);
+    form.pointer(hive + 4, 20, false);
+    form.set_enabled(crumbs, true);
+    // Too long for its room: the first parts are left out, the last ones stay.
+    form.set_items(crumbs, items(&["A very long name", "Another one", "Yet another", "End"]));
+    // 16 + 3 + 11 + 3 + 11 + 3 + 3 letters do not fit in 280 pixels; without the first they do.
+    check_eq!(colors(&mut form, 10, 11 * g), vec![LIGHT.accent]);
+    check_eq!(form.pointer(10 + 4, 20, true), Some(Event::Chosen(crumbs, 1)));
+    form.pointer(10 + 4, 20, false);
+    // One part: where one is, nothing to click. None, or no room: no trouble.
+    form.set_items(crumbs, items(&["Alone"]));
+    check_eq!((colors(&mut form, 10, 5 * g), form.pointer(14, 20, true)), (vec![LIGHT.text], None));
+    form.pointer(14, 20, false);
+    form.set_items(crumbs, Vec::new());
+    check_eq!(form.pointer(14, 20, true), None);
+    form.pointer(14, 20, false);
+    let small = form.add(Rect::new(0, 40, 5, 3), "", Kind::Crumbs);
+    form.set_items(small, items(&["Much", "too", "long"]));
+    form.draw(&canvas);
+    // For apps: kind 31, its text a part in each line; a click is event 6 with the part's place.
+    let mut ui = AppUi::new();
+    let path = ui.add(31, [0, 0, 200, 20], "a\nb\nc", 0, 0).ok_or("no crumbs")?;
+    check_eq!(ui.form.widget(path).map(|w| (w.kind, w.items.len())), Some((Kind::Crumbs, 3)));
+    check!(ui.set_text(path, "a\nb"));
+    check_eq!(ui.form.widget(path).map(|w| w.items.clone()), Some(items(&["a", "b"])));
+    check_eq!((AppUi::code(Event::Chosen(path, 1)) >> 48, AppUi::code(Event::Chosen(path, 1)) & 0xFFFF), (6, 1));
+    // The gallery's: a click on a part and the ones after it go; "Reset" brings them back.
+    let mut gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.crumbs).map(|w| w.items.len()), Some(4));
+    gallery.event(Event::Chosen(gallery.crumbs, 1));
+    check_eq!(gallery.form.widget(gallery.crumbs).map(|w| w.items.clone()), Some(items(&["Hive", "Comb"])));
+    check!(gallery.form.noticed().is_some_and(|words| words.contains("Comb")));
+    gallery.event(Event::Answered(1));
+    check_eq!(gallery.form.widget(gallery.crumbs).map(|w| w.items.len()), Some(4));
+    Ok(())
+}
+
+fn ui_avatar() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{avatar_color, initials, Form, Kind, AVATAR_COLORS, DARK, LIGHT};
+    // The letters: the first of the first word and of the last, as capitals; one word, one letter.
+    check_eq!((initials("Maya Bee").as_str(), initials("willy").as_str(), initials("  anna  maria   de wit ").as_str()), ("MB", "W", "AW"));
+    check_eq!((initials("").as_str(), initials("   ").as_str(), initials("émile zola").as_str(), initials("42 bees").as_str()), ("", "", "ÉZ", "4B"));
+    // The color: one of the list, the same for the same name, not the same for all.
+    check!(AVATAR_COLORS.contains(&avatar_color("Maya Bee")) && avatar_color("Maya Bee") == avatar_color("Maya Bee"));
+    let names = ["Maya Bee", "Willy", "Flip", "Cassandra", "Thekla", "Kurt", "Max", "Alexander"];
+    check!(names.iter().any(|name| avatar_color(name) != avatar_color(names[0])));
+    check!(AVATAR_COLORS.contains(&avatar_color("")));
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    // In a place of 60 x 40 the disc is 40 across, in the middle: from 20 to 60.
+    let avatar = form.add(Rect::new(10, 10, 60, 40), "Maya Bee", Kind::Avatar);
+    form.draw(&canvas);
+    let color = avatar_color("Maya Bee");
+    // Round: the color at the middle of each side, the window's own in the corners and beside the disc.
+    check_eq!((canvas.pixel(21, 30), canvas.pixel(58, 30), canvas.pixel(40, 11), canvas.pixel(40, 48)), (color, color, color, color));
+    check_eq!((canvas.pixel(21, 11), canvas.pixel(58, 48), canvas.pixel(12, 30), canvas.pixel(66, 30)), (LIGHT.surface, LIGHT.surface, LIGHT.surface, LIGHT.surface));
+    // The letters are white, in the middle; the same in the dark theme (the disc has its own color).
+    let white = |from: usize, to: usize| (22..38).flat_map(|y| (from..to).map(move |x| (x, y))).filter(|(x, y)| canvas.pixel(*x, *y) == 0xFFFFFF).count();
+    check!(white(32, 40) > 8 && white(40, 48) > 8 && white(20, 30) == 0 && white(50, 60) == 0);
+    form.set_theme(DARK);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(21, 30), canvas.pixel(12, 30)), (color, DARK.surface));
+    check!(white(32, 40) > 8);
+    form.set_theme(LIGHT);
+    // Another name: other letters, and its own color.
+    form.take_dirty();
+    form.set_text(avatar, "Willy");
+    check!(form.take_dirty());
+    canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(21, 30), avatar_color("Willy"));
+    check!(white(36, 44) > 8 && white(22, 34) == 0);
+    // Nothing to click, Tab passes it by. No name: a disc without letters. No room: no trouble.
+    let pressed = form.pointer(40, 30, true);
+    check_eq!((pressed, form.pointer(40, 30, false), form.focus()), (None, None, None));
+    form.set_text(avatar, "");
+    canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(40, 30), white(20, 60)), (avatar_color(""), 0));
+    form.add(Rect::new(100, 10, 6, 6), "Tiny One", Kind::Avatar);
+    form.add(Rect::new(0, 0, 0, 0), "None", Kind::Avatar);
+    form.draw(&canvas);
+    // For apps: kind 32, its text the name.
+    let mut ui = AppUi::new();
+    let who = ui.add(32, [0, 0, 32, 32], "Flip", 0, 0).ok_or("no avatar")?;
+    check_eq!((ui.form.widget(who).map(|w| w.kind), ui.text(who).as_str()), (Some(Kind::Avatar), "Flip"));
+    check!(ui.set_text(who, "Kurt") && ui.text(who) == "Kurt");
+    // The gallery has three.
+    let gallery = Gallery::new();
+    check_eq!((0..200).filter_map(|id| gallery.form.widget(id)).filter(|w| w.kind == Kind::Avatar).count(), 3);
+    Ok(())
+}
+
+fn ui_chart() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let items = |lines: &[&str]| lines.iter().map(|line| String::from(*line)).collect::<Vec<_>>();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let chart = form.add(Rect::new(10, 10, 180, 100), "", Kind::Chart);
+    form.set_items(chart, items(&["a\t10", "b\t5", "c\t0"]));
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    // The floor at 90, 60 pixels for the highest; each bar 45 wide in its 60.
+    // "a" is all of it (17..62, 30..90), "b" half (77..122, 60..90), "c" has none.
+    check_eq!((canvas.pixel(40, 35), canvas.pixel(40, 88), canvas.pixel(14, 60), canvas.pixel(65, 60)), (LIGHT.accent, LIGHT.accent, LIGHT.surface, LIGHT.surface));
+    check_eq!((canvas.pixel(100, 55), canvas.pixel(100, 65), canvas.pixel(100, 88)), (LIGHT.surface, LIGHT.accent, LIGHT.accent));
+    check_eq!((canvas.pixel(160, 85), canvas.pixel(160, 90), canvas.pixel(12, 90)), (LIGHT.surface, LIGHT.border, LIGHT.border));
+    // Nothing to click, and Tab passes it by.
+    let event = form.pointer(40, 60, true);
+    check_eq!((event, form.pointer(40, 60, false), form.focus()), (None, None, None));
+    // Other bars: a small one beside a large one still shows (2 pixels).
+    form.set_items(chart, items(&["big\t1000000", "small\t1"]));
+    check!(form.take_dirty());
+    canvas.fill_rect(Rect::new(0, 0, 200, 120), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(145, 89), canvas.pixel(145, 87), canvas.pixel(55, 35)), (LIGHT.accent, LIGHT.surface, LIGHT.accent));
+    // No number, not a number, very large ones, none at all, no room: no trouble.
+    form.set_items(chart, items(&["only a name", "x\tmany", "y\t18446744073709551615", "z\t-3"]));
+    form.draw(&canvas);
+    form.set_items(chart, Vec::new());
+    form.draw(&canvas);
+    let small = form.add(Rect::new(0, 0, 2, 10), "", Kind::Chart);
+    form.set_items(small, items(&["a\t1", "b\t2", "c\t3"]));
+    form.draw(&canvas);
+    let _ = Event::Clicked(0);
+    // For apps: kind 22, its text a line for each bar; other text, other bars.
+    let mut ui = AppUi::new();
+    let bars = ui.add(22, [0, 0, 100, 60], "a\t1\nb\t2\n", 0, 0).ok_or("no chart")?;
+    check_eq!(ui.form.widget(bars).map(|w| (w.kind, w.items.len())), Some((Kind::Chart, 2)));
+    check!(ui.set_text(bars, "c\t3\n"));
+    check_eq!(ui.form.widget(bars).map(|w| w.items.clone()), Some(items(&["c\t3"])));
+    Ok(())
+}
+
 fn ui_gallery() -> TestResult {
     use crate::gallery::Gallery;
     use crate::ui::{Event, DARK, LIGHT};
@@ -1802,8 +4073,48 @@ fn ui_gallery() -> TestResult {
     check_eq!(g.form.pointer(x + 100, y, true), None);
     g.form.pointer(x + 100, y, false);
     check_eq!(g.form.value(g.slider), 80);
+    // The second page: its widgets take the clicks now, the first page's none.
+    let tabs = g.tabs;
+    check_eq!(g.form.widget(g.field).map(|w| w.visible), Some(false));
+    g.form.set_value(tabs, 1);
+    g.event(Event::Chosen(tabs, 1));
+    check_eq!((g.form.widget(g.field).map(|w| w.visible), g.form.widget(click_me).map(|w| w.visible)), (Some(true), Some(false)));
+    // A line typed in the field becomes the last line of the list, and the chosen one.
+    let field = g.field;
+    click(&mut g, field);
+    for key in [Key::Char('H'), Key::Char('i'), Key::Enter] {
+        if let Some(event) = g.form.key(key) {
+            g.event(event);
+        }
+    }
+    let lines = crate::gallery::PARTS.len();
+    check_eq!(g.form.widget(g.list).map(|w| w.items.len()), Some(lines + 1));
+    check_eq!((g.form.value(g.list) as usize, text(&g, g.chosen), text(&g, g.field)), (lines, String::from("Chosen: Hi"), String::new()));
+    g.event(Event::Submitted(g.field)); // an empty line adds nothing
+    check_eq!(g.form.widget(g.list).map(|w| w.items.len()), Some(lines + 1));
+    g.form.set_value(tabs, 0);
+    g.event(Event::Chosen(tabs, 0));
+    // Another accent color, in the light and in the dark theme.
+    let (accent, honey) = (g.accent, crate::gallery::ACCENTS[2]);
+    g.form.set_value(accent, 2);
+    g.event(Event::Chosen(accent, 2));
+    check_eq!(g.form.theme, crate::ui::Theme { accent: honey.1, ..LIGHT });
+    click(&mut g, dark);
+    check_eq!(g.form.theme, crate::ui::Theme { accent: honey.2, ..DARK });
+    // Reset asks first: "Cancel" (Esc) changes nothing, "Reset" (Enter) does it.
     click(&mut g, reset);
+    check!(g.form.popup());
+    if let Some(event) = g.form.key(Key::Escape) {
+        g.event(event);
+    }
+    check_eq!((g.form.popup(), g.clicks, g.form.value(g.slider)), (false, 2, 80));
+    click(&mut g, reset);
+    if let Some(event) = g.form.key(Key::Enter) {
+        g.event(event);
+    }
+    check_eq!(g.form.theme, LIGHT);
     check_eq!((g.clicks, g.form.value(g.slider), text(&g, g.count)), (0, 50, String::from("Clicked 0 times")));
+    check_eq!((g.form.widget(g.list).map(|w| w.items.len()), text(&g, g.chosen)), (Some(lines), String::from("Chosen: Buttons")));
     Ok(())
 }
 

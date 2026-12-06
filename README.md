@@ -1274,6 +1274,10 @@ kernel and a reboot, and a mistake in it could take the machine down. An
     apps make NAME WHAT   the AI writes the app NAME that does WHAT (compiled
                  on the host, sent here, checked; needs 'ai control on')
     life         cells that live and die, in a window (comes with the OS)
+    tasks        a list of tasks in a window, made of widgets (comes with the OS)
+    paint        draw with the mouse, in a window (comes with the OS)
+    memo         a page of notes in a window, kept in a file (comes with the OS)
+    planets      the planets in a table to sort, in a window (comes with the OS)
     todo         a list of things to do, kept on the disk (comes with the OS)
     bee:/$ primes 1000000
     78498 prime numbers up to 1000000 (520 ms)
@@ -1338,6 +1342,59 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   glider one cell further every four steps; `apps-window.scn` looks at the
   screen's pixels and ends it with `q`; `apps-window-text.scn`. On the HP
   (build 365) it runs in a tiled window next to the terminal.
+- **Apps made of widgets:** an app can build its window from the widgets
+  of `kernel/src/ui.rs` instead of drawing pixels (it gets a window like
+  one that draws). `bee.ui_add(kind, x, y, w, h, text, len, a, b)` puts a
+  widget in the window and gives its number (label, heading, button, check
+  box, switch, slider, progress bar, text field, list, tabs, select,
+  symbol), `ui_set` changes its value, whether it is enabled or visible,
+  its symbol, or the theme, `ui_get` and `ui_read` give its value and
+  text, `ui_text` other text or lines, `ui_ask` asks a question, and
+  `bee.ui_event(wait_ms)` draws the form, waits, and says what the user did:
+  which widget was clicked, toggled, changed, edited, submitted or chosen,
+  how a question was answered, or that Esc was pressed. The numbers are
+  listed in `kernel/src/appui.rs`, which checks all an app passes: 256
+  widgets, 256 lines in a list, 256 characters in a line, places within
+  4096 pixels. In Rust it is the module `bee::ui` of `apps/src/lib.rs`
+  (`ui::button(...)`, `ui::event(...)`). `tasks` is the first: a text
+  field, an "Add" button, a list, "Done" and "Clear all" (which asks
+  first), kept in its own file `tasks.txt`; `ui::anchor` (`ui_set` 5)
+  makes its list fill a larger window and make room in a smaller one
+  (`apps-widgets-large.scn` and `apps-widgets-small.scn` look at it tiled,
+  at 1920x1080 and at 1024x768). A picture widget (kind 13) shows pixels
+  of the app's own among the others (`bee.ui_picture(widget, pixels,
+  width, height)`, 1024 each way at most, four pictures per app), as large
+  as fits its place with its shape kept; the mouse button down on it gives
+  the pixel under the pointer, and each new pixel while it is dragged
+  (event 9; `Event::Pointed` in `ui.rs`). `paint` is made of one: a paper
+  of 288 x 160 pixels, swatches for the color, a slider for the brush and
+  "Clear"; `apps-paint.scn` draws two lines with a USB mouse and looks at
+  their pixels. A text area is kind 14 (`ui::area`; `ui_read` gives its
+  text, lines and all); `memo` is a page of notes made of one, kept in
+  `memo.txt`: "Save" keeps it, and Esc with something unsaved asks first
+  (`apps-memo.scn` types, saves, and reads the file). `bee.ui_tip(widget,
+  text, len)` (`ui::tip`) gives a widget a tip; the built-in apps have
+  them on their buttons (`desktop-tooltips.scn` rests the pointer on a
+  button of the gallery and looks for the tip). A menu bar is kind 15
+  (`ui::menus`; its text has a line for each title and, after a space, a
+  line for each entry; 8 menus of 16 entries at most; event 10): `memo`
+  has File, Page and Help along its top, and `apps-memo.scn` clears,
+  saves and leaves through them, and looks for the notice ("Saved in
+  memo.txt": `bee.ui_notice(text, len)`, `ui::notice`) that shows after a save. A radio button is kind 16 (`ui::radio`,
+  with its group), a stepper kind 17 (`ui::stepper`), a panel kind 20 and a line kind
+  21 (`ui::panel`, `ui::line`), a link kind 23 (`ui::link`), a badge kind 24 (`ui::badge`), segments kind 25 (`ui::segments`), swatches kind 19 (`ui::swatches`;
+  a line of six hex digits for each color, 16 at most), a table kind 18
+  (`ui::table`; the first line of its text has the columns, event 11).
+  `planets` shows the eight planets in one: a click on a column's name
+  sorts by it, once more turns the order around, and an arrow after the
+  name shows which and how (`ui::sorted`, `ui_set` 6; `apps-planets.scn`).
+  Under the table a chart, kind 22 (`ui::chart`, `ui::set_bars`), has the
+  numbers of that column as bars in the same order.
+  Tests: a self-test of the
+  numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
+  with a USB mouse and keyboard and reads the file. Not there yet: telling
+  the AI of `apps make` about these functions (beehive's prompt is a
+  protected file).
 - **Tests:** 28 host tests in `beenet/src/wasm/tests.rs` (programs written
   byte by byte for every kind of instruction and trap, the apps run and
   compared, `mandel` against the same sums done natively); the self-test
@@ -1918,14 +1975,130 @@ desktop.
   `monitor.scn` reads the window from the host on a 4-processor VM.
 - **Widgets:** `kernel/src/ui.rs` holds the parts a mouse-driven program
   is built from: a `Form` of labels, headings, buttons, check boxes,
-  switches, sliders and progress bars, in a light or a dark `Theme`, with
+  switches, sliders, progress bars, text fields, lists, tabs, selects and
+  symbols, in a light or a dark `Theme`, with
   rounded corners whose edge is mixed with what lies behind (`round_rect`).
   A form draws itself on a `Canvas` and turns the pointer and the keys into
-  events (`Clicked`, `Toggled`, `Changed`): a button is clicked when the
+  events (`Clicked`, `Toggled`, `Changed`, `Edited`, `Submitted`,
+  `Chosen`, `Answered`): a button is clicked when the
   left button goes down and up on it, a slider follows the pointer while
   the button is held (also beyond its ends), the widget under the pointer
   lights up; Tab goes to the next widget, Space or Enter presses it, the
-  arrows, Home and End move a slider. A form knows nothing of windows, so
+  arrows, Home and End move a slider. A text field holds one line (at most
+  256 characters): a click puts the cursor in the nearest gap between two
+  characters, typing, Backspace and Delete work there, Enter says the line
+  is done, and a line longer than the field moves along with the cursor. A
+  text area (`Kind::Area`) holds many lines (4000 characters at most):
+  Enter starts a new line, a line longer than the area goes on in the next
+  row after the last space that fits, the arrows, Page Up and Down, Home
+  and End go through the rows, a click puts the cursor in the row under
+  the pointer, and the rows move so that the cursor stays in view (a bar
+  at the right shows where). A widget that can be clicked may have a tip
+  (`set_tip`, 60 characters at most): a few words in a dark box under the
+  pointer once it has rested on the widget for 0.6 seconds, gone when the
+  pointer leaves, a button goes down or a key is pressed (and then not
+  back until the pointer has left). The form has no clock: the program
+  gives it the time with `tick`, which answers when to call it again. A
+  menu bar (`add_menus`) is a row of titles with a menu of entries under
+  each: a click on a title opens its menu, the pointer on another title
+  shows that one's, a click on an entry picks it (`Event::Picked(widget,
+  menu, entry)`), a click anywhere else closes it; with the keys Enter or
+  Down opens, Left and Right change menus, Up and Down go through the
+  entries, Enter picks, Esc closes; an entry `-` is a line between the
+  others. Radio buttons (`Kind::Radio { on, group }`) are a few choices
+  of which one is on: a click (or Space) turns one on and the one of its
+  group that was on off (`Toggled(it, true)`); one that is on stays on. A
+  stepper (`Kind::Stepper { value, max }`) is a whole number between a
+  minus and a plus: a click on one, the arrows, + and -, Home and End
+  change it by one or to an end (`Changed`). A list with columns
+  (`set_columns`: each one's name and width in pixels) is a table: its
+  lines have a tab between their cells, each drawn under its column's
+  name, and a click on a name gives `Header(widget, column)`, for the
+  program to sort by; `set_sorted` puts an arrow after the name of the
+  column the lines are in the order of, up or down. Swatches
+  (`add_swatches`) are colors in a row of squares to choose one from: a
+  click, or Left and Right (`Chosen`); the chosen one has a ring. A panel
+  (`Kind::Panel`) is a frame with a name in its top edge around widgets
+  that belong together (added before them), a line (`Kind::Line`) parts
+  the others; neither takes clicks or keys. A link (`Kind::Link`) is
+  words to click, in the accent color and with a line under them while
+  the pointer is on them: `Clicked`, like a button (the gallery has one:
+  `desktop-widgets-link.scn`). Segments (`Kind::Segments`) are a few
+  choices side by side in one frame, all in sight, one of them chosen
+  with a click or Left and Right (`Chosen`; the gallery's set its level:
+  `desktop-widgets-segments.scn`). A field can be secret
+  (`Form::set_secret`; for apps `ui_set` 7, `ui::secret`): what is typed
+  shows as stars, for a password, and the program reads it as it was
+  typed (`desktop-widgets-secret.scn`). A field can have a hint
+  (`Form::set_hint`; for apps `bee.ui_hint(widget, text, len)`,
+  `ui::hint`): pale words that say what to type, in sight while the field
+  is empty (`tasks` has "What is there to do?"). A busy sign
+  (`Kind::Busy`; for apps kind 26, `ui::busy`) is a ring of eight dots
+  with a light going round, one dot every 120 ms: `tick` turns it for as
+  long as it is in sight (`desktop-widgets-busy.scn`). A label or a
+  heading stands at the left of its place, in the middle or at the right
+  (`Form::set_align`; for apps `ui_set` 8, `ui::align` with `LEFT`,
+  `MIDDLE`, `AT_RIGHT`): the count of `tasks` is at the right. A
+  paragraph (`Kind::Paragraph`; for apps kind 27, `ui::paragraph`) is
+  words to read that go on in the next row by themselves, after the last
+  word that fits, in as many rows as its place has. A second click on
+  the same line of a list or table within 400 ms (a double click) tells
+  `Clicked` for the list, as Enter does: the line is wanted, not only
+  chosen (the gallery says "Opened: ..." in a notice, `planets` a word
+  about the planet). A button can warn (`Form::set_danger`; for apps
+  `ui_set` 9, `ui::danger`): red words in a red frame, or red all over
+  if it is the primary one, for what cannot be taken back ("Clear all"
+  in `tasks`, "Delete" in the gallery; `Theme::danger` is the color). A
+  rating (`Kind::Rating`; for apps kind 28, `ui::rating`) is a row of up
+  to ten stars, so many of them lit: a click on a star lights it and
+  those before it, a click on the last lit one puts it out, Left and
+  Right too (`Changed`; `desktop-widgets-rating.scn`). A toggle
+  (`Kind::Toggle`; for apps kind 29, `ui::toggle`) is a button that
+  stays down: a click turns it on, in the accent color, another click
+  off (`Toggled`); the gallery's star is one. The words of a label, a
+  heading or a paragraph can have another color (`Form::set_ink`; for
+  apps `ui_set` 10, `ui::ink` with `PALE`, `ACCENT`, `RED`): pale for
+  what matters less, red for what went wrong (`memo` says "Not saved
+  yet" in red, and how much is kept in pale). A trend (`Kind::Trend`;
+  for apps kind 30, `ui::trend`, `ui::set_trend`) draws numbers as one
+  line from left to right, the least at the bottom and the most at the
+  top: the gallery's shows how the level of its slider went
+  (`desktop-widgets-trend.scn`). Crumbs (`Kind::Crumbs`; for apps
+  kind 31, `ui::crumbs`, `ui::set_crumbs`) show the way to where one
+  is (Hive > Comb > Cell): a click on a part before the last goes back
+  to it (`Chosen` with its place), and a path too long for its room
+  loses its first parts (`desktop-widgets-crumbs.scn`). An avatar
+  (`Kind::Avatar`; for apps kind 32, `ui::avatar`) stands for somebody:
+  a disc with the first letters of their name ("Maya Bee": MB) in a
+  color that goes with the name. A badge (`Kind::Badge`) is a number or a
+  word in a small pill in the accent color, as wide as it needs, and
+  nothing at all without text (`tasks` has one beside its heading: how
+  many tasks). A chart (`Kind::Chart`) shows
+  its items (a name, a tab, a whole number) as bars side by side, the
+  largest as high as the chart, each with its number over it and its name
+  under it. A notice (`Form::notice`) is
+  a few words in a dark box in the window's bottom right corner that go
+  by themselves after 2.5 seconds (`tick` takes them away); clicks and
+  keys go on meanwhile. A
+  list shows its lines in rows: a click, the arrows, Page Up and Down, Home
+  and End choose one (it stays in view), Enter presses it, and with more
+  lines than rows it has a bar at the right to drag. Tabs are a row of
+  names, one chosen (a click, or Left and Right): the program shows that
+  page's widgets and hides the others with `set_visible` (hidden widgets
+  are not drawn and take no clicks or keys). `kernel/src/symbols.rs` has 14
+  symbols of 16 x 16 pixels in one color (check, cross, plus, minus,
+  folder, file, search, home, star, heart, info, warning, play, trash),
+  drawn in the source as text; a button may carry one before its text
+  (`set_icon`), and `add_icon` shows one by itself, twice as large where
+  there is room. Two things lie over the other widgets: a select shows one
+  of a handful of choices and opens them in a menu under it (a click on a
+  choice chooses it, a click anywhere else only closes the menu; Up and
+  Down choose without opening, Space opens, Esc closes); and `Form::ask`
+  asks a question: the window dimmed, a panel in the middle with a title,
+  lines of text and buttons. Until it is answered nothing else takes
+  clicks or keys; Enter presses the button in the accent color (at first
+  the last one), Tab and the arrows go to another, Esc is the first. A
+  form knows nothing of windows, so
   the self-tests press its buttons on a picture in memory. A window's
   program asks for the pointer in pixels with `console::pane_pointer` and
   then gets `Key::Pointer(x, y, down)` for a press, every move (the newest
@@ -1933,9 +2106,24 @@ desktop.
   character; the window the button went down in keeps the pointer until it
   is let go. `widgets` (or "Widgets" in the launcher) opens the gallery
   (`kernel/src/gallery.rs`): every widget, to try, and the example of a
-  program made with them; **q** or Esc leaves. `desktop-widgets.scn` hovers,
-  drags the slider and flips the theme with a real USB mouse. Not there yet:
-  text fields, lists, menus, icons, and widgets for apps in the sandbox.
+  program made with them, on four tabs (the last has a menu bar, radio
+  buttons and a stepper in a panel, and a picture of a honeycomb whose cells they size;
+  `desktop-widgets-more.scn`) (a line typed in its field goes
+  into its list, a select changes the accent color, "Reset" asks first);
+  Esc leaves, and **q** too while no text field has the keys.
+  `desktop-widgets.scn` hovers, drags the slider, flips the theme, opens
+  the menu, answers the question, changes tabs, chooses in the list and
+  types in the field with a USB mouse and keyboard. Not there yet: menu
+  bars, tooltips. A form is laid out for a window of 640 x 400
+  (`set_design` for another size); in a window of another size (tiled, or
+  resized) a widget stays where it is unless its `Anchor` says otherwise
+  (`set_anchor`): `right` and `bottom` keep its distance to that edge of
+  the window, `wide` and `tall` let it grow and shrink with the window.
+  The widgets are placed again whenever the form is drawn on a picture of
+  another size. Smaller works down to half the size the form was laid out
+  for (nothing shrinks below 32 pixels or leaves at the left or top);
+  below that the form is cut off. The gallery's list and
+  the line under its tabs grow, its help stays at the bottom.
 - `sleep SECONDS` waits (used by the tests while another window works).
 - The boot flags `desktop=off` and `desktop=on` decide for one boot, whatever
   was saved. The screen is set up before the disk is read, so a machine with

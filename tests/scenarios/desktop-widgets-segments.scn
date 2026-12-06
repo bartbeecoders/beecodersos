@@ -1,0 +1,25 @@
+# Segments in the widget gallery: three choices side by side, one chosen.
+# The window's content is at 38,62; "Low | Half | Full" (344..616, 284..316
+# in the window) is at 382..654, 346..378 on the screen: Low to 472, Half to
+# 563, Full to 654. The progress bar (to 414, at 308) shows the level.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 1
+# "Half" is chosen (in the accent color), the bar half full.
+@screenshot 1920x1080 pixels 480,352=3a6ea5 390,352=ffffff 580,352=ffffff 200,308=3a6ea5 408,308=d3dae4
+# The pointer starts at 960,540. A click on "Full": it is chosen, the bar is full.
+@mouse -350 -178
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 480,352=ffffff 580,352=3a6ea5 408,308=3a6ea5
+# It has the keys: Left twice is "Low", and the bar is nearly empty.
+@keys left left
+$ sleep 1
+@screenshot 1920x1080 pixels 390,352=3a6ea5 580,352=ffffff 200,308=d3dae4
+@keys esc
+$ sleep 1
+$ threads
+!~ widgets
