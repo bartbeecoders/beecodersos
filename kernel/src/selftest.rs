@@ -74,6 +74,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a chart, numbers as bars", ui_chart),
     ("widgets: a link, words to click", ui_link),
     ("widgets: a badge, a number in a pill", ui_badge),
+    ("widgets: segments, choices side by side", ui_segments),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2082,7 +2083,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(25, at, "", 0, 0), None);
+    check_eq!(ui.add(26, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3094,6 +3095,63 @@ fn ui_badge() -> TestResult {
     let mut ui = AppUi::new();
     let new = ui.add(24, [0, 0, 60, 20], "New", 0, 0).ok_or("no badge")?;
     check_eq!((ui.form.widget(new).map(|w| w.kind), ui.text(new).as_str()), (Some(Kind::Badge), "New"));
+    Ok(())
+}
+
+fn ui_segments() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let names = |lines: &[&str]| lines.iter().map(|line| String::from(*line)).collect::<Vec<_>>();
+    let mut form = Form::new(LIGHT);
+    form.set_design(220, 100);
+    // Three in 180 pixels: 10..70, 70..130, 130..190.
+    let segments = form.add(Rect::new(10, 10, 180, 32), "", Kind::Segments { chosen: 0 });
+    form.set_items(segments, names(&["One", "Two", "Three"]));
+    let surface = Surface::new(220, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    // The first is chosen: a block in the accent color inside the frame; the others are not.
+    check_eq!((form.value(segments), canvas.pixel(16, 16), canvas.pixel(100, 16), canvas.pixel(160, 16), canvas.pixel(100, 10)), (0, LIGHT.accent, LIGHT.control, LIGHT.control, LIGHT.border));
+    // A click on the third chooses it; once more says nothing.
+    check_eq!(form.pointer(150, 20, true), Some(Event::Chosen(segments, 2)));
+    check_eq!((form.pointer(150, 20, false), form.pointer(150, 20, true), form.pointer(150, 20, false)), (None, None, None));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(16, 16), canvas.pixel(136, 16), form.focus()), (LIGHT.control, LIGHT.accent, Some(segments)));
+    // Left and Right, and no further than the ends.
+    check_eq!((form.key(Key::Right), form.key(Key::Left), form.key(Key::Left), form.key(Key::Left)), (None, Some(Event::Chosen(segments, 1)), Some(Event::Chosen(segments, 0)), None));
+    // Set by the program: no event, and too large is the last.
+    form.set_value(segments, 9);
+    check_eq!(form.value(segments), 2);
+    // Other choices: the first is chosen again.
+    form.set_items(segments, names(&["A", "B"]));
+    check_eq!((form.value(segments), form.pointer(120, 20, true)), (0, Some(Event::Chosen(segments, 1))));
+    form.pointer(120, 20, false);
+    // Switched off: no choosing. None at all, or no room: no trouble.
+    form.set_enabled(segments, false);
+    check_eq!((form.pointer(20, 20, true), form.pointer(20, 20, false), form.value(segments)), (None, None, 1));
+    form.draw(&canvas);
+    let empty = form.add(Rect::new(10, 50, 100, 32), "", Kind::Segments { chosen: 0 });
+    let tiny = form.add(Rect::new(10, 90, 5, 4), "", Kind::Segments { chosen: 0 });
+    form.set_items(tiny, names(&["a", "b", "c"]));
+    check_eq!((form.pointer(20, 60, true), form.pointer(20, 60, false)), (None, None));
+    form.set_value(empty, 3);
+    form.pointer(11, 91, true);
+    form.pointer(11, 91, false);
+    form.draw(&canvas);
+    // For apps: kind 25, its text a line for each, `a` the chosen one.
+    let mut ui = AppUi::new();
+    let sizes = ui.add(25, [0, 0, 180, 32], "S\nM\nL\n", 1, 0).ok_or("no segments")?;
+    check_eq!((ui.form.widget(sizes).map(|w| w.kind), ui.text(sizes).as_str()), (Some(Kind::Segments { chosen: 1 }), "M"));
+    check!(ui.set_text(sizes, "X\nY\n"));
+    check_eq!(ui.text(sizes).as_str(), "X");
+    // The gallery's set the level.
+    let mut gallery = Gallery::new();
+    check_eq!(gallery.form.value(gallery.levels), 1);
+    gallery.event(Event::Chosen(gallery.levels, 2));
+    check_eq!((gallery.form.value(gallery.slider), gallery.form.value(gallery.progress)), (100, 100));
     Ok(())
 }
 

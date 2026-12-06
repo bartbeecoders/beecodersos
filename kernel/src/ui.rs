@@ -47,6 +47,10 @@
 //! A notice (`notice`) is a line of words in the bottom right corner of the window that
 //! goes by itself after a few seconds: "Saved", and nothing to click.
 //!
+//! Segments are a few choices side by side in one frame, one of them
+//! chosen: a click, or Left and Right (`Chosen`). For a handful of short
+//! words that should all be in sight; a select hides them in a menu.
+//!
 //! A badge is a number or a word in a small pill in the accent color:
 //! how many there are, or "New". Without text it does not show.
 //!
@@ -308,6 +312,9 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// The widget's `items` side by side in one frame, each as wide as
+    /// the others; one of them is chosen.
+    Segments { chosen: usize },
     /// The widget's `text` in a pill in the accent color, as wide as the
     /// text needs; nothing when there is no text. Nothing to click.
     Badge,
@@ -795,6 +802,7 @@ impl Form {
             widget.kind = match widget.kind {
                 Kind::List { .. } => Kind::List { chosen: 0, top: 0 },
                 Kind::Tabs { .. } => Kind::Tabs { chosen: 0 },
+                Kind::Segments { .. } => Kind::Segments { chosen: 0 },
                 Kind::Select { .. } => Kind::Select { chosen: 0 },
                 Kind::Chart => Kind::Chart,
                 _ => return,
@@ -819,7 +827,7 @@ impl Form {
         match self.widgets.get(id).map(|w| w.kind) {
             Some(Kind::Slider { value, .. } | Kind::Progress { value, .. } | Kind::Stepper { value, .. }) => value,
             Some(Kind::Checkbox { on } | Kind::Switch { on } | Kind::Radio { on, .. }) => on as u32,
-            Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Swatches { chosen }) => chosen as u32,
+            Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Swatches { chosen } | Kind::Segments { chosen }) => chosen as u32,
             _ => 0,
         }
     }
@@ -831,7 +839,7 @@ impl Form {
             self.choose(id, new as usize);
             return;
         }
-        if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Tabs { .. } | Kind::Select { .. })) {
+        if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. })) {
             self.choose_tab(id, new as usize);
             return;
         }
@@ -1066,12 +1074,22 @@ impl Form {
         Self::tab_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)
     }
 
-    /// Choose a tab, or a choice of a select (the last one, for a number too large).
+    /// Where each segment is: the frame in equal parts.
+    fn segment_rects(w: &Widget) -> Vec<Rect> {
+        let (r, count) = (w.rect, w.items.len());
+        (0..count).map(|i| Rect::new(r.x + i * r.width / count, r.y, (i + 1) * r.width / count - i * r.width / count, r.height)).collect()
+    }
+
+    /// Choose a tab, a segment, or a choice of a select (the last one, for a number too large).
     fn choose_tab(&mut self, id: usize, tab: usize) -> Option<Event> {
         let w = self.widgets.get_mut(id)?;
-        let (Kind::Tabs { chosen } | Kind::Select { chosen }) = w.kind else { return None };
+        let (Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Segments { chosen }) = w.kind else { return None };
         let tab = tab.min(w.items.len().checked_sub(1)?);
-        w.kind = if matches!(w.kind, Kind::Tabs { .. }) { Kind::Tabs { chosen: tab } } else { Kind::Select { chosen: tab } };
+        w.kind = match w.kind {
+            Kind::Tabs { .. } => Kind::Tabs { chosen: tab },
+            Kind::Segments { .. } => Kind::Segments { chosen: tab },
+            _ => Kind::Select { chosen: tab },
+        };
         self.dirty |= tab != chosen;
         (tab != chosen).then_some(Event::Chosen(id, tab))
     }
@@ -1394,6 +1412,10 @@ impl Form {
                 None
             }
             Kind::Tabs { .. } if first => Self::tab_at(w, x).and_then(|tab| self.choose_tab(id, tab)),
+            Kind::Segments { .. } if first => {
+                let segment = Self::segment_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)?;
+                self.choose_tab(id, segment)
+            }
             Kind::Swatches { .. } if first => {
                 let swatch = Self::swatch_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)?;
                 self.choose_swatch(id, swatch)
@@ -1578,8 +1600,8 @@ impl Form {
             (Key::Down, Kind::Select { chosen }) => self.choose_tab(id, chosen + 1),
             (Key::Left, Kind::Swatches { chosen }) => self.choose_swatch(id, chosen.saturating_sub(1)),
             (Key::Right, Kind::Swatches { chosen }) => self.choose_swatch(id, chosen + 1),
-            (Key::Left, Kind::Tabs { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
-            (Key::Right, Kind::Tabs { chosen }) => self.choose_tab(id, chosen + 1),
+            (Key::Left, Kind::Tabs { chosen } | Kind::Segments { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
+            (Key::Right, Kind::Tabs { chosen } | Kind::Segments { chosen }) => self.choose_tab(id, chosen + 1),
             (Key::Enter | Key::Char(' '), _) => self.press(id),
             (Key::Left | Key::Down | Key::Char('-'), Kind::Stepper { value, .. }) => self.slide(id, value.saturating_sub(1)),
             (Key::Right | Key::Up | Key::Char('+'), Kind::Stepper { value, .. }) => self.slide(id, value.saturating_add(1)),
@@ -1738,6 +1760,22 @@ impl Form {
                 if half > 0 && name.width > 12 {
                     canvas.fill_rect(name, t.surface);
                     text_in(canvas, Rect::new(name.x + 6, name.y, name.width - 12, name.height), &w.text, tone(t.muted), t.surface, Align::Left, 1);
+                }
+            }
+            Kind::Segments { chosen } => {
+                round_box(canvas, r, 8, tone(t.control), tone(t.border), t.surface);
+                for (segment, place) in Self::segment_rects(w).into_iter().enumerate() {
+                    if place.width < 8 || place.height < 8 {
+                        continue;
+                    }
+                    // The chosen one: a block in the accent color, a little inside the frame.
+                    let inside = Rect::new(place.x + 3, place.y + 3, place.width - 6, place.height - 6);
+                    if segment == chosen {
+                        round_rect(canvas, inside, 5, tone(t.accent), tone(t.control));
+                        text_in(canvas, inside, &w.items[segment], t.surface, tone(t.accent), Align::Center, 1);
+                    } else {
+                        text_in(canvas, inside, &w.items[segment], tone(t.text), tone(t.control), Align::Center, 1);
+                    }
                 }
             }
             Kind::Badge => {

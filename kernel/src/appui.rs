@@ -10,6 +10,8 @@
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
 //!          (its pixels come with `ui_picture`), 14 text area (many lines),
+//!          25 segments (choices side by side, one chosen: text a line
+//!          for each, a the chosen one; event 6),
 //!          23 link (words to click: event 1), 24 badge (a number or a
 //!          word in a pill; no text: nothing),
 //!          22 chart (bars; text: a line for each, its name, a tab, a
@@ -136,6 +138,12 @@ impl AppUi {
             8 => self.form.add(rect, &name, Kind::Field { cursor: name.chars().count() }),
             9 => self.form.add_list(rect, &choices),
             10 => self.form.add_tabs(rect, &choices),
+            25 => {
+                let id = self.form.add(rect, "", Kind::Segments { chosen: 0 });
+                self.form.set_items(id, choices.iter().map(|choice| String::from(*choice)).collect());
+                self.form.set_value(id, a);
+                id
+            }
             11 => self.form.add_select(rect, &choices),
             12 => self.form.add_icon(rect, symbols::ALL.get(a as usize)?.0),
             13 if self.pictures < MAX_PICTURES => {
@@ -236,7 +244,7 @@ impl AppUi {
         match self.form.widget(id).map(|w| w.kind) {
             Some(Kind::List { .. }) if self.form.widget(id).is_some_and(|w| !w.columns.is_empty()) => self.form.set_items(id, rows(text)),
             Some(Kind::Chart) => self.form.set_items(id, rows(text)),
-            Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. }) => self.form.set_items(id, lines(text)),
+            Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. }) => self.form.set_items(id, lines(text)),
             Some(Kind::Area { .. }) => self.form.set_text(id, &long(text)),
             Some(Kind::Menus { .. }) => self.form.set_menus(id, menus(text)),
             Some(_) => self.form.set_text(id, &short(text)),
@@ -249,7 +257,7 @@ impl AppUi {
     pub fn text(&self, id: usize) -> String {
         let Some(widget) = self.form.widget(id) else { return String::new() };
         match widget.kind {
-            Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } => widget.items.get(chosen).cloned().unwrap_or_default(),
+            Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Segments { chosen } => widget.items.get(chosen).cloned().unwrap_or_default(),
             _ => widget.text.clone(),
         }
     }

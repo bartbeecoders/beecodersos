@@ -18,6 +18,7 @@ pub struct Gallery {
     pub count: usize,
     pub click: usize,
     pub about: usize,
+    pub levels: usize,
     pub reset: usize,
     pub enable: usize,
     pub dark: usize,
@@ -73,8 +74,12 @@ impl Gallery {
         form.set_enabled(off, false);
         let about = form.add(Rect::new(164, 284, 136, 32), "About the gallery", Kind::Link);
         form.set_tip(about, "A link: words to click");
+        let levels = form.add(Rect::new(344, 284, 272, 32), "", Kind::Segments { chosen: 0 });
+        form.set_items(levels, ["Low", "Half", "Full"].iter().map(|name| String::from(*name)).collect());
+        form.set_value(levels, 1);
+        form.set_tip(levels, "Segments: the level, in three steps");
         let accent = form.add_select(Rect::new(448, 92, 168, 32), &ACCENTS.map(|(name, ..)| name));
-        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, accent]);
+        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, levels, accent]);
 
         // The second: a line typed in the field goes into the list.
         let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);
@@ -129,7 +134,7 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, about, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
+        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
         gallery.show_comb();
         gallery.show_jars();
         gallery.show_page(0);
@@ -193,6 +198,7 @@ impl Gallery {
                 self.clicks += 1;
                 self.show_clicks();
             }
+            Event::Chosen(id, step) if id == self.levels => self.show_level([10, 50, 100][step.min(2)]),
             Event::Clicked(id) if id == self.about => self.form.notice("Every pixel here is drawn by the kernel"),
             // Reset asks first; the last button of the question is "Reset".
             Event::Clicked(id) if id == self.reset => {
@@ -202,6 +208,7 @@ impl Gallery {
                 self.clicks = 0;
                 self.show_clicks();
                 self.show_level(50);
+                self.form.set_value(self.levels, 1);
                 self.form.set_items(self.list, PARTS.iter().map(|part| String::from(*part)).collect());
                 self.form.set_text(self.field, "");
                 self.form.set_text(self.area, AREA_TEXT);

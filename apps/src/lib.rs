@@ -388,6 +388,12 @@ pub mod ui {
         add(10, (x, y, w, h), &names.join("\n"), 0, 0)
     }
 
+    /// A few choices side by side in one frame, all in sight, one of them
+    /// chosen: `Event::Chosen`, `value` tells which.
+    pub fn segments(x: u32, y: u32, w: u32, h: u32, choices: &[&str], chosen: usize) -> Id {
+        add(25, (x, y, w, h), &choices.join("\n"), chosen as u32, 0)
+    }
+
     /// A handful of choices in a menu that opens under it.
     pub fn select(x: u32, y: u32, w: u32, h: u32, choices: &[&str]) -> Id {
         add(11, (x, y, w, h), &choices.join("\n"), 0, 0)
