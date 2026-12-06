@@ -53,7 +53,7 @@ pub fn run_keys(window: usize) {
 }
 
 /// Name and what it is, in the order shown.
-pub const PROGRAMS: [(&str, &str); 8] = [
+pub const PROGRAMS: [(&str, &str); 9] = [
     ("Terminal", "a shell in a window"),
     ("Files", "the file manager on your home folder"),
     ("Notes", "the editor on notes.txt"),
@@ -61,6 +61,7 @@ pub const PROGRAMS: [(&str, &str); 8] = [
     ("Camera", "the USB camera, live"),
     ("Monitor", "processors, memory, network, threads"),
     ("Pictures", "the pictures in your home folder"),
+    ("Widgets", "buttons, sliders, switches: what apps are built from"),
     ("Keys", "the keyboard shortcuts"),
 ];
 
@@ -96,6 +97,7 @@ fn start(program: usize) {
         4 => desk::launch(4),
         5 => desk::open_monitor(),
         6 => desk::open_pictures(),
+        7 => desk::open_widgets(),
         _ => desk::open_keys(),
     };
 }

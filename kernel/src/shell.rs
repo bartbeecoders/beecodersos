@@ -1744,6 +1744,11 @@ impl Shell {
                 Err(why) => error(&format!("monitor: {why}")),
             },
             ("monitor", _) => error("usage: monitor"),
+            ("widgets", []) => match crate::desk::open_widgets() {
+                Ok(_) => println!("the widget gallery in a new window: q leaves"),
+                Err(why) => error(&format!("widgets: {why}")),
+            },
+            ("widgets", _) => error("usage: widgets"),
             ("terminal", []) => match crate::desk::open_terminal() {
                 Ok(_) => println!("a new terminal window ({} open): Alt+Tab or a click changes window, 'exit' or its close box ends it", crate::desk::count()),
                 Err(why) => error(&format!("terminal: {why}")),
@@ -3669,6 +3674,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("camera record FILE.avi SECS", "film with the USB camera into a Motion JPEG video (play it with 'play')"),
     ("threads", "what runs side by side inside the kernel"),
     ("monitor", "system monitor in a window: work per processor, memory, network, threads"),
+    ("widgets", "the widget gallery in a window: buttons, check boxes, switches, sliders (ui.rs), for the mouse"),
     ("view FILE|FOLDER", "show a picture (JPEG, PNG, GIF, BMP or PPM) in a window; animated GIFs play; the arrow keys go through the folder's pictures"),
     ("sound [volume N]", "the sound card, its outputs and volume (0-100)"),
     ("beep [HZ|NOTE [MS]]", "play a tone (default 880 Hz, 300 ms; notes like a4, c#5)"),
