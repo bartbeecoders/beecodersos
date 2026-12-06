@@ -1918,14 +1918,22 @@ desktop.
   `monitor.scn` reads the window from the host on a 4-processor VM.
 - **Widgets:** `kernel/src/ui.rs` holds the parts a mouse-driven program
   is built from: a `Form` of labels, headings, buttons, check boxes,
-  switches, sliders and progress bars, in a light or a dark `Theme`, with
+  switches, sliders, progress bars, text fields and lists, in a light or a
+  dark `Theme`, with
   rounded corners whose edge is mixed with what lies behind (`round_rect`).
   A form draws itself on a `Canvas` and turns the pointer and the keys into
-  events (`Clicked`, `Toggled`, `Changed`): a button is clicked when the
+  events (`Clicked`, `Toggled`, `Changed`, `Edited`, `Submitted`,
+  `Chosen`): a button is clicked when the
   left button goes down and up on it, a slider follows the pointer while
   the button is held (also beyond its ends), the widget under the pointer
   lights up; Tab goes to the next widget, Space or Enter presses it, the
-  arrows, Home and End move a slider. A form knows nothing of windows, so
+  arrows, Home and End move a slider. A text field holds one line (at most
+  256 characters): a click puts the cursor in the nearest gap between two
+  characters, typing, Backspace and Delete work there, Enter says the line
+  is done, and a line longer than the field moves along with the cursor. A
+  list shows its lines in rows: a click, the arrows, Page Up and Down, Home
+  and End choose one (it stays in view), Enter presses it, and with more
+  lines than rows it has a bar at the right to drag. A form knows nothing of windows, so
   the self-tests press its buttons on a picture in memory. A window's
   program asks for the pointer in pixels with `console::pane_pointer` and
   then gets `Key::Pointer(x, y, down)` for a press, every move (the newest
@@ -1933,9 +1941,12 @@ desktop.
   character; the window the button went down in keeps the pointer until it
   is let go. `widgets` (or "Widgets" in the launcher) opens the gallery
   (`kernel/src/gallery.rs`): every widget, to try, and the example of a
-  program made with them; **q** or Esc leaves. `desktop-widgets.scn` hovers,
-  drags the slider and flips the theme with a real USB mouse. Not there yet:
-  text fields, lists, menus, icons, and widgets for apps in the sandbox.
+  program made with them (a line typed in its field goes into its list);
+  Esc leaves, and **q** too while no text field has the keys.
+  `desktop-widgets.scn` hovers, drags the slider, flips the theme, chooses
+  in the list and types in the field with a USB mouse and keyboard. Not
+  there yet: menus, icons, tabs, dialogs, and widgets for apps in the
+  sandbox.
 - `sleep SECONDS` waits (used by the tests while another window works).
 - The boot flags `desktop=off` and `desktop=on` decide for one boot, whatever
   was saved. The screen is set up before the disk is read, so a machine with

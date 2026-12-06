@@ -1,6 +1,6 @@
 //! Widgets: the parts a mouse-driven program is built from. A `Form` holds
-//! labels, buttons, check boxes, switches, sliders and progress bars, each
-//! at a place in the window; it draws them on a `Canvas` and turns what the
+//! labels, buttons, check boxes, switches, sliders, progress bars, text
+//! fields and lists, each at a place in the window; it draws them on a `Canvas` and turns what the
 //! pointer and the keyboard do into events ("this button was clicked").
 //!
 //! A form knows nothing of windows or threads: a program gives it the
@@ -12,6 +12,12 @@
 //! up on it (moving off it first calls it off), a slider follows the pointer
 //! while the button is held, also beyond its ends. With the keys: Tab goes
 //! to the next widget, Space or Enter presses it, the arrows move a slider.
+//!
+//! A text field holds one line: a click puts the cursor between two
+//! characters, typing goes in there, Enter says the line is done; a longer
+//! line moves along so the cursor stays in view. A list shows its lines in
+//! rows: a click or the arrow keys choose one, and with more lines than rows
+//! it has a bar at its right to drag.
 
 use crate::font::{GLYPH_HEIGHT, GLYPH_WIDTH};
 use crate::gfx::{Canvas, Rect};
@@ -166,6 +172,14 @@ const BOX: usize = 18;
 const SWITCH: (usize, usize) = (36, 20);
 /// The round handle of a slider.
 const KNOB: usize = 16;
+/// Between a text field's edge and its text, and the most characters it holds.
+const FIELD_PAD: usize = 8;
+pub const MAX_FIELD: usize = 256;
+/// The height of a row of a list, the room around its rows, and the width
+/// of the strip at its right where the bar is.
+const ROW: usize = 24;
+const LIST_PAD: usize = 3;
+const LIST_BAR: usize = 10;
 
 /// What a widget is. Numbers (`value`, `max`) are whole: a slider from 0
 /// to 100 has `max` 100.
@@ -184,12 +198,19 @@ pub enum Kind {
     Slider { value: u32, max: u32 },
     /// How far something is: filled up to `value` of `max`.
     Progress { value: u32, max: u32 },
+    /// One line of text to type in (the widget's `text`); the cursor is
+    /// before the character with this number.
+    Field { cursor: usize },
+    /// The widget's `items` in rows: the chosen one, and the first shown.
+    List { chosen: usize, top: usize },
 }
 
 pub struct Widget {
     pub rect: Rect,
     pub text: String,
     pub kind: Kind,
+    /// The lines of a list.
+    pub items: Vec<String>,
     /// Switched off: drawn pale, and the pointer and keys pass it by.
     pub enabled: bool,
 }
@@ -210,6 +231,12 @@ pub enum Event {
     Toggled(usize, bool),
     /// A slider is now at this value.
     Changed(usize, u32),
+    /// The text of a field was changed by typing.
+    Edited(usize),
+    /// Enter in a text field: the line is done.
+    Submitted(usize),
+    /// Another line of a list was chosen (its place in `items`).
+    Chosen(usize, usize),
 }
 
 /// The widgets of one window.
@@ -221,6 +248,10 @@ pub struct Form {
     hover: Option<usize>,
     pressed: Option<usize>,
     focus: Option<usize>,
+    /// The row of a list under the pointer: (the list, the line's place).
+    hover_row: Option<(usize, usize)>,
+    /// The button went down on a list's bar: it is being dragged.
+    scrolling: bool,
     /// Was the button down at the last `pointer`?
     down: bool,
     /// Something looks different since the last `take_dirty`.
@@ -229,18 +260,40 @@ pub struct Form {
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, down: false, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, down: false, dirty: true }
     }
 
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
-        self.widgets.push(Widget { rect, text: String::from(text), kind, enabled: true });
+        self.widgets.push(Widget { rect, text: String::from(text), kind, items: Vec::new(), enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
 
+    /// A list with these lines, the first one chosen; returns its number.
+    pub fn add_list(&mut self, rect: Rect, items: &[&str]) -> usize {
+        let id = self.add(rect, "", Kind::List { chosen: 0, top: 0 });
+        self.widgets[id].items = items.iter().map(|item| String::from(*item)).collect();
+        id
+    }
+
+    /// Other lines for a list; the first is chosen.
+    pub fn set_items(&mut self, id: usize, items: Vec<String>) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::List { .. })) {
+            widget.items = items;
+            widget.kind = Kind::List { chosen: 0, top: 0 };
+            self.hover_row = None;
+            self.dirty = true;
+        }
+    }
+
     pub fn widget(&self, id: usize) -> Option<&Widget> {
         self.widgets.get(id)
+    }
+
+    /// Is a text field getting the keys? (Then a letter is no shortcut.)
+    pub fn typing(&self) -> bool {
+        self.focus.is_some_and(|id| matches!(self.widgets[id].kind, Kind::Field { .. }))
     }
 
     /// A slider's or progress bar's value; 1 for a box or switch that is on.
@@ -248,6 +301,7 @@ impl Form {
         match self.widgets.get(id).map(|w| w.kind) {
             Some(Kind::Slider { value, .. } | Kind::Progress { value, .. }) => value,
             Some(Kind::Checkbox { on } | Kind::Switch { on }) => on as u32,
+            Some(Kind::List { chosen, .. }) => chosen as u32,
             _ => 0,
         }
     }
@@ -255,6 +309,10 @@ impl Form {
     /// Set it (no event follows: the program knows). More than a slider's
     /// `max` becomes `max`; a box or switch is on for anything but 0.
     pub fn set_value(&mut self, id: usize, new: u32) {
+        if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::List { .. })) {
+            self.choose(id, new as usize);
+            return;
+        }
         let Some(widget) = self.widgets.get_mut(id) else { return };
         let before = widget.kind;
         match &mut widget.kind {
@@ -268,6 +326,9 @@ impl Form {
     pub fn set_text(&mut self, id: usize, text: &str) {
         if let Some(widget) = self.widgets.get_mut(id).filter(|w| w.text != text) {
             widget.text = String::from(text);
+            if let Kind::Field { cursor } = &mut widget.kind {
+                *cursor = text.chars().count();
+            }
             self.dirty = true;
         }
     }
@@ -323,6 +384,123 @@ impl Form {
         Some(Event::Changed(id, to))
     }
 
+    /// How many characters of a field show, and the first of them: so that
+    /// the cursor is in view.
+    fn field_view(rect: &Rect, cursor: usize) -> (usize, usize) {
+        let fits = (rect.width.saturating_sub(2 * FIELD_PAD) / GLYPH_WIDTH).max(1);
+        ((cursor + 1).saturating_sub(fits), fits)
+    }
+
+    /// How many rows a list of this size shows.
+    fn list_rows(rect: &Rect) -> usize {
+        (rect.height.saturating_sub(2 * LIST_PAD) / ROW).max(1)
+    }
+
+    /// Is this place on the bar of a list that has more lines than rows?
+    fn on_list_bar(w: &Widget, x: usize) -> bool {
+        w.items.len() > Self::list_rows(&w.rect) && x + LIST_BAR + LIST_PAD >= w.rect.x + w.rect.width
+    }
+
+    /// The line of a list at this height, if there is one.
+    fn list_row(w: &Widget, y: usize) -> Option<usize> {
+        let Kind::List { top, .. } = w.kind else { return None };
+        let row = y.checked_sub(w.rect.y + LIST_PAD)? / ROW;
+        (row < Self::list_rows(&w.rect) && top + row < w.items.len()).then_some(top + row)
+    }
+
+    /// Choose a line of a list (the last one, for a number too large), and
+    /// show it if it was out of view.
+    fn choose(&mut self, id: usize, line: usize) -> Option<Event> {
+        let w = self.widgets.get_mut(id)?;
+        let Kind::List { chosen, top } = w.kind else { return None };
+        let rows = Self::list_rows(&w.rect);
+        let line = line.min(w.items.len().checked_sub(1)?);
+        let new_top = top.clamp((line + 1).saturating_sub(rows), line);
+        w.kind = Kind::List { chosen: line, top: new_top };
+        self.dirty |= (line, new_top) != (chosen, top);
+        (line != chosen).then_some(Event::Chosen(id, line))
+    }
+
+    /// A key for the text field that has the focus.
+    fn edit(&mut self, id: usize, cursor: usize, key: Key) -> Option<Event> {
+        let w = &mut self.widgets[id];
+        let mut chars: Vec<char> = w.text.chars().collect();
+        let cursor = cursor.min(chars.len());
+        let (to, changed) = match key {
+            Key::Char(c) if !c.is_control() && chars.len() < MAX_FIELD => {
+                chars.insert(cursor, c);
+                (cursor + 1, true)
+            }
+            Key::Backspace if cursor > 0 => {
+                chars.remove(cursor - 1);
+                (cursor - 1, true)
+            }
+            Key::Delete if cursor < chars.len() => {
+                chars.remove(cursor);
+                (cursor, true)
+            }
+            Key::Left => (cursor.saturating_sub(1), false),
+            Key::Right => ((cursor + 1).min(chars.len()), false),
+            Key::Home => (0, false),
+            Key::End => (chars.len(), false),
+            Key::Enter => return Some(Event::Submitted(id)),
+            _ => return None,
+        };
+        if changed {
+            w.text = chars.into_iter().collect();
+        }
+        w.kind = Kind::Field { cursor: to };
+        self.dirty |= changed || to != cursor;
+        changed.then_some(Event::Edited(id))
+    }
+
+    /// A key for the list that has the focus.
+    fn list_key(&mut self, id: usize, chosen: usize, key: Key) -> Option<Event> {
+        let page = Self::list_rows(&self.widgets[id].rect);
+        match key {
+            Key::Up => self.choose(id, chosen.saturating_sub(1)),
+            Key::Down => self.choose(id, chosen + 1),
+            Key::PageUp => self.choose(id, chosen.saturating_sub(page)),
+            Key::PageDown => self.choose(id, chosen + page),
+            Key::Home => self.choose(id, 0),
+            Key::End => self.choose(id, usize::MAX),
+            Key::Enter => Some(Event::Clicked(id)),
+            _ => None,
+        }
+    }
+
+    /// The button is down on a text field or a list at (x, y); `first`: it
+    /// went down just now.
+    fn press_at(&mut self, id: usize, x: usize, y: usize, first: bool) -> Option<Event> {
+        let w = &mut self.widgets[id];
+        match w.kind {
+            Kind::Field { cursor } if first => {
+                // The cursor goes to the nearest gap between two characters.
+                let (start, _) = Self::field_view(&w.rect, cursor);
+                let along = (x + GLYPH_WIDTH / 2).saturating_sub(w.rect.x + FIELD_PAD) / GLYPH_WIDTH;
+                w.kind = Kind::Field { cursor: (start + along).min(w.text.chars().count()) };
+                self.dirty = true;
+                None
+            }
+            Kind::List { chosen, .. } => {
+                if first {
+                    self.scrolling = Self::on_list_bar(w, x);
+                }
+                if !self.scrolling {
+                    return if first { Self::list_row(w, y).and_then(|line| self.choose(id, line)) } else { None };
+                }
+                // The bar: the line at this height comes to the middle.
+                let (rows, room) = (Self::list_rows(&w.rect), w.rect.height.saturating_sub(2 * LIST_PAD).max(1));
+                let line = y.saturating_sub(w.rect.y + LIST_PAD).min(room) * w.items.len() / room;
+                let top = line.saturating_sub(rows / 2).min(w.items.len().saturating_sub(rows));
+                self.dirty |= w.kind != Kind::List { chosen, top };
+                w.kind = Kind::List { chosen, top };
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// What pressing a widget does (a click, or Space on the keyboard).
     fn press(&mut self, id: usize) -> Option<Event> {
         match &mut self.widgets[id].kind {
@@ -338,10 +516,11 @@ impl Form {
     /// The pointer is at (x, y) of the window's content, with the left
     /// button down or not. Call it for every `Key::Pointer`.
     pub fn pointer(&mut self, x: usize, y: usize, down: bool) -> Option<Event> {
-        let before = (self.hover, self.pressed, self.focus);
+        let before = (self.hover, self.pressed, self.focus, self.hover_row);
         let at = self.at(x, y);
         let mut event = None;
-        if down && !self.down {
+        let first = down && !self.down;
+        if first {
             self.pressed = at;
             if at.is_some() {
                 self.focus = at;
@@ -349,11 +528,13 @@ impl Form {
         }
         if down {
             if let Some(id) = self.pressed {
-                if let Kind::Slider { max, .. } = self.widgets[id].kind {
-                    event = self.slide(id, Self::slider_value(&self.widgets[id].rect, max, x));
-                }
+                event = match self.widgets[id].kind {
+                    Kind::Slider { max, .. } => self.slide(id, Self::slider_value(&self.widgets[id].rect, max, x)),
+                    _ => self.press_at(id, x, y, first),
+                };
             }
         } else if self.down {
+            self.scrolling = false;
             // Let go on the widget it went down on: that is a click.
             if let Some(id) = self.pressed.take().filter(|id| at == Some(*id)) {
                 event = self.press(id);
@@ -362,12 +543,17 @@ impl Form {
         self.down = down;
         // While a widget is held, no other lights up under the pointer.
         self.hover = at.filter(|id| self.pressed.is_none_or(|p| p == *id));
-        self.dirty |= event.is_some() || before != (self.hover, self.pressed, self.focus);
+        self.hover_row = self.hover.filter(|_| !self.scrolling).and_then(|id| {
+            let w = &self.widgets[id];
+            (!Self::on_list_bar(w, x)).then(|| Self::list_row(w, y)).flatten().map(|line| (id, line))
+        });
+        self.dirty |= event.is_some() || before != (self.hover, self.pressed, self.focus, self.hover_row);
         event
     }
 
     /// A key: Tab goes to the next widget (after the last, the first),
-    /// Space or Enter presses it, the arrows, Home and End move a slider.
+    /// Space or Enter presses it, the arrows, Home and End move a slider
+    /// or choose in a list; a text field takes what is typed.
     pub fn key(&mut self, key: Key) -> Option<Event> {
         if key == Key::Tab {
             let count = self.widgets.len();
@@ -379,6 +565,8 @@ impl Form {
         }
         let id = self.focus.filter(|id| self.widgets[*id].active())?;
         let event = match (key, self.widgets[id].kind) {
+            (_, Kind::Field { cursor }) => self.edit(id, cursor, key),
+            (_, Kind::List { chosen, .. }) => self.list_key(id, chosen, key),
             (Key::Enter | Key::Char(' '), _) => self.press(id),
             (Key::Left | Key::Down, Kind::Slider { value, max }) => self.slide(id, value.saturating_sub((max / 20).max(1))),
             (Key::Right | Key::Up, Kind::Slider { value, max }) => self.slide(id, value.saturating_add((max / 20).max(1))),
@@ -405,7 +593,9 @@ impl Form {
         let (hover, pressed) = (self.hover == Some(id), self.pressed == Some(id) && self.hover == Some(id));
         let r = w.rect;
         let middle = |height: usize| r.y + r.height.saturating_sub(height) / 2;
-        if self.focus == Some(id) && w.active() {
+        let focused = self.focus == Some(id) && w.active();
+        // A field and a list show it in their own border.
+        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::List { .. }) {
             // The keys go here: a line around it.
             round_box(canvas, Rect::new(r.x.saturating_sub(3), r.y.saturating_sub(3), r.width + 6, r.height + 6), 8, t.surface, t.accent, t.surface);
         }
@@ -464,6 +654,43 @@ impl Form {
                 let filled = (r.width as u64 * value.min(max) as u64 / max.max(1) as u64) as usize;
                 if filled > 0 {
                     round_rect(canvas, Rect::new(bar.x, bar.y, filled.max(8).min(r.width), 8), 4, tone(t.accent), tone(t.track));
+                }
+            }
+            Kind::Field { cursor } => {
+                let fill = tone(t.control);
+                round_box(canvas, r, 6, fill, tone(if focused { t.accent } else if hover { t.muted } else { t.border }), t.surface);
+                let (start, fits) = Self::field_view(&r, cursor);
+                let shown: String = w.text.chars().skip(start).take(fits).collect();
+                let room = Rect::new(r.x + FIELD_PAD, r.y, r.width.saturating_sub(2 * FIELD_PAD), r.height);
+                text_in(canvas, room, &shown, tone(t.text), fill, Align::Left, 1);
+                if focused {
+                    canvas.fill_rect(Rect::new(room.x + (cursor - start) * GLYPH_WIDTH, middle(GLYPH_HEIGHT + 2), 2, GLYPH_HEIGHT + 2), t.accent);
+                }
+            }
+            Kind::List { chosen, top } => {
+                let fill = tone(t.control);
+                round_box(canvas, r, 6, fill, tone(if focused { t.accent } else { t.border }), t.surface);
+                let rows = Self::list_rows(&r);
+                let more = w.items.len() > rows;
+                let width = r.width.saturating_sub(2 * LIST_PAD + if more { LIST_BAR } else { 0 });
+                for (row, (line, item)) in w.items.iter().enumerate().skip(top).take(rows).enumerate() {
+                    let place = Rect::new(r.x + LIST_PAD, r.y + LIST_PAD + row * ROW, width, ROW);
+                    let (back, text) = if line == chosen {
+                        (tone(t.accent), tone(t.accent_text))
+                    } else if self.hover_row == Some((id, line)) {
+                        (tone(t.control_hover), tone(t.text))
+                    } else {
+                        (fill, tone(t.text))
+                    };
+                    round_rect(canvas, place, 4, back, fill);
+                    text_in(canvas, Rect::new(place.x + 6, place.y, width.saturating_sub(12), ROW), item, text, back, Align::Left, 1);
+                }
+                if more {
+                    // The bar: as much of the strip as the rows are of the lines.
+                    let room = r.height.saturating_sub(2 * LIST_PAD + 4);
+                    let height = (room * rows / w.items.len()).max(16).min(room);
+                    let y = r.y + LIST_PAD + 2 + (room - height) * top.min(w.items.len() - rows) / (w.items.len() - rows);
+                    round_rect(canvas, Rect::new(r.x + r.width - LIST_PAD - 7, y, 6, height), 3, tone(t.border), fill);
                 }
             }
         }

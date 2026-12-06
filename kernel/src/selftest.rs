@@ -56,6 +56,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("launcher: finding programs by name", launcher_search),
     ("widgets: clicks, drags and keys become events, and what is drawn", ui_widgets),
     ("widgets: the gallery does what its widgets say", ui_gallery),
+    ("widgets: typing in a text field, choosing and scrolling in a list", ui_field_list),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -1771,6 +1772,114 @@ fn ui_widgets() -> TestResult {
     Ok(())
 }
 
+fn ui_field_list() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_FIELD};
+    let mut form = Form::new(LIGHT);
+    // Room for 10 characters: 8 pixels at each side, 80 for the text.
+    let field = form.add(Rect::new(10, 10, 96, 32), "", Kind::Field { cursor: 0 });
+    // Three rows of 24 pixels, and 3 around them.
+    let list = form.add_list(Rect::new(10, 60, 120, 78), &["one", "two", "three", "four", "five", "six", "seven", "eight"]);
+    let text = |form: &Form, id: usize| form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
+    let cursor = |form: &Form| match form.widget(field).map(|w| w.kind) {
+        Some(Kind::Field { cursor }) => cursor,
+        _ => usize::MAX,
+    };
+    // Keys go nowhere until the field has the focus.
+    check_eq!(form.key(Key::Char('x')), None);
+    check!(!form.typing());
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    check!(form.typing());
+    for c in "helo".chars() {
+        check_eq!(form.key(Key::Char(c)), Some(Event::Edited(field)));
+    }
+    check_eq!(form.key(Key::Left), None);
+    check_eq!(form.key(Key::Char('l')), Some(Event::Edited(field)));
+    check_eq!((text(&form, field), cursor(&form)), (String::from("hello"), 4));
+    // Space is typed, not a press; Backspace and Delete take away around the cursor.
+    form.key(Key::End);
+    check_eq!(form.key(Key::Char(' ')), Some(Event::Edited(field)));
+    check_eq!(form.key(Key::Backspace), Some(Event::Edited(field)));
+    check_eq!(form.key(Key::Delete), None); // nothing after the end
+    form.key(Key::Home);
+    check_eq!(form.key(Key::Backspace), None); // nothing before the start
+    check_eq!(form.key(Key::Delete), Some(Event::Edited(field)));
+    check_eq!(text(&form, field), "ello");
+    // A click puts the cursor in the nearest gap: "el|lo" is 16 pixels in.
+    form.pointer(10 + 8 + 17, 20, true);
+    form.pointer(10 + 8 + 17, 20, false);
+    check_eq!(cursor(&form), 2);
+    form.pointer(100, 20, true); // beyond the text: at its end
+    form.pointer(100, 20, false);
+    check_eq!(cursor(&form), 4);
+    check_eq!(form.key(Key::Enter), Some(Event::Submitted(field)));
+    // No more than it holds; a control character is not text.
+    form.set_text(field, &"x".repeat(MAX_FIELD));
+    check_eq!(cursor(&form), MAX_FIELD);
+    check_eq!(form.key(Key::Char('y')), None);
+    check_eq!(form.key(Key::Char('\u{7}')), None);
+    form.set_text(field, "ab");
+    check_eq!(cursor(&form), 2);
+
+    // The list: a click chooses the row under it; the same row again is no news.
+    let view = |form: &Form| match form.widget(list).map(|w| w.kind) {
+        Some(Kind::List { chosen, top }) => (chosen, top),
+        _ => (usize::MAX, 0),
+    };
+    check_eq!(form.pointer(30, 63 + 24 + 5, true), Some(Event::Chosen(list, 1)));
+    check_eq!(form.pointer(30, 63 + 24 + 5, false), None);
+    form.pointer(30, 63 + 24 + 5, true);
+    check_eq!(form.pointer(30, 63 + 24 + 5, false), None);
+    check!(!form.typing());
+    // The arrows go on, and what is chosen stays in view.
+    check_eq!(form.key(Key::Down), Some(Event::Chosen(list, 2)));
+    check_eq!(form.key(Key::Down), Some(Event::Chosen(list, 3)));
+    check_eq!(view(&form), (3, 1));
+    check_eq!(form.key(Key::End), Some(Event::Chosen(list, 7)));
+    check_eq!(view(&form), (7, 5));
+    check_eq!(form.key(Key::Down), None);
+    check_eq!(form.key(Key::PageUp), Some(Event::Chosen(list, 4)));
+    check_eq!(form.key(Key::Home), Some(Event::Chosen(list, 0)));
+    check_eq!(view(&form), (0, 0));
+    check_eq!(form.key(Key::Enter), Some(Event::Clicked(list)));
+    // The bar at the right, dragged to the bottom: the last lines, the same one chosen.
+    check_eq!(form.pointer(125, 70, true), None);
+    check_eq!(form.pointer(125, 136, true), None);
+    check_eq!(view(&form), (0, 5));
+    check_eq!(form.pointer(30, 70, false), None);
+    // Now the first row is line 5.
+    check_eq!(form.pointer(30, 70, true), Some(Event::Chosen(list, 5)));
+    form.pointer(30, 70, false);
+    // Fewer lines than rows: a click below them chooses nothing; no lines: no trouble.
+    form.set_items(list, vec![String::from("only")]);
+    check_eq!(form.pointer(30, 63 + 30, true), None);
+    form.pointer(30, 63 + 30, false);
+    form.set_items(list, Vec::new());
+    form.pointer(30, 70, true);
+    form.pointer(30, 70, false);
+    check_eq!(form.key(Key::Down), None);
+    form.set_value(list, 3);
+    check_eq!(form.value(list), 0);
+
+    // Drawn: the chosen row in the accent color, a focused field's border too.
+    form.set_items(list, vec![String::from("a"), String::from("b")]);
+    form.set_value(list, 1);
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    form.key(Key::End); // (the click put the cursor at the start)
+    form.pointer(199, 0, false);
+    let surface = Surface::new(200, 150, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 63 + 36), canvas.pixel(100, 63 + 12)), (LIGHT.accent, LIGHT.control));
+    check_eq!((canvas.pixel(50, 10), canvas.pixel(100, 60)), (LIGHT.accent, LIGHT.border));
+    // The cursor after "ab": 16 pixels into the text.
+    check_eq!((canvas.pixel(10 + 8 + 16, 26), canvas.pixel(10 + 8 + 20, 26)), (LIGHT.accent, LIGHT.control));
+    Ok(())
+}
+
 fn ui_gallery() -> TestResult {
     use crate::gallery::Gallery;
     use crate::ui::{Event, DARK, LIGHT};
@@ -1802,8 +1911,22 @@ fn ui_gallery() -> TestResult {
     check_eq!(g.form.pointer(x + 100, y, true), None);
     g.form.pointer(x + 100, y, false);
     check_eq!(g.form.value(g.slider), 80);
+    // A line typed in the field becomes the last line of the list, and the chosen one.
+    let field = g.field;
+    click(&mut g, field);
+    for key in [Key::Char('H'), Key::Char('i'), Key::Enter] {
+        if let Some(event) = g.form.key(key) {
+            g.event(event);
+        }
+    }
+    let lines = crate::gallery::PARTS.len();
+    check_eq!(g.form.widget(g.list).map(|w| w.items.len()), Some(lines + 1));
+    check_eq!((g.form.value(g.list) as usize, text(&g, g.chosen), text(&g, g.field)), (lines, String::from("Chosen: Hi"), String::new()));
+    g.event(Event::Submitted(g.field)); // an empty line adds nothing
+    check_eq!(g.form.widget(g.list).map(|w| w.items.len()), Some(lines + 1));
     click(&mut g, reset);
     check_eq!((g.clicks, g.form.value(g.slider), text(&g, g.count)), (0, 50, String::from("Clicked 0 times")));
+    check_eq!((g.form.widget(g.list).map(|w| w.items.len()), text(&g, g.chosen)), (Some(lines), String::from("Chosen: Buttons")));
     Ok(())
 }
 

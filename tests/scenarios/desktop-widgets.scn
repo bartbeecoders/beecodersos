@@ -4,10 +4,10 @@
 @usb kbd mouse
 $ layout us
 $ widgets
-the widget gallery in a new window: q leaves
+the widget gallery in a new window: Esc leaves
 $ sleep 1
 # Light background, the button in the accent color, the bar half full.
-@screenshot 1920x1080 pixels 43,67=f4f6fa 68,158=3a6ea5 200,308=3a6ea5 468,308=d3dae4
+@screenshot 1920x1080 pixels 43,67=f4f6fa 68,158=3a6ea5 200,308=3a6ea5 408,308=d3dae4
 # The pointer starts in the middle (960,540). On the button: it lights up.
 @mouse -860 -370
 $ sleep 1
@@ -16,28 +16,46 @@ $ sleep 1
 @mouse 0 100
 $ sleep 1
 @screenshot 1920x1080 pixels 68,158=3a6ea5
-# The slider's knob is at 314,268 (50 of 100). Dragged 172 pixels to the
+# The slider's knob is at 278,268 (50 of 100). Dragged 136 pixels to the
 # right, and on beyond the window: 100, and the bar below it is full.
-@mouse 214 -2
+@mouse 178 -2
 @button left down
-@mouse 172 0
+@mouse 136 0
 @mouse 600 300
 $ sleep 1
-@screenshot 1920x1080 pixels 468,308=3a6ea5
+@screenshot 1920x1080 pixels 408,308=3a6ea5
 @button left up
 # The switch "Dark theme" at 310..346, 210..230.
-@mouse -758 -348
+@mouse -686 -348
 @button left down
 @button left up
 $ sleep 1
-@screenshot 1920x1080 pixels 43,67=1b2130 468,308=5b9be0
+@screenshot 1920x1080 pixels 43,67=1b2130 408,308=5b9be0
 # The switch has the keys now: Space switches it back.
 @keys spc
 $ sleep 1
 @screenshot 1920x1080 pixels 43,67=f4f6fa
+# The list at 470..654, 154..304: its first line is chosen; a click on its
+# fifth row (253..277) chooses that one.
+@screenshot 1920x1080 pixels 628,259=ffffff 628,169=3a6ea5
+@mouse 210 39
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 628,259=3a6ea5 628,169=ffffff
+# The text field at 470..654, 396..428: a click gives it the keys (its
+# border turns blue), and then q is a letter, not the way out.
+@screenshot 1920x1080 pixels 560,396=b4bfcd
+@mouse 0 150
+@button left down
+@button left up
+@mouse 0 -60
+@keys q ret
+$ sleep 1
+@screenshot 1920x1080 pixels 560,396=3a6ea5
 $ threads
 ~ widgets +(waiting|ready|running)
-@keys q
+@keys esc
 $ sleep 1
 $ threads
 !~ widgets
