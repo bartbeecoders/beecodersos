@@ -48,6 +48,7 @@ pub struct Gallery {
     pub picture: usize,
     pub jars: usize,
     pub jars_text: usize,
+    pub shelf: usize,
 }
 
 /// What the list shows at first: the widgets there are.
@@ -162,7 +163,10 @@ impl Gallery {
         let jars = form.add(Rect::new(144, 252, 112, 32), "", Kind::Stepper { value: 3, max: 12 });
         let jars_text = form.add(Rect::new(24, 296, 280, 20), "", Kind::Label);
         form.set_tip(jars, "Click - or +, or use the arrow keys");
-        pages[3].extend([jars_name, jars, jars_text]);
+        // How full the shelf is: it holds twelve jars.
+        let shelf = form.add(Rect::new(24, 338, 232, 16), "", Kind::Meter { value: 3, max: 12 });
+        form.set_tip(shelf, "A meter: the shelf holds twelve jars");
+        pages[3].extend([jars_name, jars, jars_text, shelf]);
 
         for (id, tip) in [(click, "Counts how often you click"), (reset, "Everything as it was at the start"), (dark, "Light on dark, or dark on light"), (accent, "The color of what is chosen"), (slider, "Drag, or use the arrow keys")] {
             form.set_tip(id, tip);
@@ -179,7 +183,7 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, trend, crumbs, stars, favorite, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
+        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, trend, crumbs, stars, favorite, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text, shelf };
         gallery.show_comb();
         gallery.show_jars();
         gallery.show_page(0);
@@ -210,6 +214,7 @@ impl Gallery {
             _ => format!("That takes {}.{:02} kg of honey", jars * 45 / 100, jars * 45 % 100),
         };
         self.form.set_text(self.jars_text, &text);
+        self.form.set_value(self.shelf, jars);
     }
 
     /// The light or the dark theme, with the accent color chosen.

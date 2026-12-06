@@ -88,6 +88,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a trend, numbers as a line", ui_trend),
     ("widgets: crumbs, the way back", ui_crumbs),
     ("widgets: an avatar, a disc with letters", ui_avatar),
+    ("widgets: a meter, how full", ui_meter),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2096,7 +2097,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(33, at, "", 0, 0), None);
+    check_eq!(ui.add(34, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3994,6 +3995,61 @@ fn ui_avatar() -> TestResult {
     // The gallery has three.
     let gallery = Gallery::new();
     check_eq!((0..200).filter_map(|id| gallery.form.widget(id)).filter(|w| w.kind == Kind::Avatar).count(), 3);
+    Ok(())
+}
+
+fn ui_meter() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, METER_WARN};
+    let surface = Surface::new(220, 60, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(220, 60);
+    // 200 wide at 10, 10 and 20 high: the bar is 10 high in the middle, at 15..25.
+    let meter = form.add(Rect::new(10, 10, 200, 20), "", Kind::Meter { value: 50, max: 100 });
+    let look = |form: &mut Form, value: u32| {
+        form.set_value(meter, value);
+        canvas.fill_rect(Rect::new(0, 0, 220, 60), LIGHT.surface);
+        form.draw(&canvas);
+        (canvas.pixel(14, 20), canvas.pixel(205, 20))
+    };
+    // Half full: the accent color at the left, the track at the right; the filled part ends at the half.
+    check_eq!(look(&mut form, 50), (LIGHT.accent, LIGHT.track));
+    check_eq!((canvas.pixel(100, 20), canvas.pixel(118, 20), canvas.pixel(100, 12), canvas.pixel(100, 27)), (LIGHT.accent, LIGHT.track, LIGHT.surface, LIGHT.surface));
+    // Three quarters and more: it warns. Nine tenths and more: red. Full: red to the end.
+    check_eq!((look(&mut form, 74).0, look(&mut form, 75).0, look(&mut form, 89).0), (LIGHT.accent, METER_WARN, METER_WARN));
+    check_eq!((look(&mut form, 90).0, look(&mut form, 100)), (LIGHT.danger, (LIGHT.danger, LIGHT.danger)));
+    // Empty: only the track. More than the most is the most.
+    check_eq!(look(&mut form, 0), (LIGHT.track, LIGHT.track));
+    check_eq!((look(&mut form, 500), form.value(meter)), ((LIGHT.danger, LIGHT.danger), 100));
+    // The same again: nothing to draw. Nothing to click, Tab passes it by.
+    form.take_dirty();
+    form.set_value(meter, 100);
+    check!(!form.take_dirty());
+    let pressed = form.pointer(100, 20, true);
+    check_eq!((pressed, form.pointer(100, 20, false), form.focus()), (None, None, None));
+    // Large numbers, a most of nothing, no room: no trouble.
+    let large = form.add(Rect::new(10, 40, 100, 12), "", Kind::Meter { value: u32::MAX - 1, max: u32::MAX });
+    form.add(Rect::new(120, 40, 50, 12), "", Kind::Meter { value: 0, max: 0 });
+    form.add(Rect::new(180, 40, 3, 2), "", Kind::Meter { value: 1, max: 2 });
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(14, 46), form.value(large)), (LIGHT.danger, u32::MAX - 1));
+    // For apps: kind 33, a of b; `ui_set` 0 gives it another value.
+    let mut ui = AppUi::new();
+    let disk = ui.add(33, [0, 0, 100, 16], "", 80, 100).ok_or("no meter")?;
+    check_eq!(ui.form.widget(disk).map(|w| w.kind), Some(Kind::Meter { value: 80, max: 100 }));
+    check!(ui.set(disk, 0, 95) && ui.form.value(disk) == 95);
+    // The gallery's tells how full the shelf of twelve jars is: 3 at first, with the stepper.
+    let mut gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.shelf).map(|w| w.kind), Some(Kind::Meter { value: 3, max: 12 }));
+    gallery.form.set_value(gallery.jars, 11);
+    gallery.event(Event::Changed(gallery.jars, 11));
+    check_eq!(gallery.form.value(gallery.shelf), 11);
+    gallery.event(Event::Answered(1));
+    check_eq!(gallery.form.value(gallery.shelf), 3);
     Ok(())
 }
 

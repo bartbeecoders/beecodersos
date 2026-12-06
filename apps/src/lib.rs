@@ -377,6 +377,13 @@ pub mod ui {
         add(6, (x, y, w, h), "", value, max)
     }
 
+    /// How full something is, a disk or a battery: a bar that warns when
+    /// three quarters are full and is red from nine tenths on.
+    /// `set_value` changes it.
+    pub fn meter(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
+        add(33, (x, y, w, h), "", value, max)
+    }
+
     pub fn progress(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
         add(7, (x, y, w, h), "", value, max)
     }

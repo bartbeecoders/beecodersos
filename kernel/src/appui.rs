@@ -14,6 +14,7 @@
 //!          for each, a the chosen one; event 6),
 //!          26 busy sign (a ring of dots with a light going round),
 //!          30 trend (a line; text: a whole number in each line),
+//!          33 meter (how full: a of b; it warns from three quarters on),
 //!          32 avatar (a disc with the first letters of its text, a name),
 //!          31 crumbs (the way to where one is; text: a part in each
 //!          line; a click on a part before the last is event 6),
@@ -161,6 +162,7 @@ impl AppUi {
             29 => self.form.add(rect, &name, Kind::Toggle { on: a != 0 }),
             6 => self.form.add(rect, "", Kind::Slider { value: a.min(b), max: b }),
             7 => self.form.add(rect, "", Kind::Progress { value: a.min(b), max: b }),
+            33 => self.form.add(rect, "", Kind::Meter { value: a.min(b), max: b }),
             8 => self.form.add(rect, &name, Kind::Field { cursor: name.chars().count() }),
             9 => self.form.add_list(rect, &choices),
             10 => self.form.add_tabs(rect, &choices),
