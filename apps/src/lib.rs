@@ -261,6 +261,13 @@ pub mod ui {
         add(4, (x, y, w, h), text, on as u32, 0)
     }
 
+    /// One of a few choices: of the radio buttons with the same `group`
+    /// (0 to 255) one is on. A click gives `Event::Toggled(it, true)`;
+    /// `value` says whether it is on.
+    pub fn radio(x: u32, y: u32, w: u32, h: u32, text: &str, on: bool, group: u32) -> Id {
+        add(16, (x, y, w, h), text, on as u32, group)
+    }
+
     pub fn switch(x: u32, y: u32, w: u32, h: u32, text: &str, on: bool) -> Id {
         add(5, (x, y, w, h), text, on as u32, 0)
     }

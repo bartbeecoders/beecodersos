@@ -10,6 +10,7 @@
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
 //!          (its pixels come with `ui_picture`), 14 text area (many lines),
+//!          16 radio button (a: on, b: its group: one of a group is on),
 //!          15 menu bar (text: a line for each title, and under it a line
 //!          that starts with a space for each entry of its menu)
 //!   set:   0 value, 1 enabled, 2 visible, 3 symbol (its place + 1; 0: none),
@@ -113,6 +114,13 @@ impl AppUi {
                 self.form.add_picture(rect)
             }
             14 => self.form.add(rect, &long(text), Kind::Area { cursor: 0, top: 0 }),
+            16 => {
+                let id = self.form.add(rect, &name, Kind::Radio { on: false, group: b as u8 });
+                if a != 0 {
+                    self.form.set_value(id, 1);
+                }
+                id
+            }
             15 => {
                 let id = self.form.add(rect, "", Kind::Menus { shown: 0 });
                 self.form.set_menus(id, menus(text));

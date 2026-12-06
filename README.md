@@ -1378,7 +1378,8 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   (`ui::menus`; its text has a line for each title and, after a space, a
   line for each entry; 8 menus of 16 entries at most; event 10): `memo`
   has File, Page and Help along its top, and `apps-memo.scn` clears,
-  saves and leaves through them. Tests: a self-test of the
+  saves and leaves through them. A radio button is kind 16 (`ui::radio`,
+  with its group). Tests: a self-test of the
   numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
   with a USB mouse and keyboard and reads the file. Not there yet: telling
   the AI of `apps make` about these functions (beehive's prompt is a
@@ -1993,7 +1994,9 @@ desktop.
   menu, entry)`), a click anywhere else closes it; with the keys Enter or
   Down opens, Left and Right change menus, Up and Down go through the
   entries, Enter picks, Esc closes; an entry `-` is a line between the
-  others. A
+  others. Radio buttons (`Kind::Radio { on, group }`) are a few choices
+  of which one is on: a click (or Space) turns one on and the one of its
+  group that was on off (`Toggled(it, true)`); one that is on stays on. A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
   lines than rows it has a bar at the right to drag. Tabs are a row of
@@ -2020,7 +2023,9 @@ desktop.
   character; the window the button went down in keeps the pointer until it
   is let go. `widgets` (or "Widgets" in the launcher) opens the gallery
   (`kernel/src/gallery.rs`): every widget, to try, and the example of a
-  program made with them, on three tabs (a line typed in its field goes
+  program made with them, on four tabs (the last has a menu bar, radio
+  buttons and a picture of a honeycomb whose cells they size;
+  `desktop-widgets-more.scn`) (a line typed in its field goes
   into its list, a select changes the accent color, "Reset" asks first);
   Esc leaves, and **q** too while no text field has the keys.
   `desktop-widgets.scn` hovers, drags the slider, flips the theme, opens

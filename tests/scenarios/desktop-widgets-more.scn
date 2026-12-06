@@ -1,0 +1,38 @@
+# The gallery's fourth tab: radio buttons (one of a group is on) and a
+# menu bar. The gallery's content is at 38,62; the tab "More" is at
+# 350..406, 114..144; the round boxes of "Medium" and "Large" have their
+# middles at 171,274 and 271,274; the menu bar is at 62..654, 154..184.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 1
+# The pointer starts at 960,540.
+@mouse -582 -411
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 171,274=3a6ea5 271,274=ffffff
+# A click on "Large": it is on, and "Medium" no more.
+@mouse -107 145
+@button left down
+@button left up
+@mouse 60 60
+$ sleep 1
+@screenshot 1920x1080 pixels 271,274=3a6ea5 171,274=ffffff
+# "Hive" (62..118) opens its menu under it: white, where the window was.
+@mouse -241 -165
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 180,200=ffffff
+# Esc closes the menu, not the gallery; once more leaves.
+@keys esc
+$ sleep 1
+@screenshot 1920x1080 pixels 180,200=f4f6fa
+$ threads
+~ widgets +(waiting|ready|running)
+@keys esc
+$ sleep 1
+$ threads
+!~ widgets

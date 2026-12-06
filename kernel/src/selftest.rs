@@ -65,6 +65,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a text area of many lines, its rows and its cursor", ui_area),
     ("widgets: a tip shows when the pointer has rested, and goes again", ui_tips),
     ("widgets: a menu bar, its menus by the pointer and by the keys", ui_menus),
+    ("widgets: radio buttons, one of a group on; the gallery's last page", ui_radio),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2073,7 +2074,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(16, at, "", 0, 0), None);
+    check_eq!(ui.add(17, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2599,6 +2600,74 @@ fn ui_menus() -> TestResult {
     let w = ui.form.widget(id).ok_or("no widget")?;
     check_eq!((w.items.len(), w.menus.iter().map(|entries| entries.len()).max()), (8, Some(16)));
     check_eq!(AppUi::code(Event::Picked(3, 2, 5)), 10 << 48 | 3 << 32 | 2 << 16 | 5);
+    Ok(())
+}
+
+fn ui_radio() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::{comb, Gallery};
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let radio = |form: &mut Form, y: usize, on: bool, group: u8| form.add(Rect::new(10, y, 100, 20), "r", Kind::Radio { on, group });
+    let (a, b, c) = (radio(&mut form, 10, true, 0), radio(&mut form, 35, false, 0), radio(&mut form, 60, false, 0));
+    let (other, lone) = (radio(&mut form, 85, true, 1), radio(&mut form, 85, false, 2));
+    let on = |form: &Form| [a, b, c, other, lone].map(|id| form.value(id));
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    // A click turns one on and the one of its group that was on off; other groups stay.
+    check_eq!(click(&mut form, 20, 45), Some(Event::Toggled(b, true)));
+    check_eq!(on(&form), [0, 1, 0, 1, 0]);
+    // One that is on stays on, without a word.
+    check_eq!((click(&mut form, 20, 45), on(&form)), (None, [0, 1, 0, 1, 0]));
+    // Space on the one the keys are at does the same.
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(c));
+    check_eq!(form.key(Key::Char(' ')), Some(Event::Toggled(c, true)));
+    check_eq!(on(&form), [0, 0, 1, 1, 0]);
+    // Set by the program: on turns the others off; off leaves none on.
+    form.set_value(a, 1);
+    check_eq!(on(&form), [1, 0, 0, 1, 0]);
+    form.set_value(a, 0);
+    form.set_value(lone, 7);
+    check_eq!(on(&form), [0, 0, 0, 1, 1]);
+    // Drawn: a round box of 18 pixels with a dot in the accent color when on.
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.set_value(b, 1);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(19, 45), canvas.pixel(19, 20), canvas.pixel(10, 36), canvas.pixel(13, 45)), (LIGHT.accent, LIGHT.control, LIGHT.surface, LIGHT.control));
+
+    // For apps: kind 16, with its group; one that starts on turns the others off.
+    let mut ui = AppUi::new();
+    let first = ui.add(16, [0, 0, 100, 20], "one", 1, 3).ok_or("no radio button")?;
+    let second = ui.add(16, [0, 30, 100, 20], "two", 1, 3).ok_or("no radio button")?;
+    let apart = ui.add(16, [0, 60, 100, 20], "three", 1, 4).ok_or("no radio button")?;
+    check_eq!([first, second, apart].map(|id| ui.form.value(id)), [0, 1, 1]);
+    check!(ui.set(first, 0, 1));
+    check_eq!([first, second, apart].map(|id| ui.form.value(id)), [1, 0, 1]);
+
+    // The gallery's last page: the radio buttons choose the picture's cells, a menu entry is named.
+    let mut gallery = Gallery::new();
+    let pixels = |gallery: &Gallery| gallery.form.widget(gallery.picture).and_then(|w| w.picture.as_ref()).map(|p| p.pixels.clone()).unwrap_or_default();
+    check!(gallery.form.value(gallery.sizes[1]) == 1 && pixels(&gallery) == comb(140, 105, 10));
+    gallery.form.set_value(gallery.sizes[2], 1);
+    gallery.event(Event::Toggled(gallery.sizes[2], true));
+    check!(pixels(&gallery) == comb(140, 105, 16) && pixels(&gallery) != comb(140, 105, 10));
+    gallery.event(Event::Picked(gallery.menus, 0, 3));
+    check_eq!(gallery.form.widget(gallery.picked).map(|w| w.text.as_str()), Some("Picked: Hive > Count the bees"));
+    gallery.event(Event::Picked(gallery.menus, 9, 9));
+    gallery.event(Event::Answered(1));
+    check!(gallery.form.value(gallery.sizes[1]) == 1 && pixels(&gallery) == comb(140, 105, 10));
+    check_eq!(gallery.form.widget(gallery.picked).map(|w| w.text.as_str()), Some("Pick something from a menu"));
+    // A comb has honey and walls, whatever its size (also none, or cells of nothing).
+    let honey = comb(40, 30, 6);
+    check!(honey.len() == 1200 && honey.contains(&0xF5B301) && honey.contains(&0xB87A00));
+    check!(comb(0, 0, 6).is_empty() && comb(8, 8, 0).len() == 64);
     Ok(())
 }
 

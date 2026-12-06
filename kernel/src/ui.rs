@@ -252,6 +252,10 @@ pub enum Kind {
     Button { primary: bool },
     /// A box with a tick, and its text to the right.
     Checkbox { on: bool },
+    /// One of a few choices of which exactly one is on: a round box with
+    /// a dot, and its text. Turning one on turns off the others of the
+    /// form with the same `group`.
+    Radio { on: bool, group: u8 },
     /// The same choice as a check box, shown as a switch.
     Switch { on: bool },
     Slider { value: u32, max: u32 },
@@ -673,7 +677,7 @@ impl Form {
     pub fn value(&self, id: usize) -> u32 {
         match self.widgets.get(id).map(|w| w.kind) {
             Some(Kind::Slider { value, .. } | Kind::Progress { value, .. }) => value,
-            Some(Kind::Checkbox { on } | Kind::Switch { on }) => on as u32,
+            Some(Kind::Checkbox { on } | Kind::Switch { on } | Kind::Radio { on, .. }) => on as u32,
             Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen }) => chosen as u32,
             _ => 0,
         }
@@ -688,6 +692,14 @@ impl Form {
         }
         if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Tabs { .. } | Kind::Select { .. })) {
             self.choose_tab(id, new as usize);
+            return;
+        }
+        if let Some(Kind::Radio { on, group }) = self.widgets.get(id).map(|w| w.kind) {
+            if new != 0 {
+                self.turn_on(id, group);
+            } else if on {
+                (self.widgets[id].kind, self.dirty) = (Kind::Radio { on: false, group }, true);
+            }
             return;
         }
         let Some(widget) = self.widgets.get_mut(id) else { return };
@@ -1229,7 +1241,26 @@ impl Form {
     }
 
     /// What pressing a widget does (a click, or Space on the keyboard).
+    /// This radio button on, the others of its group off.
+    fn turn_on(&mut self, id: usize, group: u8) {
+        for (other, widget) in self.widgets.iter_mut().enumerate() {
+            if let Kind::Radio { on, group: its } = &mut widget.kind {
+                if *its == group && *on != (other == id) {
+                    (*on, self.dirty) = (other == id, true);
+                }
+            }
+        }
+    }
+
     fn press(&mut self, id: usize) -> Option<Event> {
+        if let Kind::Radio { on, group } = self.widgets[id].kind {
+            // One that is on stays on: another one turns it off.
+            if on {
+                return None;
+            }
+            self.turn_on(id, group);
+            return Some(Event::Toggled(id, true));
+        }
         match &mut self.widgets[id].kind {
             Kind::Button { .. } => Some(Event::Clicked(id)),
             Kind::Checkbox { on } | Kind::Switch { on } => {
@@ -1563,6 +1594,16 @@ impl Form {
                             canvas.fill_rect(Rect::new(square.x + 4 + dx, square.y + 5 + dy, 1, 1), tone(t.accent_text));
                         }
                     }
+                }
+                let label = Rect::new(r.x + BOX + 8, r.y, r.width.saturating_sub(BOX + 8), r.height);
+                text_in(canvas, label, &w.text, tone(t.text), t.surface, Align::Left, 1);
+            }
+            Kind::Radio { on, .. } => {
+                let round = Rect::new(r.x, middle(BOX), BOX, BOX);
+                let fill = tone(if hover && !on { t.control_hover } else { t.control });
+                round_box(canvas, round, BOX / 2, fill, tone(if on { t.accent } else { t.border }), t.surface);
+                if on {
+                    round_rect(canvas, Rect::new(round.x + 5, round.y + 5, BOX - 10, BOX - 10), (BOX - 10) / 2, tone(t.accent), fill);
                 }
                 let label = Rect::new(r.x + BOX + 8, r.y, r.width.saturating_sub(BOX + 8), r.height);
                 text_in(canvas, label, &w.text, tone(t.text), t.surface, Align::Left, 1);

@@ -30,7 +30,11 @@ pub struct Gallery {
     pub tabs: usize,
     pub accent: usize,
     /// The widgets of each tab's page.
-    pages: [Vec<usize>; 3],
+    pages: [Vec<usize>; 4],
+    pub menus: usize,
+    pub picked: usize,
+    pub sizes: [usize; 3],
+    pub picture: usize,
 }
 
 /// What the list shows at first: the widgets there are.
@@ -47,9 +51,9 @@ impl Gallery {
     pub fn new() -> Gallery {
         let mut form = Form::new(LIGHT);
         form.add(Rect::new(24, 12, 400, 32), "Widgets", Kind::Heading);
-        let tabs = form.add_tabs(Rect::new(24, 52, 592, 30), &["Controls", "Text and lists", "Icons"]);
+        let tabs = form.add_tabs(Rect::new(24, 52, 592, 30), &["Controls", "Text and lists", "Icons", "More"]);
         let help = form.add(Rect::new(24, 368, 592, 20), "Click and drag, or use Tab, Space and the arrow keys. Esc leaves.", Kind::Label);
-        let mut pages = [Vec::new(), Vec::new(), Vec::new()];
+        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
 
         // The first page: what is clicked, switched and dragged.
         let click = form.add(Rect::new(24, 92, 120, 32), "Click me", Kind::Button { primary: true });
@@ -88,6 +92,15 @@ impl Gallery {
             pages[2].push(button);
         }
 
+        // The fourth: a menu bar, radio buttons, and a picture they change.
+        let menus = form.add_menus(Rect::new(24, 92, 592, 30), &[("Hive", &["Open", "Close", "-", "Count the bees"]), ("Honey", &["Taste", "Sell"]), ("Help", &["About"])]);
+        let picked = form.add(Rect::new(24, 132, 280, 20), "Pick something from a menu", Kind::Label);
+        let cells = form.add(Rect::new(24, 172, 280, 20), "The cells of the comb:", Kind::Label);
+        let sizes = [("Small", 24), ("Medium", 124), ("Large", 224)].map(|(name, x)| form.add(Rect::new(x, 200, 96, 24), name, Kind::Radio { on: name == "Medium", group: 0 }));
+        let picture = form.add_picture(Rect::new(336, 132, 280, 210));
+        pages[3].extend([menus, picked, cells, picture]);
+        pages[3].extend(sizes);
+
         for (id, tip) in [(click, "Counts how often you click"), (reset, "Everything as it was at the start"), (dark, "Light on dark, or dark on light"), (accent, "The color of what is chosen"), (slider, "Drag, or use the arrow keys")] {
             form.set_tip(id, tip);
         }
@@ -103,7 +116,8 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages };
+        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture };
+        gallery.show_comb();
         gallery.show_page(0);
         gallery
     }
@@ -115,6 +129,13 @@ impl Gallery {
                 self.form.set_visible(*id, i == page);
             }
         }
+    }
+
+    /// The picture: a honeycomb with cells as large as the radio buttons say.
+    fn show_comb(&mut self) {
+        let size = self.sizes.iter().position(|id| self.form.value(*id) != 0).unwrap_or(1);
+        let (width, height) = (140, 105);
+        self.form.set_picture(self.picture, width, height, comb(width, height, [6, 10, 16][size]));
     }
 
     /// The light or the dark theme, with the accent color chosen.
@@ -159,10 +180,18 @@ impl Gallery {
                 self.form.set_items(self.list, PARTS.iter().map(|part| String::from(*part)).collect());
                 self.form.set_text(self.field, "");
                 self.form.set_text(self.area, AREA_TEXT);
+                self.form.set_text(self.picked, "Pick something from a menu");
+                self.form.set_value(self.sizes[1], 1);
+                self.show_comb();
                 self.show_chosen();
                 self.form.set_value(self.accent, 0);
                 self.form.set_value(self.dark, 0);
                 self.show_theme();
+            }
+            Event::Toggled(id, true) if self.sizes.contains(&id) => self.show_comb(),
+            Event::Picked(id, menu, entry) if id == self.menus => {
+                let name = self.form.widget(id).and_then(|w| Some(format!("{} > {}", w.items.get(menu)?, w.menus.get(menu)?.get(entry)?))).unwrap_or_default();
+                self.form.set_text(self.picked, &format!("Picked: {name}"));
             }
             Event::Chosen(id, _) if id == self.accent => self.show_theme(),
             Event::Chosen(id, _) if id == self.list => self.show_chosen(),
@@ -186,6 +215,40 @@ impl Gallery {
             _ => {}
         }
     }
+}
+
+/// A honeycomb of `width` x `height` pixels: six-sided cells `cell` pixels
+/// from their middle to a side, honey with darker walls between them.
+pub fn comb(width: usize, height: usize, cell: usize) -> Vec<u32> {
+    let cell = cell.max(2) as i64;
+    // The middles lie in rows 3/2 of a cell apart (twice 7/8 of it along a
+    // row), every other row half a step along.
+    let (step_x, step_y) = (cell * 7 / 4, cell * 3 / 2);
+    let mut pixels = Vec::with_capacity(width * height);
+    for y in 0..height as i64 {
+        for x in 0..width as i64 {
+            // The nearest middle, and the next nearest: on a wall both are as far.
+            let row = y / step_y;
+            let mut near = [i64::MAX; 2];
+            for r in row - 1..=row + 1 {
+                let shift = if r.rem_euclid(2) == 1 { step_x / 2 } else { 0 };
+                let column = (x - shift) / step_x;
+                for c in column - 1..=column + 1 {
+                    let (dx, dy) = (x - (c * step_x + shift), y - r * step_y);
+                    let far = dx * dx + dy * dy;
+                    if far < near[0] {
+                        near = [far, near[0]];
+                    } else if far < near[1] {
+                        near[1] = far;
+                    }
+                }
+            }
+            // The roots differ by less than a pixel or two: a wall.
+            let wall = near[1] - near[0] < 3 * cell;
+            pixels.push(if wall { 0xB87A00 } else { 0xF5B301 });
+        }
+    }
+    pixels
 }
 
 /// The thread of the gallery's window: until Esc (or `q` outside the text field) or its close box.
