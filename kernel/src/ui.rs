@@ -225,6 +225,8 @@ const KNOB: usize = 16;
 /// Between a text field's edge and its text, and the most characters it holds.
 const FIELD_PAD: usize = 8;
 pub const MAX_FIELD: usize = 256;
+/// The width of the minus and of the plus of a stepper.
+const STEP: usize = 30;
 /// How long the pointer rests on a widget before its tip shows
 /// (milliseconds), and the most characters of a tip.
 pub const TIP_DELAY: u64 = 600;
@@ -259,6 +261,9 @@ pub enum Kind {
     /// The same choice as a check box, shown as a switch.
     Switch { on: bool },
     Slider { value: u32, max: u32 },
+    /// A whole number from 0 to `max` between a minus and a plus to click:
+    /// one less, one more.
+    Stepper { value: u32, max: u32 },
     /// How far something is: filled up to `value` of `max`.
     Progress { value: u32, max: u32 },
     /// One line of text to type in (the widget's `text`); the cursor is
@@ -676,7 +681,7 @@ impl Form {
     /// A slider's or progress bar's value; 1 for a box or switch that is on.
     pub fn value(&self, id: usize) -> u32 {
         match self.widgets.get(id).map(|w| w.kind) {
-            Some(Kind::Slider { value, .. } | Kind::Progress { value, .. }) => value,
+            Some(Kind::Slider { value, .. } | Kind::Progress { value, .. } | Kind::Stepper { value, .. }) => value,
             Some(Kind::Checkbox { on } | Kind::Switch { on } | Kind::Radio { on, .. }) => on as u32,
             Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen }) => chosen as u32,
             _ => 0,
@@ -705,7 +710,7 @@ impl Form {
         let Some(widget) = self.widgets.get_mut(id) else { return };
         let before = widget.kind;
         match &mut widget.kind {
-            Kind::Slider { value, max } | Kind::Progress { value, max } => *value = new.min(*max),
+            Kind::Slider { value, max } | Kind::Progress { value, max } | Kind::Stepper { value, max } => *value = new.min(*max),
             Kind::Checkbox { on } | Kind::Switch { on } => *on = new != 0,
             _ => {}
         }
@@ -769,7 +774,7 @@ impl Form {
     }
 
     fn slide(&mut self, id: usize, to: u32) -> Option<Event> {
-        let Kind::Slider { value, max } = &mut self.widgets[id].kind else { return None };
+        let (Kind::Slider { value, max } | Kind::Stepper { value, max }) = &mut self.widgets[id].kind else { return None };
         let to = to.min(*max);
         if *value == to {
             return None;
@@ -1229,6 +1234,17 @@ impl Form {
                 (self.open, self.hover_row, self.dirty) = (Some(id), None, true);
                 None
             }
+            Kind::Stepper { value, .. } if first => {
+                // The minus at its left, the plus at its right; between them nothing.
+                let (rect, side) = (w.rect, STEP.min(w.rect.width / 2));
+                if x < rect.x + side {
+                    self.slide(id, value.saturating_sub(1))
+                } else if x >= rect.x + rect.width - side {
+                    self.slide(id, value.saturating_add(1))
+                } else {
+                    None
+                }
+            }
             Kind::Menus { .. } if first => {
                 // A title: its menu opens.
                 let title = Self::tab_at(w, x)?;
@@ -1385,6 +1401,10 @@ impl Form {
             (Key::Left, Kind::Tabs { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
             (Key::Right, Kind::Tabs { chosen }) => self.choose_tab(id, chosen + 1),
             (Key::Enter | Key::Char(' '), _) => self.press(id),
+            (Key::Left | Key::Down | Key::Char('-'), Kind::Stepper { value, .. }) => self.slide(id, value.saturating_sub(1)),
+            (Key::Right | Key::Up | Key::Char('+'), Kind::Stepper { value, .. }) => self.slide(id, value.saturating_add(1)),
+            (Key::Home, Kind::Stepper { .. }) => self.slide(id, 0),
+            (Key::End, Kind::Stepper { max, .. }) => self.slide(id, max),
             (Key::Left | Key::Down, Kind::Slider { value, max }) => self.slide(id, value.saturating_sub((max / 20).max(1))),
             (Key::Right | Key::Up, Kind::Slider { value, max }) => self.slide(id, value.saturating_add((max / 20).max(1))),
             (Key::Home, Kind::Slider { .. }) => self.slide(id, 0),
@@ -1597,6 +1617,22 @@ impl Form {
                 }
                 let label = Rect::new(r.x + BOX + 8, r.y, r.width.saturating_sub(BOX + 8), r.height);
                 text_in(canvas, label, &w.text, tone(t.text), t.surface, Align::Left, 1);
+            }
+            Kind::Stepper { value, max } => {
+                let fill = tone(t.control);
+                round_box(canvas, r, 6, fill, tone(t.border), t.surface);
+                let side = STEP.min(r.width / 2);
+                // The side under the pointer lights up; one that can go no further is dim.
+                let at = self.pointer_at.0;
+                for (x, symbol, can, here) in [(r.x, Symbol::Minus, value > 0, at < r.x + side), (r.x + r.width - side, Symbol::Plus, value < max, at >= r.x + r.width - side)] {
+                    let back = if hover && here && can { if pressed { t.control_pressed } else { t.control_hover } } else { t.control };
+                    let place = Rect::new(x + 2, r.y + 2, side.saturating_sub(4), r.height.saturating_sub(4));
+                    round_rect(canvas, place, 4, tone(back), fill);
+                    let ink = if can { t.text } else { mix(t.control, t.text, 80) };
+                    symbols::draw(canvas, x + side.saturating_sub(symbols::SIZE) / 2, middle(symbols::SIZE), symbol, tone(ink), 1);
+                }
+                let room = Rect::new(r.x + side, r.y + 2, r.width.saturating_sub(2 * side), r.height.saturating_sub(4));
+                text_in(canvas, room, &alloc::format!("{value}"), tone(t.text), fill, Align::Center, 1);
             }
             Kind::Radio { on, .. } => {
                 let round = Rect::new(r.x, middle(BOX), BOX, BOX);

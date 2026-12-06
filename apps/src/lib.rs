@@ -273,6 +273,12 @@ pub mod ui {
     }
 
     /// From 0 to `max`, at `value`.
+    /// A whole number from 0 to `max` between a minus and a plus: a click
+    /// makes it one less or one more (`Event::Changed`).
+    pub fn stepper(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
+        add(17, (x, y, w, h), "", value, max)
+    }
+
     pub fn slider(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
         add(6, (x, y, w, h), "", value, max)
     }

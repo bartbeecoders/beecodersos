@@ -29,7 +29,15 @@ $ sleep 1
 # Esc closes the menu, not the gallery; once more leaves.
 @keys esc
 $ sleep 1
-@screenshot 1920x1080 pixels 180,200=f4f6fa
+@screenshot 1920x1080 pixels 180,200=f4f6fa 179,330=f4f6fa
+# The plus of the stepper (182..294, 314..346): it has the keys now, with
+# a line around it in the accent color.
+@mouse 189 161
+@button left down
+@button left up
+@mouse 100 60
+$ sleep 1
+@screenshot 1920x1080 pixels 179,330=3a6ea5
 $ threads
 ~ widgets +(waiting|ready|running)
 @keys esc

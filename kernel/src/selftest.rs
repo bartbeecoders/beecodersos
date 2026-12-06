@@ -66,6 +66,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a tip shows when the pointer has rested, and goes again", ui_tips),
     ("widgets: a menu bar, its menus by the pointer and by the keys", ui_menus),
     ("widgets: radio buttons, one of a group on; the gallery's last page", ui_radio),
+    ("widgets: a stepper, one less and one more", ui_stepper),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2074,7 +2075,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(17, at, "", 0, 0), None);
+    check_eq!(ui.add(18, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2668,6 +2669,77 @@ fn ui_radio() -> TestResult {
     let honey = comb(40, 30, 6);
     check!(honey.len() == 1200 && honey.contains(&0xF5B301) && honey.contains(&0xB87A00));
     check!(comb(0, 0, 6).is_empty() && comb(8, 8, 0).len() == 64);
+    Ok(())
+}
+
+fn ui_stepper() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    // The minus in its first 30 pixels, the plus in its last 30.
+    let stepper = form.add(Rect::new(10, 10, 110, 32), "", Kind::Stepper { value: 1, max: 3 });
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    check_eq!(click(&mut form, 100, 20), Some(Event::Changed(stepper, 2)));
+    check_eq!(click(&mut form, 119, 20), Some(Event::Changed(stepper, 3)));
+    // At its end: no more, and no word.
+    check_eq!((click(&mut form, 100, 20), form.value(stepper)), (None, 3));
+    // Holding the button and moving is one step, not many; the number itself is no button.
+    check_eq!(form.pointer(20, 20, true), Some(Event::Changed(stepper, 2)));
+    check_eq!((form.pointer(22, 20, true), form.pointer(100, 20, true), form.pointer(100, 20, false)), (None, None, None));
+    check_eq!((click(&mut form, 60, 20), click(&mut form, 40, 20), click(&mut form, 89, 20), form.value(stepper)), (None, None, None, 2));
+    check_eq!(click(&mut form, 39, 20), Some(Event::Changed(stepper, 1)));
+    check_eq!(click(&mut form, 10, 20), Some(Event::Changed(stepper, 0)));
+    check_eq!((click(&mut form, 10, 20), form.value(stepper)), (None, 0));
+    // The keys: the arrows, + and -, Home and End.
+    check_eq!(form.focus(), Some(stepper));
+    check_eq!((form.key(Key::Left), form.key(Key::Char('-'))), (None, None));
+    check_eq!(form.key(Key::Right), Some(Event::Changed(stepper, 1)));
+    check_eq!(form.key(Key::Up), Some(Event::Changed(stepper, 2)));
+    check_eq!(form.key(Key::Char('+')), Some(Event::Changed(stepper, 3)));
+    check_eq!((form.key(Key::Char('+')), form.key(Key::End)), (None, None));
+    check_eq!(form.key(Key::Down), Some(Event::Changed(stepper, 2)));
+    check_eq!(form.key(Key::Home), Some(Event::Changed(stepper, 0)));
+    check_eq!(form.key(Key::End), Some(Event::Changed(stepper, 3)));
+    // Set by the program: within its range.
+    form.set_value(stepper, 99);
+    check_eq!(form.value(stepper), 3);
+    form.set_value(stepper, 1);
+    // Drawn: a box with the number in its middle; the side under the pointer is lit.
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas); // (the first drawing at this size places the widgets anew: nothing is under the pointer then)
+    form.pointer(16, 16, false);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(16, 16), canvas.pixel(112, 16), canvas.pixel(50, 16)), (LIGHT.control_hover, LIGHT.control, LIGHT.control));
+    // Too narrow for both sides: half each, and no trouble.
+    let narrow = form.add(Rect::new(150, 60, 20, 32), "", Kind::Stepper { value: 0, max: 0 });
+    check_eq!((click(&mut form, 155, 70), click(&mut form, 165, 70), form.value(narrow)), (None, None, 0));
+    form.draw(&canvas);
+
+    // For apps: kind 17, its value within its range.
+    let mut ui = AppUi::new();
+    let id = ui.add(17, [0, 0, 100, 32], "", 9, 5).ok_or("no stepper")?;
+    check_eq!(ui.form.value(id), 5);
+    check!(ui.set(id, 0, 2) && ui.form.value(id) == 2);
+    // The gallery's: so many jars, so much honey.
+    let mut gallery = Gallery::new();
+    let text = |gallery: &Gallery| gallery.form.widget(gallery.jars_text).map(|w| w.text.clone()).unwrap_or_default();
+    check_eq!(text(&gallery).as_str(), "That takes 1.35 kg of honey");
+    gallery.form.set_value(gallery.jars, 12);
+    gallery.event(Event::Changed(gallery.jars, 12));
+    check_eq!(text(&gallery).as_str(), "That takes 5.40 kg of honey");
+    gallery.form.set_value(gallery.jars, 0);
+    gallery.event(Event::Changed(gallery.jars, 0));
+    check_eq!(text(&gallery).as_str(), "No honey needed");
+    gallery.event(Event::Answered(1));
+    check_eq!((gallery.form.value(gallery.jars), text(&gallery).as_str()), (3, "That takes 1.35 kg of honey"));
     Ok(())
 }
 

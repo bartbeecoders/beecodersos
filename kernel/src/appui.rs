@@ -10,6 +10,7 @@
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
 //!          (its pixels come with `ui_picture`), 14 text area (many lines),
+//!          17 stepper (a: value, b: max),
 //!          16 radio button (a: on, b: its group: one of a group is on),
 //!          15 menu bar (text: a line for each title, and under it a line
 //!          that starts with a space for each entry of its menu)
@@ -114,6 +115,7 @@ impl AppUi {
                 self.form.add_picture(rect)
             }
             14 => self.form.add(rect, &long(text), Kind::Area { cursor: 0, top: 0 }),
+            17 => self.form.add(rect, "", Kind::Stepper { value: a.min(b), max: b }),
             16 => {
                 let id = self.form.add(rect, &name, Kind::Radio { on: false, group: b as u8 });
                 if a != 0 {

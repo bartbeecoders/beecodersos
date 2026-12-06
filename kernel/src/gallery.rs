@@ -35,6 +35,8 @@ pub struct Gallery {
     pub picked: usize,
     pub sizes: [usize; 3],
     pub picture: usize,
+    pub jars: usize,
+    pub jars_text: usize,
 }
 
 /// What the list shows at first: the widgets there are.
@@ -100,6 +102,11 @@ impl Gallery {
         let picture = form.add_picture(Rect::new(336, 132, 280, 210));
         pages[3].extend([menus, picked, cells, picture]);
         pages[3].extend(sizes);
+        let jars_name = form.add(Rect::new(24, 252, 120, 32), "Jars to fill:", Kind::Label);
+        let jars = form.add(Rect::new(144, 252, 112, 32), "", Kind::Stepper { value: 3, max: 12 });
+        let jars_text = form.add(Rect::new(24, 296, 280, 20), "", Kind::Label);
+        form.set_tip(jars, "Click - or +, or use the arrow keys");
+        pages[3].extend([jars_name, jars, jars_text]);
 
         for (id, tip) in [(click, "Counts how often you click"), (reset, "Everything as it was at the start"), (dark, "Light on dark, or dark on light"), (accent, "The color of what is chosen"), (slider, "Drag, or use the arrow keys")] {
             form.set_tip(id, tip);
@@ -116,8 +123,9 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture };
+        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
         gallery.show_comb();
+        gallery.show_jars();
         gallery.show_page(0);
         gallery
     }
@@ -136,6 +144,16 @@ impl Gallery {
         let size = self.sizes.iter().position(|id| self.form.value(*id) != 0).unwrap_or(1);
         let (width, height) = (140, 105);
         self.form.set_picture(self.picture, width, height, comb(width, height, [6, 10, 16][size]));
+    }
+
+    /// What the jars of the stepper take: 450 g of honey each.
+    fn show_jars(&mut self) {
+        let jars = self.form.value(self.jars);
+        let text = match jars {
+            0 => String::from("No honey needed"),
+            _ => format!("That takes {}.{:02} kg of honey", jars * 45 / 100, jars * 45 % 100),
+        };
+        self.form.set_text(self.jars_text, &text);
     }
 
     /// The light or the dark theme, with the accent color chosen.
@@ -183,12 +201,15 @@ impl Gallery {
                 self.form.set_text(self.picked, "Pick something from a menu");
                 self.form.set_value(self.sizes[1], 1);
                 self.show_comb();
+                self.form.set_value(self.jars, 3);
+                self.show_jars();
                 self.show_chosen();
                 self.form.set_value(self.accent, 0);
                 self.form.set_value(self.dark, 0);
                 self.show_theme();
             }
             Event::Toggled(id, true) if self.sizes.contains(&id) => self.show_comb(),
+            Event::Changed(id, _) if id == self.jars => self.show_jars(),
             Event::Picked(id, menu, entry) if id == self.menus => {
                 let name = self.form.widget(id).and_then(|w| Some(format!("{} > {}", w.items.get(menu)?, w.menus.get(menu)?.get(entry)?))).unwrap_or_default();
                 self.form.set_text(self.picked, &format!("Picked: {name}"));
