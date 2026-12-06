@@ -78,6 +78,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a secret field shows stars", ui_secret),
     ("widgets: a hint in a field while it is empty", ui_hint),
     ("widgets: a busy sign, a light going round", ui_busy),
+    ("widgets: a label at the left, in the middle or at the right", ui_align),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -3334,6 +3335,66 @@ fn ui_busy() -> TestResult {
     gallery.form.set_value(gallery.tabs, 1);
     gallery.event(crate::ui::Event::Chosen(gallery.tabs, 1));
     check_eq!(gallery.form.tick(BUSY_STEP), None);
+    Ok(())
+}
+
+fn ui_align() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Align, Form, Kind, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    // Two letters (16 pixels) in a place of 160 from 20 on; a heading's are twice as large.
+    let label = form.add(Rect::new(20, 10, 160, 20), "MM", Kind::Label);
+    let heading = form.add(Rect::new(20, 40, 160, 40), "MM", Kind::Heading);
+    // The columns in which there is ink, for the rows of a widget: the first and the one after the last.
+    let ink = |form: &mut Form, rows: core::ops::Range<usize>| {
+        canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+        form.draw(&canvas);
+        let columns: Vec<usize> = (0..200).filter(|x| rows.clone().any(|y| canvas.pixel(*x, y) != LIGHT.surface)).collect();
+        (columns.first().copied().unwrap_or(0), columns.last().map_or(0, |x| x + 1))
+    };
+    // At the left, as ever: within the first 16 (32) pixels of the place.
+    let (from, to) = ink(&mut form, 10..30);
+    check!(from >= 20 && to <= 36);
+    let (left_from, left_to) = (from, to);
+    // In the middle: the same letters 72 pixels further; at the right: 144.
+    form.take_dirty();
+    form.set_align(label, Align::Center);
+    check!(form.take_dirty());
+    check_eq!(ink(&mut form, 10..30), (left_from + 72, left_to + 72));
+    form.set_align(label, Align::Right);
+    check_eq!(ink(&mut form, 10..30), (left_from + 144, left_to + 144));
+    check!(left_to + 144 <= 180);
+    // A heading too: its 32 pixels end at the place's right edge.
+    let (from, to) = ink(&mut form, 40..80);
+    check!(from >= 20 && to <= 52);
+    form.set_align(heading, Align::Right);
+    check_eq!(ink(&mut form, 40..80), (from + 128, to + 128));
+    // The same again is nothing to draw. Words longer than the place: what fits, inside it.
+    form.take_dirty();
+    form.set_align(heading, Align::Right);
+    check!(!form.take_dirty());
+    form.set_text(label, "a great many words that do not fit in here");
+    let (from, to) = ink(&mut form, 10..30);
+    check!(from >= 20 && to <= 180);
+    // Other widgets place their own words.
+    let button = form.add(Rect::new(20, 82, 60, 16), "b", Kind::Button { primary: false });
+    form.set_align(button, Align::Right);
+    form.set_align(99, Align::Right);
+    check_eq!(form.widget(button).map(|w| w.align), Some(Align::Left));
+    // For apps: `ui_set` 8 with 0, 1 or 2, for labels and headings.
+    let mut ui = AppUi::new();
+    let words = ui.add(0, [0, 0, 100, 20], "w", 0, 0).ok_or("no label")?;
+    let title = ui.add(1, [0, 30, 100, 32], "t", 0, 0).ok_or("no heading")?;
+    let press = ui.add(2, [0, 70, 100, 32], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set(words, 8, 2) && ui.set(title, 8, 1));
+    check_eq!((ui.form.widget(words).map(|w| w.align), ui.form.widget(title).map(|w| w.align)), (Some(Align::Right), Some(Align::Center)));
+    check!(ui.set(words, 8, 0) && ui.form.widget(words).is_some_and(|w| w.align == Align::Left));
+    check!(!ui.set(words, 8, 3) && !ui.set(press, 8, 1) && !ui.set(99, 8, 1));
     Ok(())
 }
 

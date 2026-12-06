@@ -51,6 +51,10 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A label or a heading stands at the left of its place, or in the middle
+//! or at the right of it (`set_align`): a number above a column, a title
+//! over a picture.
+//!
 //! A busy sign (`Kind::Busy`) is a ring of eight dots with a light that
 //! goes round: something is going on, wait. It turns with `tick`, for as
 //! long as it is in sight.
@@ -220,6 +224,7 @@ pub fn round_box(canvas: &Canvas, rect: Rect, radius: usize, fill: u32, border: 
 pub enum Align {
     Left,
     Center,
+    Right,
 }
 
 /// One line of text in `rect`, in the middle of its height; what does not
@@ -234,6 +239,7 @@ pub fn text_in(canvas: &Canvas, rect: Rect, text: &str, fg: u32, bg: u32, align:
     let x = match align {
         Align::Left => rect.x,
         Align::Center => rect.x + (rect.width - count * w) / 2,
+        Align::Right => rect.x + rect.width - count * w,
     };
     let y = rect.y + (rect.height - h) / 2;
     for (i, c) in text.chars().take(count).enumerate() {
@@ -394,6 +400,8 @@ pub struct Widget {
     pub picture: Option<Picture>,
     /// A few words about it, for when the pointer rests on it (`set_tip`).
     pub tip: String,
+    /// Of a label or a heading: where in its place the words stand (`set_align`).
+    pub align: Align,
     /// Of a field: pale words in it while it is empty (`set_hint`).
     pub hint: String,
     /// Of a field: what is typed shows as stars (`set_secret`).
@@ -530,7 +538,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), hint: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), align: Align::Left, hint: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -896,6 +904,16 @@ impl Form {
                 Kind::Area { cursor, top } => (*cursor, *top) = (0, 0),
                 _ => {}
             }
+            self.dirty = true;
+        }
+    }
+
+    /// Where the words of a label or a heading stand in its place: at the
+    /// left (as they do without this), in the middle or at the right.
+    /// Other widgets place their own words: for them nothing changes.
+    pub fn set_align(&mut self, id: usize, align: Align) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Label | Kind::Heading) && w.align != align) {
+            widget.align = align;
             self.dirty = true;
         }
     }
@@ -1789,8 +1807,8 @@ impl Form {
             round_box(canvas, Rect::new(r.x.saturating_sub(3), r.y.saturating_sub(3), r.width + 6, r.height + 6), 8, t.surface, t.accent, t.surface);
         }
         match w.kind {
-            Kind::Label => text_in(canvas, r, &w.text, tone(t.text), t.surface, Align::Left, 1),
-            Kind::Heading => text_in(canvas, r, &w.text, tone(t.text), t.surface, Align::Left, 2),
+            Kind::Label => text_in(canvas, r, &w.text, tone(t.text), t.surface, w.align, 1),
+            Kind::Heading => text_in(canvas, r, &w.text, tone(t.text), t.surface, w.align, 2),
             Kind::Panel => {
                 // The frame's top edge runs through the middle of the name's row.
                 let half = if w.text.is_empty() { 0 } else { GLYPH_HEIGHT / 2 };

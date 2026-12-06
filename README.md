@@ -2035,7 +2035,10 @@ desktop.
   is empty (`tasks` has "What is there to do?"). A busy sign
   (`Kind::Busy`; for apps kind 26, `ui::busy`) is a ring of eight dots
   with a light going round, one dot every 120 ms: `tick` turns it for as
-  long as it is in sight (`desktop-widgets-busy.scn`). A badge (`Kind::Badge`) is a number or a
+  long as it is in sight (`desktop-widgets-busy.scn`). A label or a
+  heading stands at the left of its place, in the middle or at the right
+  (`Form::set_align`; for apps `ui_set` 8, `ui::align` with `LEFT`,
+  `MIDDLE`, `AT_RIGHT`): the count of `tasks` is at the right. A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

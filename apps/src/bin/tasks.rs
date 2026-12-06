@@ -75,9 +75,12 @@ pub extern "C" fn main() {
     ui::anchor(window.field, ui::WIDE);
     ui::anchor(window.add, ui::RIGHT);
     ui::anchor(window.list, ui::WIDE + ui::TALL);
-    for below in [window.done, window.clear, window.count] {
+    for below in [window.done, window.clear] {
         ui::anchor(below, ui::BOTTOM);
     }
+    // How many, at the right under the list's right edge.
+    ui::align(window.count, ui::AT_RIGHT);
+    ui::anchor(window.count, ui::BOTTOM + ui::RIGHT);
     window.show(&tasks, 0);
 
     loop {

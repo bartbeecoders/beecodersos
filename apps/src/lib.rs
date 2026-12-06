@@ -476,6 +476,17 @@ pub mod ui {
         unsafe { sys::ui_set(table.0, 6, mark) };
     }
 
+    /// Where the words of a label or a heading stand in its place.
+    pub const LEFT: u32 = 0;
+    pub const MIDDLE: u32 = 1;
+    pub const AT_RIGHT: u32 = 2;
+
+    /// The words of a label or a heading at the left of its place (`LEFT`,
+    /// as without this), in the middle (`MIDDLE`) or at the right (`AT_RIGHT`).
+    pub fn align(label: Id, how: u32) {
+        unsafe { sys::ui_set(label.0, 8, how) };
+    }
+
     /// A field for a password: what is typed shows as stars (`text` gives
     /// it as it was typed).
     pub fn secret(field: Id, secret: bool) {
