@@ -40,6 +40,13 @@ mod sys {
         pub fn file_remove(name: *const u8, name_len: usize) -> i32;
         pub fn show(pixels: *const u32, width: usize, height: usize) -> i32;
         pub fn key(wait_ms: u32) -> i32;
+        pub fn ui_add(kind: u32, x: u32, y: u32, w: u32, h: u32, text: *const u8, len: usize, a: u32, b: u32) -> i32;
+        pub fn ui_set(widget: u32, what: u32, value: u32) -> i32;
+        pub fn ui_get(widget: u32) -> i32;
+        pub fn ui_text(widget: u32, text: *const u8, len: usize) -> i32;
+        pub fn ui_read(widget: u32, buffer: *mut u8, size: usize) -> i32;
+        pub fn ui_ask(title: *const u8, title_len: usize, text: *const u8, text_len: usize, buttons: *const u8, buttons_len: usize) -> i32;
+        pub fn ui_event(wait_ms: u32) -> i64;
     }
 }
 
@@ -130,7 +137,11 @@ pub enum Key {
 /// Waits `wait_ms` at most for a key in the app's window. Between two
 /// pictures of something that moves, this is also the pause.
 pub fn key(wait_ms: u32) -> Key {
-    match unsafe { sys::key(wait_ms) } {
+    decode(unsafe { sys::key(wait_ms) })
+}
+
+fn decode(code: i32) -> Key {
+    match code {
         0 => Key::None,
         10 => Key::Enter,
         8 => Key::Backspace,
@@ -145,6 +156,219 @@ pub fn key(wait_ms: u32) -> Key {
             Some(c) => Key::Char(c),
             None => Key::Other(code as u32),
         },
+    }
+}
+
+/// Widgets: a window made of buttons, sliders, lists and the like, for
+/// the mouse and the keyboard. An app that uses these runs in a window of
+/// its own (and cannot print). Places and sizes are pixels in that window,
+/// which is 640 x 400 unless the user made it larger.
+///
+/// ```ignore
+/// let hello = ui::primary_button(24, 24, 120, 32, "Hello");
+/// loop {
+///     match ui::event(10_000) {
+///         ui::Event::Clicked(id) if id == hello => ui::set_text(hello, "Hello!"),
+///         ui::Event::Closed | ui::Event::Key(bee::Key::Escape) => return,
+///         _ => {}
+///     }
+/// }
+/// ```
+pub mod ui {
+    use super::sys;
+    use alloc::string::String;
+
+    /// A widget of this app.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub struct Id(pub u32);
+
+    /// The small pictures a button can carry (`set_icon`) or `icon` shows.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Symbol {
+        Check,
+        Cross,
+        Plus,
+        Minus,
+        Folder,
+        File,
+        Search,
+        Home,
+        Star,
+        Heart,
+        Info,
+        Warning,
+        Play,
+        Trash,
+    }
+
+    /// What the user did.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Event {
+        /// Nothing in that time.
+        None,
+        /// The window was closed: the app should end.
+        Closed,
+        /// A button was pressed (or Enter on a list).
+        Clicked(Id),
+        /// A check box or switch is now on or off.
+        Toggled(Id, bool),
+        /// A slider is now at this value.
+        Changed(Id, u32),
+        /// The text of a field was changed by typing.
+        Edited(Id),
+        /// Enter in a text field.
+        Submitted(Id),
+        /// Another line of a list, tab or choice of a select was chosen.
+        Chosen(Id, usize),
+        /// The question of `ask` was answered with this button (Esc: 0).
+        Answered(usize),
+        /// A key the widgets have no use for (Esc).
+        Key(super::Key),
+    }
+
+    fn add(kind: u32, place: (u32, u32, u32, u32), text: &str, a: u32, b: u32) -> Id {
+        let (x, y, w, h) = place;
+        Id(unsafe { sys::ui_add(kind, x, y, w, h, text.as_ptr(), text.len(), a, b) } as u32)
+    }
+
+    pub fn label(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(0, (x, y, w, h), text, 0, 0)
+    }
+
+    /// Text twice as large.
+    pub fn heading(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(1, (x, y, w, h), text, 0, 0)
+    }
+
+    pub fn button(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(2, (x, y, w, h), text, 0, 0)
+    }
+
+    /// The button that matters most, in the accent color.
+    pub fn primary_button(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(3, (x, y, w, h), text, 0, 0)
+    }
+
+    pub fn checkbox(x: u32, y: u32, w: u32, h: u32, text: &str, on: bool) -> Id {
+        add(4, (x, y, w, h), text, on as u32, 0)
+    }
+
+    pub fn switch(x: u32, y: u32, w: u32, h: u32, text: &str, on: bool) -> Id {
+        add(5, (x, y, w, h), text, on as u32, 0)
+    }
+
+    /// From 0 to `max`, at `value`.
+    pub fn slider(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
+        add(6, (x, y, w, h), "", value, max)
+    }
+
+    pub fn progress(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
+        add(7, (x, y, w, h), "", value, max)
+    }
+
+    /// One line of text to type in.
+    pub fn field(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(8, (x, y, w, h), text, 0, 0)
+    }
+
+    /// Lines to choose one from, in rows of 24 pixels.
+    pub fn list(x: u32, y: u32, w: u32, h: u32, lines: &[&str]) -> Id {
+        add(9, (x, y, w, h), &lines.join("\n"), 0, 0)
+    }
+
+    pub fn tabs(x: u32, y: u32, w: u32, h: u32, names: &[&str]) -> Id {
+        add(10, (x, y, w, h), &names.join("\n"), 0, 0)
+    }
+
+    /// A handful of choices in a menu that opens under it.
+    pub fn select(x: u32, y: u32, w: u32, h: u32, choices: &[&str]) -> Id {
+        add(11, (x, y, w, h), &choices.join("\n"), 0, 0)
+    }
+
+    pub fn icon(x: u32, y: u32, w: u32, h: u32, symbol: Symbol) -> Id {
+        add(12, (x, y, w, h), "", symbol as u32, 0)
+    }
+
+    /// A slider's or progress bar's value; 1 for a box or switch that is
+    /// on; the chosen line of a list, tab or choice of a select.
+    pub fn value(widget: Id) -> u32 {
+        unsafe { sys::ui_get(widget.0) as u32 }
+    }
+
+    pub fn set_value(widget: Id, value: u32) {
+        unsafe { sys::ui_set(widget.0, 0, value) };
+    }
+
+    /// Switched off, a widget is pale and takes no clicks or keys.
+    pub fn set_enabled(widget: Id, enabled: bool) {
+        unsafe { sys::ui_set(widget.0, 1, enabled as u32) };
+    }
+
+    /// Hidden widgets are not there (the pages of other tabs).
+    pub fn set_visible(widget: Id, visible: bool) {
+        unsafe { sys::ui_set(widget.0, 2, visible as u32) };
+    }
+
+    /// The symbol before a button's text.
+    pub fn set_icon(widget: Id, symbol: Option<Symbol>) {
+        unsafe { sys::ui_set(widget.0, 3, symbol.map_or(0, |symbol| symbol as u32 + 1)) };
+    }
+
+    /// The dark theme for the whole window, or the light one.
+    pub fn set_dark(dark: bool) {
+        unsafe { sys::ui_set(0, 4, dark as u32) };
+    }
+
+    pub fn set_text(widget: Id, text: &str) {
+        unsafe { sys::ui_text(widget.0, text.as_ptr(), text.len()) };
+    }
+
+    /// Other lines for a list, names for tabs, choices for a select; the
+    /// first is chosen.
+    pub fn set_lines<T: AsRef<str>>(widget: Id, lines: &[T]) {
+        let mut text = String::new();
+        for line in lines {
+            text.push_str(line.as_ref());
+            text.push('\n');
+        }
+        set_text(widget, &text);
+    }
+
+    /// A widget's text: what was typed in a field, the chosen line of a list.
+    pub fn text(widget: Id) -> String {
+        let mut buffer = [0u8; 1024];
+        let n = unsafe { sys::ui_read(widget.0, buffer.as_mut_ptr(), buffer.len()) };
+        let n = usize::try_from(n).unwrap_or(0).min(buffer.len());
+        String::from_utf8_lossy(&buffer[..n]).into_owned()
+    }
+
+    /// Ask a question over the window: a title, a few lines of text and
+    /// up to four buttons, the last one being what Enter presses.
+    /// `Event::Answered` tells which; until then nothing else is clicked.
+    pub fn ask(title: &str, text: &str, buttons: &[&str]) {
+        let buttons = buttons.join("\n");
+        unsafe { sys::ui_ask(title.as_ptr(), title.len(), text.as_ptr(), text.len(), buttons.as_ptr(), buttons.len()) };
+    }
+
+    /// Shows the window as it is now, and waits `wait_ms` at most (10 s at
+    /// most) for the user to do something.
+    pub fn event(wait_ms: u32) -> Event {
+        let code = unsafe { sys::ui_event(wait_ms) };
+        if code < 0 {
+            return Event::Closed;
+        }
+        let (kind, id, value) = (code >> 48, Id((code >> 32) as u32 & 0xFFFF), code as u32);
+        match kind {
+            1 => Event::Clicked(id),
+            2 => Event::Toggled(id, value != 0),
+            3 => Event::Changed(id, value),
+            4 => Event::Edited(id),
+            5 => Event::Submitted(id),
+            6 => Event::Chosen(id, value as usize),
+            7 => Event::Answered(value as usize),
+            8 => Event::Key(super::decode(value as i32)),
+            _ => Event::None,
+        }
     }
 }
 

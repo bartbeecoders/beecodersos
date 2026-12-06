@@ -59,6 +59,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: typing in a text field, choosing and scrolling in a list", ui_field_list),
     ("widgets: tabs, hidden widgets, symbols and buttons with one", ui_tabs_symbols),
     ("widgets: a select's menu and a question lie over the rest", ui_popups),
+    ("widgets for apps: numbers in, numbers out, limits on all of it", ui_for_apps),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2049,6 +2050,66 @@ fn ui_popups() -> TestResult {
     form.draw(&tiny.canvas());
     click(&mut form, 5, 5);
     check_eq!(form.key(Key::Escape), Some(Event::Answered(0)));
+    Ok(())
+}
+
+fn ui_for_apps() -> TestResult {
+    use crate::appui::{AppUi, MAX_ITEMS, MAX_WIDGETS};
+    use crate::apps;
+    use crate::ui::{Event, Kind};
+    let mut ui = AppUi::new();
+    let at = [10, 10, 100, 30];
+    let button = ui.add(3, at, "Go", 0, 0).ok_or("no button")?;
+    let slider = ui.add(6, [10, 50, 116, 20], "", 500, 100).ok_or("no slider")?;
+    let list = ui.add(9, [10, 80, 200, 78], "one\ntwo\nthree", 0, 0).ok_or("no list")?;
+    let field = ui.add(8, [10, 170, 200, 32], "typed", 0, 0).ok_or("no field")?;
+    check_eq!((button, slider, list, field), (0, 1, 2, 3));
+    check_eq!(ui.form.widget(button).map(|w| w.kind), Some(Kind::Button { primary: true }));
+    check_eq!(ui.form.value(slider), 100); // no more than its most
+    check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
+    // No such kind, no such symbol, a place beyond any window: refused.
+    check_eq!(ui.add(13, at, "", 0, 0), None);
+    check_eq!(ui.add(12, at, "", 99, 0), None);
+    check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
+    check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
+    let icon = ui.add(12, at, "", 13, 0).ok_or("no symbol")?;
+    // Setting: a value, the chosen line, a symbol; what is not there is refused.
+    check!(ui.set(slider, 0, 40) && ui.set(list, 0, 2));
+    check_eq!((ui.form.value(slider), ui.text(list)), (40, String::from("three")));
+    check!(ui.set(button, 3, 3) && ui.set(button, 3, 0) && !ui.set(button, 3, 99));
+    check!(!ui.set(99, 0, 1) && !ui.set(button, 9, 1) && !ui.set_text(99, "x"));
+    check!(ui.set(button, 2, 0));
+    check_eq!(ui.form.widget(button).map(|w| w.visible), Some(false));
+    check!(ui.set(0, 4, 1));
+    check_eq!(ui.form.theme, crate::ui::DARK);
+    // Other lines for a list; a control character is no text; long texts are cut.
+    check!(ui.set_text(list, "a\nb") && ui.set_text(field, "be\u{7}ep"));
+    check_eq!((ui.text(list), ui.text(field)), (String::from("a"), String::from("beep")));
+    let many = "line\n".repeat(MAX_ITEMS + 50);
+    ui.set_text(list, &many);
+    check_eq!(ui.form.widget(list).map(|w| w.items.len()), Some(MAX_ITEMS));
+    ui.set_text(field, &"x".repeat(5000));
+    check_eq!(ui.text(field).len(), 256);
+    // Events as numbers: kind, widget, value.
+    check_eq!(AppUi::code(Event::Clicked(3)), 1 << 48 | 3 << 32);
+    check_eq!(AppUi::code(Event::Changed(1, 40)), 3 << 48 | 1 << 32 | 40);
+    check_eq!(AppUi::code(Event::Chosen(2, 7)), 6 << 48 | 2 << 32 | 7);
+    check_eq!((AppUi::code(Event::Answered(1)), AppUi::key_code(27)), (7 << 48 | 1, 8 << 48 | 27));
+    // A question takes four buttons at most; none: no question.
+    ui.ask("Sure?", "Really?", "");
+    check!(!ui.form.popup());
+    ui.ask("Sure?", "Really?", "a\nb\nc\nd\ne\nf");
+    check_eq!(ui.form.key(Key::Enter), Some(Event::Answered(3)));
+    // No more widgets than the limit.
+    let mut last = icon;
+    while let Some(id) = ui.add(0, at, "x", 0, 0) {
+        last = id;
+    }
+    check_eq!(last, MAX_WIDGETS - 1);
+    // The app that comes with the OS asks only for what is offered, and gets a window.
+    let tasks = apps::built_in("tasks").ok_or("no tasks app")?;
+    check_eq!(apps::check("tasks", tasks), Ok(()));
+    check!(apps::wants_window(tasks) && !apps::wants_window(apps::built_in("hello").unwrap_or(&[])));
     Ok(())
 }
 

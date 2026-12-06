@@ -124,13 +124,20 @@ pub fn round_rect(canvas: &Canvas, rect: Rect, radius: usize, color: u32, behind
     canvas.fill_rect(Rect::new(rect.x, rect.y + radius, rect.width, rect.height - 2 * radius), color);
     let mut row = alloc::vec![color; rect.width];
     for y in 0..radius {
+        // The pixels outside the curve are left as they are.
+        let mut outside = 0;
         for x in 0..radius {
-            let pixel = mix(behind, color, corner_cover(radius, x, y) * 255 / 16);
+            let cover = corner_cover(radius, x, y);
+            if cover == 0 && outside == x {
+                outside += 1;
+            }
+            let pixel = mix(behind, color, cover * 255 / 16);
             row[x] = pixel;
             row[rect.width - 1 - x] = pixel;
         }
-        canvas.put_row(rect.x, rect.y + y, &row);
-        canvas.put_row(rect.x, rect.y + rect.height - 1 - y, &row);
+        let part = &row[outside..rect.width - outside];
+        canvas.put_row(rect.x + outside, rect.y + y, part);
+        canvas.put_row(rect.x + outside, rect.y + rect.height - 1 - y, part);
     }
 }
 
@@ -405,11 +412,17 @@ impl Form {
         }
     }
 
-    /// Other lines for a list; the first is chosen.
+    /// Other lines for a list, names for tabs or choices for a select; the
+    /// first is chosen.
     pub fn set_items(&mut self, id: usize, items: Vec<String>) {
-        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::List { .. })) {
+        if let Some(widget) = self.widgets.get_mut(id) {
+            widget.kind = match widget.kind {
+                Kind::List { .. } => Kind::List { chosen: 0, top: 0 },
+                Kind::Tabs { .. } => Kind::Tabs { chosen: 0 },
+                Kind::Select { .. } => Kind::Select { chosen: 0 },
+                _ => return,
+            };
             widget.items = items;
-            widget.kind = Kind::List { chosen: 0, top: 0 };
             self.hover_row = None;
             self.dirty = true;
         }
@@ -483,6 +496,11 @@ impl Form {
     /// The widget the keys go to.
     pub fn focus(&self) -> Option<usize> {
         self.focus
+    }
+
+    /// The form must be drawn again (its window has another size).
+    pub fn touch(&mut self) {
+        self.dirty = true;
     }
 
     /// Does the form look different since the last call? Then draw it again.

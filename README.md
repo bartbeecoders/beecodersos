@@ -1274,6 +1274,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
     apps make NAME WHAT   the AI writes the app NAME that does WHAT (compiled
                  on the host, sent here, checked; needs 'ai control on')
     life         cells that live and die, in a window (comes with the OS)
+    tasks        a list of tasks in a window, made of widgets (comes with the OS)
     todo         a list of things to do, kept on the disk (comes with the OS)
     bee:/$ primes 1000000
     78498 prime numbers up to 1000000 (520 ms)
@@ -1338,6 +1339,27 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   glider one cell further every four steps; `apps-window.scn` looks at the
   screen's pixels and ends it with `q`; `apps-window-text.scn`. On the HP
   (build 365) it runs in a tiled window next to the terminal.
+- **Apps made of widgets:** an app can build its window from the widgets
+  of `kernel/src/ui.rs` instead of drawing pixels (it gets a window like
+  one that draws). `bee.ui_add(kind, x, y, w, h, text, len, a, b)` puts a
+  widget in the window and gives its number (label, heading, button, check
+  box, switch, slider, progress bar, text field, list, tabs, select,
+  symbol), `ui_set` changes its value, whether it is enabled or visible,
+  its symbol, or the theme, `ui_get` and `ui_read` give its value and
+  text, `ui_text` other text or lines, `ui_ask` asks a question, and
+  `bee.ui_event(wait_ms)` draws the form, waits, and says what the user did:
+  which widget was clicked, toggled, changed, edited, submitted or chosen,
+  how a question was answered, or that Esc was pressed. The numbers are
+  listed in `kernel/src/appui.rs`, which checks all an app passes: 256
+  widgets, 256 lines in a list, 256 characters in a line, places within
+  4096 pixels. In Rust it is the module `bee::ui` of `apps/src/lib.rs`
+  (`ui::button(...)`, `ui::event(...)`). `tasks` is the first: a text
+  field, an "Add" button, a list, "Done" and "Clear all" (which asks
+  first), kept in its own file `tasks.txt`. Tests: a self-test of the
+  numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
+  with a USB mouse and keyboard and reads the file. Not there yet: telling
+  the AI of `apps make` about these functions (beehive's prompt is a
+  protected file).
 - **Tests:** 28 host tests in `beenet/src/wasm/tests.rs` (programs written
   byte by byte for every kind of instruction and trap, the apps run and
   compared, `mandel` against the same sums done natively); the self-test
@@ -1963,7 +1985,7 @@ desktop.
   `desktop-widgets.scn` hovers, drags the slider, flips the theme, opens
   the menu, answers the question, changes tabs, chooses in the list and
   types in the field with a USB mouse and keyboard. Not there yet: menu
-  bars, pictures, tooltips, and widgets for apps in the sandbox.
+  bars, pictures, tooltips, and a form that follows its window's size.
 - `sleep SECONDS` waits (used by the tests while another window works).
 - The boot flags `desktop=off` and `desktop=on` decide for one boot, whatever
   was saved. The screen is set up before the disk is read, so a machine with

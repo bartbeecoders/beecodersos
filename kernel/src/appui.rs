@@ -1,0 +1,153 @@
+//! Widgets for apps: what the `bee.ui_*` functions of the sandbox (apps.rs)
+//! do with an app's form. An app names everything by number: the kind of a
+//! widget, a symbol, what to set; `AppUi` turns those into the form of
+//! `ui.rs` and its events back into numbers. Nothing an app passes is
+//! trusted: sizes, counts and texts all have a limit here.
+//!
+//!   kinds: 0 label, 1 heading, 2 button, 3 button in the accent color,
+//!          4 check box (a: on), 5 switch (a: on), 6 slider (a: value,
+//!          b: the most), 7 progress bar (a, b), 8 text field, 9 list,
+//!          10 tabs, 11 select (the text of these three: a line for each
+//!          choice), 12 symbol (a: its place in `symbols::ALL`)
+//!   set:   0 value, 1 enabled, 2 visible, 3 symbol (its place + 1; 0: none),
+//!          4 the dark theme (for the whole form)
+//!   event: kind << 48 | widget << 32 | value, with kind 1 clicked,
+//!          2 toggled, 3 changed, 4 edited, 5 submitted, 6 chosen,
+//!          7 answered (value: the button), 8 a key the form has no use for
+
+use crate::gfx::Rect;
+use crate::symbols;
+use crate::ui::{Event, Form, Kind, DARK, LIGHT};
+use alloc::string::String;
+use alloc::vec::Vec;
+
+/// The most widgets an app has, the longest text it passes (bytes), the
+/// most lines of a list, and the largest place or size (pixels).
+pub const MAX_WIDGETS: usize = 256;
+pub const MAX_TEXT: usize = 4096;
+pub const MAX_ITEMS: usize = 256;
+pub const MAX_SIDE: u64 = 4096;
+/// The longest line of a list, or text of a widget (characters).
+const MAX_LINE: usize = 256;
+
+pub struct AppUi {
+    pub form: Form,
+    count: usize,
+    /// The window gives its pointer to the form (asked at the first event).
+    pub started: bool,
+}
+
+/// The lines of a text, each and all within the limits.
+fn lines(text: &str) -> Vec<String> {
+    text.lines().take(MAX_ITEMS).map(short).collect()
+}
+
+fn short(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control()).take(MAX_LINE).collect()
+}
+
+impl AppUi {
+    pub fn new() -> AppUi {
+        AppUi { form: Form::new(LIGHT), count: 0, started: false }
+    }
+
+    /// One more widget; its number, or `None`: too many, no such kind, or
+    /// a place beyond any window.
+    pub fn add(&mut self, kind: u32, place: [u64; 4], text: &str, a: u32, b: u32) -> Option<usize> {
+        if self.count >= MAX_WIDGETS || place.iter().any(|side| *side > MAX_SIDE) {
+            return None;
+        }
+        let rect = Rect::new(place[0] as usize, place[1] as usize, place[2] as usize, place[3] as usize);
+        let name = short(text);
+        let choices = lines(text);
+        let choices: Vec<&str> = choices.iter().map(|choice| choice.as_str()).collect();
+        let id = match kind {
+            0 => self.form.add(rect, &name, Kind::Label),
+            1 => self.form.add(rect, &name, Kind::Heading),
+            2 | 3 => self.form.add(rect, &name, Kind::Button { primary: kind == 3 }),
+            4 => self.form.add(rect, &name, Kind::Checkbox { on: a != 0 }),
+            5 => self.form.add(rect, &name, Kind::Switch { on: a != 0 }),
+            6 => self.form.add(rect, "", Kind::Slider { value: a.min(b), max: b }),
+            7 => self.form.add(rect, "", Kind::Progress { value: a.min(b), max: b }),
+            8 => self.form.add(rect, &name, Kind::Field { cursor: name.chars().count() }),
+            9 => self.form.add_list(rect, &choices),
+            10 => self.form.add_tabs(rect, &choices),
+            11 => self.form.add_select(rect, &choices),
+            12 => self.form.add_icon(rect, symbols::ALL.get(a as usize)?.0),
+            _ => return None,
+        };
+        self.count += 1;
+        Some(id)
+    }
+
+    /// Change a widget (see the list at the top); false: nothing like that.
+    pub fn set(&mut self, id: usize, what: u32, value: u32) -> bool {
+        if what == 4 {
+            self.form.set_theme(if value != 0 { DARK } else { LIGHT });
+            return true;
+        }
+        if id >= self.count {
+            return false;
+        }
+        match what {
+            0 => self.form.set_value(id, value),
+            1 => self.form.set_enabled(id, value != 0),
+            2 => self.form.set_visible(id, value != 0),
+            3 => match value.checked_sub(1) {
+                None => self.form.set_icon(id, None),
+                Some(place) => match symbols::ALL.get(place as usize) {
+                    Some((symbol, _)) => self.form.set_icon(id, Some(*symbol)),
+                    None => return false,
+                },
+            },
+            _ => return false,
+        }
+        true
+    }
+
+    /// Other text for a widget; for a list, tabs or a select: other lines.
+    pub fn set_text(&mut self, id: usize, text: &str) -> bool {
+        match self.form.widget(id).map(|w| w.kind) {
+            Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. }) => self.form.set_items(id, lines(text)),
+            Some(_) => self.form.set_text(id, &short(text)),
+            None => return false,
+        }
+        true
+    }
+
+    /// A widget's text; of a list, tabs or a select: the chosen line.
+    pub fn text(&self, id: usize) -> String {
+        let Some(widget) = self.form.widget(id) else { return String::new() };
+        match widget.kind {
+            Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } => widget.items.get(chosen).cloned().unwrap_or_default(),
+            _ => widget.text.clone(),
+        }
+    }
+
+    /// Ask a question (`Form::ask`): `buttons` has a line for each, four at most.
+    pub fn ask(&mut self, title: &str, text: &str, buttons: &str) {
+        let buttons: Vec<String> = buttons.lines().take(4).map(|button| button.chars().take(24).collect()).collect();
+        let buttons: Vec<&str> = buttons.iter().map(|button| button.as_str()).collect();
+        let text: Vec<String> = text.lines().take(8).map(short).collect();
+        self.form.ask(&short(title), &text.join("\n"), &buttons);
+    }
+
+    /// An event as the number an app gets.
+    pub fn code(event: Event) -> u64 {
+        let pack = |kind: u64, id: usize, value: u64| kind << 48 | (id as u64 & 0xFFFF) << 32 | (value & 0xFFFF_FFFF);
+        match event {
+            Event::Clicked(id) => pack(1, id, 0),
+            Event::Toggled(id, on) => pack(2, id, on as u64),
+            Event::Changed(id, value) => pack(3, id, value as u64),
+            Event::Edited(id) => pack(4, id, 0),
+            Event::Submitted(id) => pack(5, id, 0),
+            Event::Chosen(id, line) => pack(6, id, line as u64),
+            Event::Answered(button) => pack(7, 0, button as u64),
+        }
+    }
+
+    /// The number for a key the form has no use for (Esc).
+    pub fn key_code(code: u32) -> u64 {
+        8 << 48 | code as u64
+    }
+}
