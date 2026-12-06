@@ -5,7 +5,7 @@
 
 use crate::gfx::Rect;
 use crate::input::{self, Key};
-use crate::ui::{Anchor, Event, Form, Kind, Theme, DARK, LIGHT};
+use crate::ui::{Anchor, Event, Form, Ink, Kind, Theme, DARK, LIGHT};
 use crate::{console, session};
 use alloc::format;
 use alloc::string::String;
@@ -61,6 +61,8 @@ impl Gallery {
         form.add(Rect::new(24, 12, 400, 32), "Widgets", Kind::Heading);
         let tabs = form.add_tabs(Rect::new(24, 52, 592, 30), &["Controls", "Text and lists", "Icons", "More"]);
         let help = form.add(Rect::new(24, 368, 592, 20), "Click and drag, or use Tab, Space and the arrow keys. Esc leaves.", Kind::Label);
+        // What matters less is paler.
+        form.set_ink(help, Ink::Muted);
         let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
 
         // The first page: what is clicked, switched and dragged.

@@ -84,6 +84,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a button that warns is red", ui_danger),
     ("widgets: a rating, stars to light", ui_rating),
     ("widgets: a toggle, a button that stays down", ui_toggle),
+    ("widgets: words that are pale, in the accent color or red", ui_ink),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2101,7 +2102,7 @@ fn ui_for_apps() -> TestResult {
     check!(ui.set(slider, 0, 40) && ui.set(list, 0, 2));
     check_eq!((ui.form.value(slider), ui.text(list)), (40, String::from("three")));
     check!(ui.set(button, 3, 3) && ui.set(button, 3, 0) && !ui.set(button, 3, 99));
-    check!(!ui.set(99, 0, 1) && !ui.set(button, 10, 1) && !ui.set_text(99, "x"));
+    check!(!ui.set(99, 0, 1) && !ui.set(button, 11, 1) && !ui.set_text(99, "x"));
     check!(ui.set(button, 2, 0));
     check_eq!(ui.form.widget(button).map(|w| w.visible), Some(false));
     check!(ui.set(0, 4, 1));
@@ -3682,6 +3683,73 @@ fn ui_toggle() -> TestResult {
     // The gallery's star is one, off at first.
     let gallery = Gallery::new();
     check_eq!(gallery.form.widget(gallery.favorite).map(|w| (w.kind, w.icon)), Some((Kind::Toggle { on: false }, Some(Symbol::Star))));
+    Ok(())
+}
+
+fn ui_ink() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Form, Ink, Kind, DARK, LIGHT};
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let label = form.add(Rect::new(10, 10, 180, 20), "Words", Kind::Label);
+    let heading = form.add(Rect::new(10, 35, 180, 32), "Words", Kind::Heading);
+    let paragraph = form.add(Rect::new(10, 75, 80, 40), "Words that go on", Kind::Paragraph);
+    // The colors other than the window's own in some rows, and how many pixels have them.
+    let colors = |form: &mut Form, rows: core::ops::Range<usize>| {
+        let behind = form.theme.surface;
+        canvas.fill_rect(Rect::new(0, 0, 200, 120), behind);
+        form.draw(&canvas);
+        let mut found: Vec<u32> = rows.clone().flat_map(|y| (0..200).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).filter(|color| *color != behind).collect();
+        let count = found.len();
+        found.sort_unstable();
+        found.dedup();
+        (found, count)
+    };
+    // As all text at first; then each in a color of its own, the same letters in the same places.
+    let (plain, pixels) = colors(&mut form, 10..30);
+    check_eq!(plain, vec![LIGHT.text]);
+    form.take_dirty();
+    form.set_ink(label, Ink::Muted);
+    check!(form.take_dirty());
+    check_eq!(colors(&mut form, 10..30), (vec![LIGHT.muted], pixels));
+    form.set_ink(label, Ink::Accent);
+    check_eq!(colors(&mut form, 10..30), (vec![LIGHT.accent], pixels));
+    form.set_ink(label, Ink::Danger);
+    check_eq!(colors(&mut form, 10..30), (vec![LIGHT.danger], pixels));
+    form.set_ink(heading, Ink::Accent);
+    form.set_ink(paragraph, Ink::Muted);
+    check_eq!((colors(&mut form, 35..67).0, colors(&mut form, 75..115).0), (vec![LIGHT.accent], vec![LIGHT.muted]));
+    // In the dark theme the dark theme's colors. Back to plain; the same again is nothing to draw.
+    form.set_theme(DARK);
+    check_eq!((colors(&mut form, 10..30).0, colors(&mut form, 75..115).0), (vec![DARK.danger], vec![DARK.muted]));
+    form.set_theme(LIGHT);
+    form.set_ink(label, Ink::Text);
+    check_eq!(colors(&mut form, 10..30), (vec![LIGHT.text], pixels));
+    form.take_dirty();
+    form.set_ink(label, Ink::Text);
+    check!(!form.take_dirty());
+    // Other widgets color their own words.
+    let button = form.add(Rect::new(100, 80, 80, 30), "b", Kind::Button { primary: false });
+    form.set_ink(button, Ink::Danger);
+    form.set_ink(99, Ink::Danger);
+    check_eq!(form.widget(button).map(|w| w.ink), Some(Ink::Text));
+    // For apps: `ui_set` 10 with 0 to 3, for labels, headings and paragraphs.
+    let mut ui = AppUi::new();
+    let words = ui.add(0, [0, 0, 100, 20], "w", 0, 0).ok_or("no label")?;
+    let long = ui.add(27, [0, 30, 100, 40], "p", 0, 0).ok_or("no paragraph")?;
+    let press = ui.add(2, [0, 80, 100, 32], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set(words, 10, 3) && ui.set(long, 10, 1));
+    check_eq!((ui.form.widget(words).map(|w| w.ink), ui.form.widget(long).map(|w| w.ink)), (Some(Ink::Danger), Some(Ink::Muted)));
+    check!(ui.set(words, 10, 0) && ui.form.widget(words).is_some_and(|w| w.ink == Ink::Text));
+    check!(!ui.set(words, 10, 4) && !ui.set(press, 10, 1) && !ui.set(99, 10, 1));
+    // The gallery's line of help is pale.
+    let gallery = Gallery::new();
+    check!((0..200).filter_map(|id| gallery.form.widget(id)).any(|w| w.ink == Ink::Muted && w.text.starts_with("Click and drag")));
     Ok(())
 }
 

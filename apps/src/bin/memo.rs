@@ -30,6 +30,8 @@ pub extern "C" fn main() {
     let mut changed = false;
     let show = |changed: bool| {
         ui::set_enabled(save, changed);
+        // Red while there is something to lose, pale when all is kept.
+        ui::ink(state, if changed { ui::RED } else { ui::PALE });
         ui::set_text(state, &if changed { String::from("Not saved yet") } else { format!("Saved: {} characters", ui::text(page).chars().count()) });
     };
     show(changed);

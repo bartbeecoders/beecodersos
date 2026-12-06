@@ -35,6 +35,8 @@
 //!          7 a field is secret (what is typed shows as stars),
 //!          8 where a label's or heading's words stand: 0 left, 1 middle, 2 right,
 //!          9 a button warns, in red (for what cannot be taken back),
+//!          10 the color of a label's, heading's or paragraph's words:
+//!          0 as all text, 1 paler, 2 the accent color, 3 red,
 //!          6 a table's sort mark (0 none, else 1 + 2 * column + 1 if from
 //!          large to small),
 //!          4 the dark theme (for the whole form), 5 what it does in a
@@ -50,7 +52,7 @@
 
 use crate::gfx::Rect;
 use crate::symbols;
-use crate::ui::{Align, Anchor, Event, Form, Kind, DARK, LIGHT, MAX_AREA};
+use crate::ui::{Align, Anchor, Ink, Event, Form, Kind, DARK, LIGHT, MAX_AREA};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -229,6 +231,13 @@ impl AppUi {
                 _ => return false,
             }),
             9 if matches!(self.form.widget(id).map(|w| w.kind), Some(Kind::Button { .. })) => self.form.set_danger(id, value != 0),
+            10 if matches!(self.form.widget(id).map(|w| w.kind), Some(Kind::Label | Kind::Heading | Kind::Paragraph)) => self.form.set_ink(id, match value {
+                0 => Ink::Text,
+                1 => Ink::Muted,
+                2 => Ink::Accent,
+                3 => Ink::Danger,
+                _ => return false,
+            }),
             // A field for a password: what is typed shows as stars.
             7 if matches!(self.form.widget(id).map(|w| w.kind), Some(Kind::Field { .. })) => self.form.set_secret(id, value != 0),
             5 => self.form.set_anchor(id, Anchor { right: value & 1 != 0, bottom: value & 2 != 0, wide: value & 4 != 0, tall: value & 8 != 0 }),

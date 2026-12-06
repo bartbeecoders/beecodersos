@@ -57,6 +57,7 @@ pub extern "C" fn main() {
     let (mut column, mut down) = (4, false);
     let table = ui::table(24, 56, 592, 222, &COLUMNS, &rows(column, down));
     let about = ui::label(24, 284, 592, 20, "");
+    ui::ink(about, ui::PALE);
     let chart = ui::chart(24, 308, 592, 84, &[]);
     ui::tip(table, "Click a column's name to sort; double-click a planet");
     ui::anchor(table, ui::WIDE + ui::TALL);

@@ -2055,7 +2055,11 @@ desktop.
   Right too (`Changed`; `desktop-widgets-rating.scn`). A toggle
   (`Kind::Toggle`; for apps kind 29, `ui::toggle`) is a button that
   stays down: a click turns it on, in the accent color, another click
-  off (`Toggled`); the gallery's star is one. A badge (`Kind::Badge`) is a number or a
+  off (`Toggled`); the gallery's star is one. The words of a label, a
+  heading or a paragraph can have another color (`Form::set_ink`; for
+  apps `ui_set` 10, `ui::ink` with `PALE`, `ACCENT`, `RED`): pale for
+  what matters less, red for what went wrong (`memo` says "Not saved
+  yet" in red, and how much is kept in pale). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

@@ -496,6 +496,19 @@ pub mod ui {
         unsafe { sys::ui_set(table.0, 6, mark) };
     }
 
+    /// The color of words: as all text, paler, the accent color, red.
+    pub const PLAIN: u32 = 0;
+    pub const PALE: u32 = 1;
+    pub const ACCENT: u32 = 2;
+    pub const RED: u32 = 3;
+
+    /// The color of the words of a label, a heading or a paragraph:
+    /// `PALE` for what matters less, `ACCENT`, `RED` for what went wrong
+    /// (`PLAIN`: as all text, as without this).
+    pub fn ink(label: Id, how: u32) {
+        unsafe { sys::ui_set(label.0, 10, how) };
+    }
+
     /// A button that warns, in red: for what cannot be taken back
     /// ("Delete", "Clear all"). It works like any other button.
     pub fn danger(button: Id, danger: bool) {

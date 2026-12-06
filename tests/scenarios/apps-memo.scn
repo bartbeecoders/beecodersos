@@ -15,6 +15,8 @@ $ sleep 1
 @button left up
 @keys h o n e y ret b e e s
 $ sleep 1
+# Beside "Save" it says "Not saved yet", in red (its words begin at 198, 422).
+@screenshot 1920x1080 pixels 198,428=c0392b
 # "Save" is at 62..178, 414..446.
 @mouse -100 230
 @button left down
@@ -22,6 +24,8 @@ $ sleep 1
 $ sleep 1
 # It says so for a moment, in a dark box in the bottom right corner (494..662, 414..446).
 @screenshot 1920x1080 pixels 510,416=1b2430 640,440=1b2430
+# And beside "Save" how much is kept, pale now: nothing is to be lost.
+@screenshot 1920x1080 pixels 199,428=7a8698 198,428=f4f6fa
 $ cat /apps/data/memo/memo.txt
 honey
 bees

@@ -51,6 +51,10 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! The words of a label, a heading or a paragraph can be pale, for what
+//! matters less, or in the accent color, or red for what went wrong
+//! (`set_ink`).
+//!
 //! A toggle (`Kind::Toggle`) is a button that stays down: a click turns it
 //! on (it is in the accent color then), another click off (`Toggled`).
 //! For the tools of a toolbar: bold, a grid, a favorite.
@@ -239,6 +243,19 @@ pub fn round_box(canvas: &Canvas, rect: Rect, radius: usize, fill: u32, border: 
     if rect.width > 2 && rect.height > 2 {
         round_rect(canvas, Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2), radius.saturating_sub(1), fill, border);
     }
+}
+
+/// The color of the words of a label, heading or paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ink {
+    /// As all text.
+    Text,
+    /// Paler: what matters less.
+    Muted,
+    /// The accent color.
+    Accent,
+    /// Red: what went wrong.
+    Danger,
 }
 
 /// Where text goes in the room it has.
@@ -438,6 +455,8 @@ pub struct Widget {
     pub tip: String,
     /// Of a label or a heading: where in its place the words stand (`set_align`).
     pub align: Align,
+    /// Of a label, heading or paragraph: the color of its words (`set_ink`).
+    pub ink: Ink,
     /// Of a button: it warns, in red (`set_danger`).
     pub danger: bool,
     /// Of a field: pale words in it while it is empty (`set_hint`).
@@ -579,7 +598,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), align: Align::Left, danger: false, hint: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), align: Align::Left, ink: Ink::Text, danger: false, hint: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -955,6 +974,16 @@ impl Form {
     pub fn set_align(&mut self, id: usize, align: Align) {
         if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Label | Kind::Heading) && w.align != align) {
             widget.align = align;
+            self.dirty = true;
+        }
+    }
+
+    /// The color of the words of a label, a heading or a paragraph: as all
+    /// text (without this), paler, the accent color, or red. Other widgets
+    /// color their own words: for them nothing changes.
+    pub fn set_ink(&mut self, id: usize, ink: Ink) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Label | Kind::Heading | Kind::Paragraph) && w.ink != ink) {
+            widget.ink = ink;
             self.dirty = true;
         }
     }
@@ -1883,9 +1912,15 @@ impl Form {
             // The keys go here: a line around it.
             round_box(canvas, Rect::new(r.x.saturating_sub(3), r.y.saturating_sub(3), r.width + 6, r.height + 6), 8, t.surface, t.accent, t.surface);
         }
+        let ink = tone(match w.ink {
+            Ink::Text => t.text,
+            Ink::Muted => t.muted,
+            Ink::Accent => t.accent,
+            Ink::Danger => t.danger,
+        });
         match w.kind {
-            Kind::Label => text_in(canvas, r, &w.text, tone(t.text), t.surface, w.align, 1),
-            Kind::Heading => text_in(canvas, r, &w.text, tone(t.text), t.surface, w.align, 2),
+            Kind::Label => text_in(canvas, r, &w.text, ink, t.surface, w.align, 1),
+            Kind::Heading => text_in(canvas, r, &w.text, ink, t.surface, w.align, 2),
             Kind::Panel => {
                 // The frame's top edge runs through the middle of the name's row.
                 let half = if w.text.is_empty() { 0 } else { GLYPH_HEIGHT / 2 };
@@ -1920,7 +1955,7 @@ impl Form {
                 if columns > 0 {
                     for (line, (start, count)) in Self::area_rows(&chars, columns).iter().enumerate().take(shown) {
                         let row: String = chars[*start..start + count].iter().filter(|c| **c != '\n').collect();
-                        text_in(canvas, Rect::new(r.x, r.y + line * AREA_ROW, r.width, AREA_ROW), &row, tone(t.text), t.surface, Align::Left, 1);
+                        text_in(canvas, Rect::new(r.x, r.y + line * AREA_ROW, r.width, AREA_ROW), &row, ink, t.surface, Align::Left, 1);
                     }
                 }
             }
