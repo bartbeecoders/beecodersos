@@ -51,6 +51,10 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A toggle (`Kind::Toggle`) is a button that stays down: a click turns it
+//! on (it is in the accent color then), another click off (`Toggled`).
+//! For the tools of a toolbar: bold, a grid, a favorite.
+//!
 //! A rating (`Kind::Rating`) is a row of stars, so many of them lit: a
 //! click on a star lights it and those before it, a click on the last
 //! lit one puts it out; Left and Right too (`Changed`).
@@ -338,6 +342,8 @@ pub enum Kind {
     Slider { value: u32, max: u32 },
     /// A whole number from 0 to `max` between a minus and a plus to click:
     /// one less, one more.
+    /// A button that stays down while it is on.
+    Toggle { on: bool },
     Stepper { value: u32, max: u32 },
     /// `max` stars in a row (10 at most show), `value` of them lit.
     Rating { value: u32, max: u32 },
@@ -892,7 +898,7 @@ impl Form {
     pub fn value(&self, id: usize) -> u32 {
         match self.widgets.get(id).map(|w| w.kind) {
             Some(Kind::Slider { value, .. } | Kind::Progress { value, .. } | Kind::Stepper { value, .. } | Kind::Rating { value, .. }) => value,
-            Some(Kind::Checkbox { on } | Kind::Switch { on } | Kind::Radio { on, .. }) => on as u32,
+            Some(Kind::Checkbox { on } | Kind::Switch { on } | Kind::Toggle { on } | Kind::Radio { on, .. }) => on as u32,
             Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Swatches { chosen } | Kind::Segments { chosen }) => chosen as u32,
             _ => 0,
         }
@@ -925,7 +931,7 @@ impl Form {
         let before = widget.kind;
         match &mut widget.kind {
             Kind::Slider { value, max } | Kind::Progress { value, max } | Kind::Stepper { value, max } | Kind::Rating { value, max } => *value = new.min(*max),
-            Kind::Checkbox { on } | Kind::Switch { on } => *on = new != 0,
+            Kind::Checkbox { on } | Kind::Switch { on } | Kind::Toggle { on } => *on = new != 0,
             _ => {}
         }
         self.dirty |= widget.kind != before;
@@ -1606,7 +1612,7 @@ impl Form {
         }
         match &mut self.widgets[id].kind {
             Kind::Button { .. } | Kind::Link => Some(Event::Clicked(id)),
-            Kind::Checkbox { on } | Kind::Switch { on } => {
+            Kind::Checkbox { on } | Kind::Switch { on } | Kind::Toggle { on } => {
                 *on = !*on;
                 Some(Event::Toggled(id, *on))
             }
@@ -2112,6 +2118,8 @@ impl Form {
                 let label = Rect::new(r.x + BOX + 8, r.y, r.width.saturating_sub(BOX + 8), r.height);
                 text_in(canvas, label, &w.text, tone(t.text), t.surface, Align::Left, 1);
             }
+            // On: like the primary button. Off: like any other.
+            Kind::Toggle { on } => self.draw_button(canvas, r, &w.text, w.icon, on, false, hover, pressed, &tone, t.surface),
             Kind::Switch { on } => {
                 let pill = Rect::new(r.x, middle(SWITCH.1), SWITCH.0, SWITCH.1);
                 let fill = tone(if on { t.accent } else if hover { t.border } else { t.track });

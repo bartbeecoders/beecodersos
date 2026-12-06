@@ -30,6 +30,19 @@ $ sleep 1
 @keys left
 $ sleep 1
 @screenshot 1920x1080 pixels 538,346=3a6ea5 560,346=d3dae4
+# Beside the rating the button with the star alone (418..458, 330..362) is
+# a toggle: white, and after a click it stays down, in the accent color.
+@screenshot 1920x1080 pixels 422,346=ffffff
+@mouse -144 -60
+@button left down
+@button left up
+@mouse 0 60
+$ sleep 1
+@screenshot 1920x1080 pixels 422,346=3a6ea5 454,334=3a6ea5
+# Space turns it off again.
+@keys spc
+$ sleep 1
+@screenshot 1920x1080 pixels 422,346=ffffff
 @keys esc
 $ sleep 1
 $ threads

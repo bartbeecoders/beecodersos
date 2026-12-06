@@ -83,6 +83,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a double click on a line of a list", ui_double_click),
     ("widgets: a button that warns is red", ui_danger),
     ("widgets: a rating, stars to light", ui_rating),
+    ("widgets: a toggle, a button that stays down", ui_toggle),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2091,7 +2092,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(29, at, "", 0, 0), None);
+    check_eq!(ui.add(30, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3624,6 +3625,63 @@ fn ui_rating() -> TestResult {
     // The gallery has three of five lit.
     let gallery = Gallery::new();
     check_eq!(gallery.form.widget(gallery.stars).map(|w| w.kind), Some(Kind::Rating { value: 3, max: 5 }));
+    Ok(())
+}
+
+fn ui_toggle() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::symbols::Symbol;
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let toggle = form.add(Rect::new(10, 10, 80, 32), "Grid", Kind::Toggle { on: false });
+    let button = form.add(Rect::new(110, 10, 80, 32), "Grid", Kind::Button { primary: false });
+    let main = form.add(Rect::new(110, 55, 80, 32), "Grid", Kind::Button { primary: true });
+    // The pixels of a place of 80 x 32 from (x, y) on.
+    let look = |form: &mut Form, x: usize, y: usize| {
+        form.draw(&canvas);
+        (0..32).flat_map(|dy| (0..80).map(move |dx| (dx, dy))).map(|(dx, dy)| canvas.pixel(x + dx, y + dy)).collect::<Vec<u32>>()
+    };
+    // Off it looks like any button.
+    check!(look(&mut form, 10, 10) == look(&mut form, 110, 10));
+    check_eq!(form.value(toggle), 0);
+    // A click: on, and it stays so; it looks like the primary button now.
+    form.pointer(50, 26, true);
+    check_eq!((form.pointer(50, 26, false), form.value(toggle)), (Some(Event::Toggled(toggle, true)), 1));
+    form.pointer(150, 95, false);
+    check!(look(&mut form, 10, 10) == look(&mut form, 110, 55));
+    check_eq!(canvas.pixel(14, 26), LIGHT.accent);
+    // It has the keys: Space turns it off again, Enter on; set by the program there is no event.
+    check_eq!((form.focus(), form.key(Key::Char(' ')), form.key(Key::Enter)), (Some(toggle), Some(Event::Toggled(toggle, false)), Some(Event::Toggled(toggle, true))));
+    form.set_value(toggle, 0);
+    check_eq!(form.value(toggle), 0);
+    // Pressed and let go beside it: nothing. Switched off: nothing.
+    form.pointer(50, 26, true);
+    check_eq!((form.pointer(50, 80, false), form.value(toggle)), (None, 0));
+    form.set_enabled(toggle, false);
+    form.pointer(50, 26, true);
+    check_eq!((form.pointer(50, 26, false), form.value(toggle)), (None, 0));
+    // With a symbol alone, in a small place: no trouble.
+    let star = form.add(Rect::new(10, 55, 40, 32), "", Kind::Toggle { on: true });
+    form.set_icon(star, Some(Symbol::Star));
+    form.add(Rect::new(0, 0, 0, 0), "x", Kind::Toggle { on: true });
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(14, 71), LIGHT.accent);
+    let _ = (button, main);
+    // For apps: kind 29, a is on; a click is event 2.
+    let mut ui = AppUi::new();
+    let bold = ui.add(29, [0, 0, 60, 32], "Bold", 1, 0).ok_or("no toggle")?;
+    check_eq!((ui.form.widget(bold).map(|w| w.kind), ui.text(bold).as_str()), (Some(Kind::Toggle { on: true }), "Bold"));
+    check!(ui.set(bold, 0, 0) && ui.form.value(bold) == 0);
+    check_eq!(AppUi::code(Event::Toggled(bold, true)) >> 48, 2);
+    // The gallery's star is one, off at first.
+    let gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.favorite).map(|w| (w.kind, w.icon)), Some((Kind::Toggle { on: false }, Some(Symbol::Star))));
     Ok(())
 }
 

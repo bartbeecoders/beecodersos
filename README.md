@@ -2052,7 +2052,10 @@ desktop.
   rating (`Kind::Rating`; for apps kind 28, `ui::rating`) is a row of up
   to ten stars, so many of them lit: a click on a star lights it and
   those before it, a click on the last lit one puts it out, Left and
-  Right too (`Changed`; `desktop-widgets-rating.scn`). A badge (`Kind::Badge`) is a number or a
+  Right too (`Changed`; `desktop-widgets-rating.scn`). A toggle
+  (`Kind::Toggle`; for apps kind 29, `ui::toggle`) is a button that
+  stays down: a click turns it on, in the accent color, another click
+  off (`Toggled`); the gallery's star is one. A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

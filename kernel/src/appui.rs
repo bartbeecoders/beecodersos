@@ -13,6 +13,7 @@
 //!          25 segments (choices side by side, one chosen: text a line
 //!          for each, a the chosen one; event 6),
 //!          26 busy sign (a ring of dots with a light going round),
+//!          29 toggle (a button that stays down: a is on; event 2),
 //!          28 rating (stars: a so many lit, of b, 10 at most; event 3),
 //!          27 paragraph (words to read, in as many rows as they need),
 //!          23 link (words to click: event 1), 24 badge (a number or a
@@ -140,6 +141,7 @@ impl AppUi {
             2 | 3 => self.form.add(rect, &name, Kind::Button { primary: kind == 3 }),
             4 => self.form.add(rect, &name, Kind::Checkbox { on: a != 0 }),
             5 => self.form.add(rect, &name, Kind::Switch { on: a != 0 }),
+            29 => self.form.add(rect, &name, Kind::Toggle { on: a != 0 }),
             6 => self.form.add(rect, "", Kind::Slider { value: a.min(b), max: b }),
             7 => self.form.add(rect, "", Kind::Progress { value: a.min(b), max: b }),
             8 => self.form.add(rect, &name, Kind::Field { cursor: name.chars().count() }),

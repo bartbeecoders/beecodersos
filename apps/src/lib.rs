@@ -325,6 +325,13 @@ pub mod ui {
         add(16, (x, y, w, h), text, on as u32, group)
     }
 
+    /// A button that stays down: a click turns it on (it is in the accent
+    /// color then), another click off (`Event::Toggled`). It can have a
+    /// symbol (`set_icon`), alone or before its name.
+    pub fn toggle(x: u32, y: u32, w: u32, h: u32, text: &str, on: bool) -> Id {
+        add(29, (x, y, w, h), text, on as u32, 0)
+    }
+
     pub fn switch(x: u32, y: u32, w: u32, h: u32, text: &str, on: bool) -> Id {
         add(5, (x, y, w, h), text, on as u32, 0)
     }

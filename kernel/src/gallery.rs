@@ -21,6 +21,7 @@ pub struct Gallery {
     pub levels: usize,
     pub busy: usize,
     pub stars: usize,
+    pub favorite: usize,
     pub secret: usize,
     pub reset: usize,
     pub enable: usize,
@@ -98,6 +99,7 @@ impl Gallery {
         form.set_secret(secret, true);
         pages[1].extend([hint, field, area, list, chosen, hidden, secret]);
 
+        let mut favorite = 0;
         // The third: every symbol with its name, seven in a row, and buttons with one.
         for (i, (symbol, name)) in symbols::ALL.iter().enumerate() {
             let (x, y) = (24 + i % 7 * 84, 100 + i / 7 * 76);
@@ -106,7 +108,12 @@ impl Gallery {
             pages[2].push(form.add(Rect::new(x + (84 - width) / 2, y + 44, width, 20), name, Kind::Label));
         }
         for (x, width, name, symbol, primary) in [(24, 96, "Add", Symbol::Plus, true), (132, 112, "Delete", Symbol::Trash, false), (256, 112, "Search", Symbol::Search, false), (380, 40, "", Symbol::Star, false)] {
-            let button = form.add(Rect::new(x, 268, width, 32), name, Kind::Button { primary });
+            // The star alone is a toggle: a click and it stays down, a favorite.
+            let button = form.add(Rect::new(x, 268, width, 32), name, if name.is_empty() { Kind::Toggle { on: false } } else { Kind::Button { primary } });
+            if name.is_empty() {
+                form.set_tip(button, "A toggle: it stays down");
+                favorite = button;
+            }
             form.set_icon(button, Some(symbol));
             // What takes something away warns: red.
             form.set_danger(button, name == "Delete");
@@ -151,7 +158,7 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, stars, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
+        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, stars, favorite, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
         gallery.show_comb();
         gallery.show_jars();
         gallery.show_page(0);
@@ -230,6 +237,7 @@ impl Gallery {
                 self.form.set_text(self.field, "");
                 self.form.set_text(self.secret, "");
                 self.form.set_value(self.stars, 3);
+                self.form.set_value(self.favorite, 0);
                 self.form.set_text(self.area, AREA_TEXT);
                 self.form.set_text(self.picked, "Pick something from a menu");
                 self.form.set_value(self.sizes[1], 1);
