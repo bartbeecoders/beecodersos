@@ -139,6 +139,14 @@ impl AppUi {
         self.form.set_picture(id, width, height, pixels)
     }
 
+    /// A few words about a widget, for when the pointer rests on it.
+    pub fn set_tip(&mut self, id: usize, tip: &str) -> bool {
+        self.form.widget(id).is_some() && {
+            self.form.set_tip(id, tip);
+            true
+        }
+    }
+
     /// Other text for a widget; for a list, tabs or a select: other lines.
     pub fn set_text(&mut self, id: usize, text: &str) -> bool {
         match self.form.widget(id).map(|w| w.kind) {

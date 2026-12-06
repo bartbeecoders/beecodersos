@@ -63,6 +63,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: in a larger window they follow its edges or grow, as anchored", ui_anchors),
     ("widgets: a picture of the program's pixels, and the pointer on it", ui_picture),
     ("widgets: a text area of many lines, its rows and its cursor", ui_area),
+    ("widgets: a tip shows when the pointer has rested, and goes again", ui_tips),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2396,6 +2397,89 @@ fn ui_area() -> TestResult {
     check_eq!(ui.text(id).chars().count(), MAX_AREA);
     let memo = crate::apps::built_in("memo").ok_or("no memo app")?;
     check!(crate::apps::check("memo", memo).is_ok() && crate::apps::wants_window(memo));
+    Ok(())
+}
+
+fn ui_tips() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_TIP, TIP_DELAY};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let told = form.add(Rect::new(10, 10, 60, 24), "a", Kind::Button { primary: false });
+    let plain = form.add(Rect::new(100, 10, 60, 24), "b", Kind::Button { primary: false });
+    let low = form.add(Rect::new(130, 90, 60, 24), "c", Kind::Button { primary: false });
+    form.set_tip(told, "Tip");
+    form.set_tip(low, "A longer tip");
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    // Nothing under the pointer, or a widget without a tip: nothing to wait for.
+    check_eq!(form.tick(1000), None);
+    form.pointer(120, 20, false);
+    check_eq!((form.tick(1000), form.tip()), (None, None));
+    // On a widget with one: it shows when the pointer has rested there.
+    form.pointer(20, 20, false);
+    check_eq!(form.tick(1100), Some(1100 + TIP_DELAY));
+    check_eq!((form.tick(1100 + TIP_DELAY - 1), form.tip()), (Some(1100 + TIP_DELAY), None));
+    // It moved meanwhile: the wait starts again.
+    form.pointer(22, 20, false);
+    check_eq!((form.tick(1500), form.tick(1100 + TIP_DELAY), form.tip()), (Some(1500 + TIP_DELAY), Some(1500 + TIP_DELAY), None));
+    form.take_dirty();
+    check_eq!((form.tick(1500 + TIP_DELAY), form.tip()), (None, Some(told)));
+    check!(form.take_dirty());
+    // Drawn under the pointer (22, 20): 40 x 24 at 22, 42, in the color of text.
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(26, 46), canvas.pixel(60, 60), canvas.pixel(21, 50), canvas.pixel(26, 67)), (LIGHT.text, LIGHT.text, LIGHT.surface, LIGHT.surface));
+    // It stays while the pointer moves on the widget, and goes when it leaves.
+    form.pointer(30, 22, false);
+    check_eq!((form.tick(5000), form.tip()), (None, Some(told)));
+    form.pointer(80, 60, false);
+    check_eq!((form.tip(), form.tick(5001)), (None, None));
+    check!(form.take_dirty());
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(26, 46), LIGHT.surface);
+    // A press takes it away, and it stays away until the pointer has left the widget.
+    form.pointer(20, 20, false);
+    form.tick(6000);
+    form.tick(6000 + TIP_DELAY);
+    check_eq!(form.tip(), Some(told));
+    form.pointer(20, 20, true);
+    check_eq!((form.tip(), form.tick(9000)), (None, None));
+    check_eq!(form.pointer(20, 20, false), Some(Event::Clicked(told)));
+    check_eq!((form.tick(9100), form.tick(20_000), form.tip()), (None, None, None));
+    form.pointer(80, 60, false);
+    form.pointer(20, 20, false);
+    check_eq!(form.tick(21_000), Some(21_000 + TIP_DELAY));
+    form.tick(21_000 + TIP_DELAY);
+    check_eq!(form.tip(), Some(told));
+    // So does a key.
+    form.key(Key::Tab);
+    check_eq!((form.tip(), form.tick(30_000)), (None, None));
+    // At the bottom right: above the pointer, and within the window (112 wide: from 84).
+    form.pointer(180, 100, false);
+    form.tick(40_000);
+    form.tick(40_000 + TIP_DELAY);
+    check_eq!(form.tip(), Some(low));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(88, 74), canvas.pixel(190, 90), canvas.pixel(82, 80), canvas.pixel(198, 80)), (LIGHT.text, LIGHT.text, LIGHT.surface, LIGHT.surface));
+    // Its words taken away while it shows: gone. A question: no tips under it.
+    form.set_tip(low, "");
+    check_eq!((form.tip(), form.tick(50_000)), (None, None));
+    form.set_tip(low, "Back");
+    form.pointer(182, 100, false);
+    form.ask("Sure?", "", &["No", "Yes"]);
+    check_eq!((form.tick(60_000), form.tick(70_000), form.tip()), (None, None, None));
+    // No more than 60 characters, and no control characters.
+    let long: String = core::iter::repeat_n('x', MAX_TIP + 20).collect();
+    form.set_tip(plain, &long);
+    form.set_tip(told, "a\nb");
+    check_eq!((form.widget(plain).map(|w| w.tip.len()), form.widget(told).map(|w| w.tip.as_str())), (Some(MAX_TIP), Some("ab")));
+    // For apps: only for a widget there is.
+    let mut ui = AppUi::new();
+    let id = ui.add(2, [0, 0, 100, 30], "ok", 0, 0).ok_or("no button")?;
+    check!(ui.set_tip(id, "Fine") && !ui.set_tip(id + 1, "None"));
+    check_eq!(ui.form.widget(id).map(|w| w.tip.as_str()), Some("Fine"));
     Ok(())
 }
 

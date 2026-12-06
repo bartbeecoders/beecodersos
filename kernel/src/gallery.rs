@@ -88,6 +88,12 @@ impl Gallery {
             pages[2].push(button);
         }
 
+        for (id, tip) in [(click, "Counts how often you click"), (reset, "Everything as it was at the start"), (dark, "Light on dark, or dark on light"), (accent, "The color of what is chosen"), (slider, "Drag, or use the arrow keys")] {
+            form.set_tip(id, tip);
+        }
+        if let Some(star) = pages[2].last() {
+            form.set_tip(*star, "A button with only a symbol");
+        }
         // In a larger window: the tabs' line and the list reach to the right
         // edge, the help stays at the bottom.
         let (wide, tall) = (Anchor { wide: true, ..Anchor::default() }, Anchor { wide: true, tall: true, ..Anchor::default() });
@@ -187,8 +193,16 @@ pub fn run(window: usize) {
     console::pane_pointer(window);
     let mut gallery = Gallery::new();
     loop {
+        // A tip shows when the pointer has rested: the form says when to look again.
+        let tip_due = gallery.form.tick(crate::time::uptime_ms());
         if gallery.form.take_dirty() && !console::pane_draw(window, |canvas| gallery.form.draw(canvas)) {
             return;
+        }
+        if let Some(due) = tip_due.filter(|_| !input::pending()) {
+            crate::thread::pause(|| input::pending() || crate::time::uptime_ms() >= due);
+            if !input::pending() {
+                continue;
+            }
         }
         let event = match input::read_key() {
             Key::Ctrl('q') => return,

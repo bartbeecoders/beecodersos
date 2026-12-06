@@ -1371,7 +1371,10 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   their pixels. A text area is kind 14 (`ui::area`; `ui_read` gives its
   text, lines and all); `memo` is a page of notes made of one, kept in
   `memo.txt`: "Save" keeps it, and Esc with something unsaved asks first
-  (`apps-memo.scn` types, saves, and reads the file). Tests: a self-test of the
+  (`apps-memo.scn` types, saves, and reads the file). `bee.ui_tip(widget,
+  text, len)` (`ui::tip`) gives a widget a tip; the built-in apps have
+  them on their buttons (`desktop-tooltips.scn` rests the pointer on a
+  button of the gallery and looks for the tip). Tests: a self-test of the
   numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
   with a USB mouse and keyboard and reads the file. Not there yet: telling
   the AI of `apps make` about these functions (beehive's prompt is a
@@ -1974,7 +1977,12 @@ desktop.
   row after the last space that fits, the arrows, Page Up and Down, Home
   and End go through the rows, a click puts the cursor in the row under
   the pointer, and the rows move so that the cursor stays in view (a bar
-  at the right shows where). A
+  at the right shows where). A widget that can be clicked may have a tip
+  (`set_tip`, 60 characters at most): a few words in a dark box under the
+  pointer once it has rested on the widget for 0.6 seconds, gone when the
+  pointer leaves, a button goes down or a key is pressed (and then not
+  back until the pointer has left). The form has no clock: the program
+  gives it the time with `tick`, which answers when to call it again. A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
   lines than rows it has a bar at the right to drag. Tabs are a row of

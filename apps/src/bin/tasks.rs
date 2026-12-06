@@ -63,6 +63,9 @@ pub extern "C" fn main() {
     ui::set_icon(window.add, Some(Symbol::Plus));
     ui::set_icon(window.done, Some(Symbol::Check));
     ui::set_icon(window.clear, Some(Symbol::Trash));
+    ui::tip(window.add, "Put it on the list (or press Enter)");
+    ui::tip(window.done, "Take the chosen task off the list");
+    ui::tip(window.clear, "Take every task off the list");
     // In a larger window the list takes the room, the rest keeps to its edge.
     ui::anchor(window.field, ui::WIDE);
     ui::anchor(window.add, ui::RIGHT);

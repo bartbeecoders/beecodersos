@@ -39,6 +39,11 @@
 //! the program which of its pixels is meant (`Event::Pointed`): enough for
 //! a program to draw with the mouse.
 //!
+//! A widget may have a tip: a few words that show under the pointer when
+//! it has rested on the widget for a moment, and go when it leaves, a
+//! button or a key is pressed. The form has no clock: the program tells it
+//! the time (`tick`), which says when to tell it again.
+//!
 //! A form is laid out for a window of one size (640 x 400 unless
 //! `set_design` says otherwise). In a window of another size each widget
 //! stays where it is, unless its `Anchor` says that it follows the window's
@@ -212,6 +217,10 @@ const KNOB: usize = 16;
 /// Between a text field's edge and its text, and the most characters it holds.
 const FIELD_PAD: usize = 8;
 pub const MAX_FIELD: usize = 256;
+/// How long the pointer rests on a widget before its tip shows
+/// (milliseconds), and the most characters of a tip.
+pub const TIP_DELAY: u64 = 600;
+pub const MAX_TIP: usize = 60;
 /// A text area: the height of a row, the room above and under its rows,
 /// and the most characters it holds.
 const AREA_ROW: usize = GLYPH_HEIGHT + 2;
@@ -297,6 +306,8 @@ pub struct Widget {
     pub icon: Option<Symbol>,
     /// What a `Picture` shows.
     pub picture: Option<Picture>,
+    /// A few words about it, for when the pointer rests on it (`set_tip`).
+    pub tip: String,
     /// Hidden widgets are not drawn and take no clicks or keys (the pages
     /// of tabs that are not chosen).
     pub visible: bool,
@@ -389,19 +400,28 @@ pub struct Form {
     stale: bool,
     /// Was the button down at the last `pointer`?
     down: bool,
+    /// Where the pointer is; it moved since the last `tick`; since when
+    /// (`tick`'s time) it rests.
+    pointer_at: (usize, usize),
+    moved: bool,
+    rested: u64,
+    /// The widget whose tip shows, and the one that shows none until the
+    /// pointer has left it (it was pressed, or a key was).
+    tip: Option<usize>,
+    quiet: Option<usize>,
     /// Something looks different since the last `take_dirty`.
     dirty: bool,
 }
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, dirty: true }
     }
 
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -514,6 +534,44 @@ impl Form {
         widget.picture = Some(Picture { width, height, pixels });
         self.dirty = true;
         true
+    }
+
+    /// A few words about a widget (60 characters at most; none: no tip),
+    /// shown when the pointer rests on it. Only for what can be clicked.
+    pub fn set_tip(&mut self, id: usize, tip: &str) {
+        if let Some(widget) = self.widgets.get_mut(id) {
+            widget.tip = tip.chars().filter(|c| !c.is_control()).take(MAX_TIP).collect();
+            if self.tip == Some(id) {
+                (self.tip, self.dirty) = (None, true);
+            }
+        }
+    }
+
+    /// The widget whose tip shows now.
+    pub fn tip(&self) -> Option<usize> {
+        self.tip
+    }
+
+    /// What time it is (milliseconds, from any start): shows the tip of
+    /// the widget the pointer has rested on for `TIP_DELAY`. Gives the
+    /// time at which it wants to be told again; `None`: not before the
+    /// next `pointer` or `key`.
+    pub fn tick(&mut self, now: u64) -> Option<u64> {
+        if self.moved {
+            (self.moved, self.rested) = (false, now);
+        }
+        let id = self.hover.filter(|id| !self.down && self.tip.is_none() && self.quiet != Some(*id) && !self.popup() && !self.widgets[*id].tip.is_empty())?;
+        let due = self.rested.saturating_add(TIP_DELAY);
+        if now < due {
+            return Some(due);
+        }
+        (self.tip, self.dirty) = (Some(id), true);
+        None
+    }
+
+    /// No tip shows any more (if one did).
+    fn hide_tip(&mut self) {
+        self.dirty |= self.tip.take().is_some();
     }
 
     /// The symbol on a button (before its text), or of an `Icon`.
@@ -1054,7 +1112,9 @@ impl Form {
     /// button down or not. Call it for every `Key::Pointer`.
     pub fn pointer(&mut self, x: usize, y: usize, down: bool) -> Option<Event> {
         let first = down && !self.down;
+        (self.pointer_at, self.moved) = ((x, y), true);
         if self.dialog.is_some() || self.open.is_some() {
+            self.hide_tip();
             let event = match self.open {
                 Some(id) if self.dialog.is_none() => self.menu_pointer(id, x, y, first),
                 _ => self.dialog_pointer(x, y, down, first),
@@ -1094,6 +1154,16 @@ impl Form {
             place.map(|place| (id, place))
         });
         self.dirty |= event.is_some() || before != (self.hover, self.pressed, self.focus, self.hover_row);
+        // A tip goes when the pointer leaves its widget or the button goes
+        // down; a pressed widget shows none until the pointer has left it.
+        if down {
+            self.quiet = self.hover;
+        } else if self.quiet != self.hover {
+            self.quiet = None;
+        }
+        if down || self.tip != self.hover {
+            self.hide_tip();
+        }
         event
     }
 
@@ -1101,6 +1171,8 @@ impl Form {
     /// Space or Enter presses it, the arrows, Home and End move a slider
     /// or choose in a list; a text field takes what is typed.
     pub fn key(&mut self, key: Key) -> Option<Event> {
+        self.hide_tip();
+        self.quiet = self.hover;
         if self.dialog.is_some() {
             return self.dialog_key(key);
         }
@@ -1155,6 +1227,17 @@ impl Form {
         }
         if let Some(id) = self.open {
             self.draw_menu(canvas, id, &self.widgets[id]);
+        }
+        if let Some(tip) = self.tip.and_then(|id| self.widgets.get(id)).map(|w| w.tip.as_str()).filter(|tip| !tip.is_empty()) {
+            // Under the pointer, or above it at the bottom of the window;
+            // within the window at the sides. In the text's own colors, the other way round.
+            let (width, height) = (tip.chars().count() * GLYPH_WIDTH + 16, GLYPH_HEIGHT + 8);
+            let x = self.pointer_at.0.min(canvas.width().saturating_sub(width + 4)).max(4.min(canvas.width().saturating_sub(width)));
+            let under = self.pointer_at.1 + 22;
+            let y = if under + height + 4 <= canvas.height() { under } else { self.pointer_at.1.saturating_sub(height + 6) };
+            let place = Rect::new(x, y, width, height);
+            round_rect(canvas, place, 5, self.theme.text, self.theme.surface);
+            text_in(canvas, place, tip, self.theme.surface, self.theme.text, Align::Center, 1);
         }
         if let Some(dialog) = &self.dialog {
             self.draw_dialog(canvas, dialog);

@@ -44,6 +44,9 @@ pub extern "C" fn main() {
     let clear = ui::button(516, 12, 100, 32, "Clear");
     ui::set_icon(clear, Some(ui::Symbol::Trash));
     ui::anchor(clear, ui::RIGHT);
+    ui::tip(color, "The color to draw with");
+    ui::tip(brush, "How thick the brush is");
+    ui::tip(clear, "White paper again");
     let paper = ui::picture(32, 56, 576, 320);
     ui::anchor(paper, ui::WIDE + ui::TALL);
 

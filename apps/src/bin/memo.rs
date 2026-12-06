@@ -19,6 +19,7 @@ pub extern "C" fn main() {
     let save = ui::primary_button(24, 352, 116, 32, "Save");
     let state = ui::label(160, 352, 456, 32, "");
     ui::set_icon(save, Some(Symbol::Check));
+    ui::tip(save, "Keep the page in memo.txt");
     // In a larger window the page takes the room.
     ui::anchor(page, ui::WIDE + ui::TALL);
     ui::anchor(save, ui::BOTTOM);

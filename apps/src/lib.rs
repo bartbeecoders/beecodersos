@@ -45,6 +45,7 @@ mod sys {
         pub fn ui_get(widget: u32) -> i32;
         pub fn ui_text(widget: u32, text: *const u8, len: usize) -> i32;
         pub fn ui_read(widget: u32, buffer: *mut u8, size: usize) -> i32;
+        pub fn ui_tip(widget: u32, text: *const u8, len: usize) -> i32;
         pub fn ui_picture(widget: u32, pixels: *const u32, width: usize, height: usize) -> i32;
         pub fn ui_ask(title: *const u8, title_len: usize, text: *const u8, text_len: usize, buttons: *const u8, buttons_len: usize) -> i32;
         pub fn ui_event(wait_ms: u32) -> i64;
@@ -356,6 +357,12 @@ pub mod ui {
     /// The dark theme for the whole window, or the light one.
     pub fn set_dark(dark: bool) {
         unsafe { sys::ui_set(0, 4, dark as u32) };
+    }
+
+    /// A few words about a button, slider, field or other widget one can
+    /// click (60 characters at most), shown when the pointer rests on it.
+    pub fn tip(widget: Id, text: &str) {
+        unsafe { sys::ui_tip(widget.0, text.as_ptr(), text.len()) };
     }
 
     pub fn set_text(widget: Id, text: &str) {
