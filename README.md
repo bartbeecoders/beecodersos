@@ -2063,7 +2063,11 @@ desktop.
   for apps kind 30, `ui::trend`, `ui::set_trend`) draws numbers as one
   line from left to right, the least at the bottom and the most at the
   top: the gallery's shows how the level of its slider went
-  (`desktop-widgets-trend.scn`). A badge (`Kind::Badge`) is a number or a
+  (`desktop-widgets-trend.scn`). Crumbs (`Kind::Crumbs`; for apps
+  kind 31, `ui::crumbs`, `ui::set_crumbs`) show the way to where one
+  is (Hive > Comb > Cell): a click on a part before the last goes back
+  to it (`Chosen` with its place), and a path too long for its room
+  loses its first parts (`desktop-widgets-crumbs.scn`). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

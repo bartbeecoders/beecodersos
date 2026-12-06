@@ -14,6 +14,8 @@
 //!          for each, a the chosen one; event 6),
 //!          26 busy sign (a ring of dots with a light going round),
 //!          30 trend (a line; text: a whole number in each line),
+//!          31 crumbs (the way to where one is; text: a part in each
+//!          line; a click on a part before the last is event 6),
 //!          29 toggle (a button that stays down: a is on; event 2),
 //!          28 rating (stars: a so many lit, of b, 10 at most; event 3),
 //!          27 paragraph (words to read, in as many rows as they need),
@@ -141,6 +143,11 @@ impl AppUi {
                 id
             }
             21 => self.form.add(rect, "", Kind::Line),
+            31 => {
+                let id = self.form.add(rect, "", Kind::Crumbs);
+                self.form.set_items(id, lines(text));
+                id
+            }
             30 => {
                 let id = self.form.add(rect, "", Kind::Trend);
                 self.form.set_items(id, lines(text));
@@ -287,7 +294,7 @@ impl AppUi {
         match self.form.widget(id).map(|w| w.kind) {
             Some(Kind::List { .. }) if self.form.widget(id).is_some_and(|w| !w.columns.is_empty()) => self.form.set_items(id, rows(text)),
             Some(Kind::Chart) => self.form.set_items(id, rows(text)),
-            Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. } | Kind::Trend) => self.form.set_items(id, lines(text)),
+            Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. } | Kind::Trend | Kind::Crumbs) => self.form.set_items(id, lines(text)),
             Some(Kind::Area { .. } | Kind::Paragraph) => self.form.set_text(id, &long(text)),
             Some(Kind::Menus { .. }) => self.form.set_menus(id, menus(text)),
             Some(_) => self.form.set_text(id, &short(text)),

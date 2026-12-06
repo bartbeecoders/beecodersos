@@ -86,6 +86,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a toggle, a button that stays down", ui_toggle),
     ("widgets: words that are pale, in the accent color or red", ui_ink),
     ("widgets: a trend, numbers as a line", ui_trend),
+    ("widgets: crumbs, the way back", ui_crumbs),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2094,7 +2095,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(31, at, "", 0, 0), None);
+    check_eq!(ui.add(32, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3833,6 +3834,103 @@ fn ui_trend() -> TestResult {
         gallery.event(Event::Changed(gallery.slider, level));
     }
     check_eq!(gallery.form.widget(gallery.trend).map(|w| (w.items.len(), w.items.last().cloned())), Some((24, Some(String::from("39")))));
+    Ok(())
+}
+
+fn ui_crumbs() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::font::GLYPH_WIDTH;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let items = |parts: &[&str]| parts.iter().map(|part| String::from(*part)).collect::<Vec<_>>();
+    let surface = Surface::new(300, 60, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(300, 60);
+    let crumbs = form.add(Rect::new(10, 10, 280, 20), "", Kind::Crumbs);
+    form.set_items(crumbs, items(&["Hive", "Comb", "Cell"]));
+    check!(form.take_dirty());
+    // The colors of the letters in a stretch of columns (not the window's own).
+    let colors = |form: &mut Form, from: usize, wide: usize| {
+        canvas.fill_rect(Rect::new(0, 0, 300, 60), LIGHT.surface);
+        form.draw(&canvas);
+        let mut found: Vec<u32> = (10..30).flat_map(|y| (from..from + wide).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).filter(|color| *color != LIGHT.surface).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    };
+    // Each part as wide as its letters, three letters of room between two for the mark.
+    let g = GLYPH_WIDTH;
+    let (hive, mark, comb, cell) = (10, 10 + 4 * g, 10 + 7 * g, 10 + 14 * g);
+    // The parts to go back to are in the accent color, where one is is plain text, the marks pale.
+    check_eq!(colors(&mut form, hive, 4 * g), vec![LIGHT.accent]);
+    check_eq!(colors(&mut form, mark, 3 * g), vec![LIGHT.muted]);
+    check_eq!(colors(&mut form, comb, 4 * g), vec![LIGHT.accent]);
+    check_eq!(colors(&mut form, cell, 4 * g), vec![LIGHT.text]);
+    check_eq!(colors(&mut form, cell + 4 * g, 100), vec![]);
+    // The pointer on a part: a line under it, and under no other.
+    let under = |form: &mut Form, x: usize| {
+        canvas.fill_rect(Rect::new(0, 0, 300, 60), LIGHT.surface);
+        form.draw(&canvas);
+        (10..30).filter(|y| (x..x + 4 * g).all(|x| canvas.pixel(x, *y) == LIGHT.accent)).count()
+    };
+    check_eq!((under(&mut form, hive), under(&mut form, comb)), (0, 0));
+    form.pointer(comb + 4, 20, false);
+    check_eq!((under(&mut form, hive), under(&mut form, comb), under(&mut form, cell)), (0, 1, 0));
+    // A click on a part: chosen, by its place. The widget stays as it is: the program shows where one is now.
+    check_eq!(form.pointer(comb + 4, 20, true), Some(Event::Chosen(crumbs, 1)));
+    form.pointer(comb + 4, 20, false);
+    check_eq!(form.pointer(hive + 4, 20, true), Some(Event::Chosen(crumbs, 0)));
+    form.pointer(hive + 4, 20, false);
+    check_eq!(form.widget(crumbs).map(|w| w.items.len()), Some(3));
+    // Where one is, a mark, the room after the last: nothing; and no line under the last.
+    for x in [cell + 4, mark + g, cell + 5 * g, 280] {
+        check_eq!(form.pointer(x, 20, true), None);
+        form.pointer(x, 20, false);
+    }
+    form.pointer(cell + 4, 20, false);
+    check_eq!(under(&mut form, cell), 0);
+    // Tab passes it by. Switched off: nothing.
+    form.pointer(280, 55, false);
+    form.key(Key::Tab);
+    check_eq!(form.focus(), None);
+    form.set_enabled(crumbs, false);
+    check_eq!(form.pointer(hive + 4, 20, true), None);
+    form.pointer(hive + 4, 20, false);
+    form.set_enabled(crumbs, true);
+    // Too long for its room: the first parts are left out, the last ones stay.
+    form.set_items(crumbs, items(&["A very long name", "Another one", "Yet another", "End"]));
+    // 16 + 3 + 11 + 3 + 11 + 3 + 3 letters do not fit in 280 pixels; without the first they do.
+    check_eq!(colors(&mut form, 10, 11 * g), vec![LIGHT.accent]);
+    check_eq!(form.pointer(10 + 4, 20, true), Some(Event::Chosen(crumbs, 1)));
+    form.pointer(10 + 4, 20, false);
+    // One part: where one is, nothing to click. None, or no room: no trouble.
+    form.set_items(crumbs, items(&["Alone"]));
+    check_eq!((colors(&mut form, 10, 5 * g), form.pointer(14, 20, true)), (vec![LIGHT.text], None));
+    form.pointer(14, 20, false);
+    form.set_items(crumbs, Vec::new());
+    check_eq!(form.pointer(14, 20, true), None);
+    form.pointer(14, 20, false);
+    let small = form.add(Rect::new(0, 40, 5, 3), "", Kind::Crumbs);
+    form.set_items(small, items(&["Much", "too", "long"]));
+    form.draw(&canvas);
+    // For apps: kind 31, its text a part in each line; a click is event 6 with the part's place.
+    let mut ui = AppUi::new();
+    let path = ui.add(31, [0, 0, 200, 20], "a\nb\nc", 0, 0).ok_or("no crumbs")?;
+    check_eq!(ui.form.widget(path).map(|w| (w.kind, w.items.len())), Some((Kind::Crumbs, 3)));
+    check!(ui.set_text(path, "a\nb"));
+    check_eq!(ui.form.widget(path).map(|w| w.items.clone()), Some(items(&["a", "b"])));
+    check_eq!((AppUi::code(Event::Chosen(path, 1)) >> 48, AppUi::code(Event::Chosen(path, 1)) & 0xFFFF), (6, 1));
+    // The gallery's: a click on a part and the ones after it go; "Reset" brings them back.
+    let mut gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.crumbs).map(|w| w.items.len()), Some(4));
+    gallery.event(Event::Chosen(gallery.crumbs, 1));
+    check_eq!(gallery.form.widget(gallery.crumbs).map(|w| w.items.clone()), Some(items(&["Hive", "Comb"])));
+    check!(gallery.form.noticed().is_some_and(|words| words.contains("Comb")));
+    gallery.event(Event::Answered(1));
+    check_eq!(gallery.form.widget(gallery.crumbs).map(|w| w.items.len()), Some(4));
     Ok(())
 }
 

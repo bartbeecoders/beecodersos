@@ -12,6 +12,9 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use crate::symbols::{self, Symbol};
 
+/// The parts of the crumbs on the first page.
+const WAY: [&str; 4] = ["Hive", "Comb", "Cell", "Honey"];
+
 pub struct Gallery {
     pub form: Form,
     pub clicks: u32,
@@ -21,6 +24,7 @@ pub struct Gallery {
     pub levels: usize,
     pub busy: usize,
     pub trend: usize,
+    pub crumbs: usize,
     pub stars: usize,
     pub favorite: usize,
     pub secret: usize,
@@ -87,11 +91,15 @@ impl Gallery {
         form.set_tip(levels, "Segments: the level, in three steps");
         let busy = form.add(Rect::new(448, 194, 24, 24), "", Kind::Busy);
         let waiting = form.add(Rect::new(484, 194, 132, 24), "Busy as a bee", Kind::Label);
+        // The way to where one is: a click on a part goes back to it.
+        let crumbs = form.add(Rect::new(24, 332, 400, 20), "", Kind::Crumbs);
+        form.set_items(crumbs, WAY.iter().map(|part| String::from(*part)).collect());
+        form.set_tip(crumbs, "Crumbs: a click goes back");
         // How the level went: a line that grows with every change of the slider.
         let trend = form.add(Rect::new(448, 230, 168, 40), "", Kind::Trend);
         form.set_items(trend, alloc::vec![String::from("50")]);
         let accent = form.add_select(Rect::new(448, 92, 168, 32), &ACCENTS.map(|(name, ..)| name));
-        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, levels, busy, waiting, trend, accent]);
+        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, levels, busy, waiting, trend, crumbs, accent]);
 
         // The second: a line typed in the field goes into the list.
         let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);
@@ -164,7 +172,7 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, trend, stars, favorite, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
+        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, trend, crumbs, stars, favorite, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
         gallery.show_comb();
         gallery.show_jars();
         gallery.show_page(0);
@@ -234,6 +242,10 @@ impl Gallery {
                 self.show_clicks();
             }
             Event::Chosen(id, step) if id == self.levels => self.show_level([10, 50, 100][step.min(2)]),
+            Event::Chosen(id, part) if id == self.crumbs => {
+                self.form.set_items(self.crumbs, WAY.iter().take(part + 1).map(|part| String::from(*part)).collect());
+                self.form.notice(&format!("Back to: {}", WAY.get(part).copied().unwrap_or("")));
+            }
             Event::Clicked(id) if id == self.about => self.form.notice("Every pixel here is drawn by the kernel"),
             // Reset asks first; the last button of the question is "Reset".
             Event::Clicked(id) if id == self.reset => {
@@ -245,6 +257,7 @@ impl Gallery {
                 self.show_level(50);
                 self.form.set_items(self.trend, alloc::vec![String::from("50")]);
                 self.form.set_value(self.levels, 1);
+                self.form.set_items(self.crumbs, WAY.iter().map(|part| String::from(*part)).collect());
                 self.form.set_items(self.list, PARTS.iter().map(|part| String::from(*part)).collect());
                 self.form.set_text(self.field, "");
                 self.form.set_text(self.secret, "");

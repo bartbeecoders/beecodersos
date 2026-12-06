@@ -51,6 +51,11 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! Crumbs (`Kind::Crumbs`) show the way to where one is, part after part
+//! (Hive > Comb > Cell): a click on a part before the last goes back to
+//! it (`Chosen`, with the part's place). The program then gives it the
+//! parts that are left. For the folders of a path, the steps of a task.
+//!
 //! A trend (`Kind::Trend`) draws numbers as one line from left to right,
 //! from the least at the bottom to the most at the top: how something
 //! went, at a glance. A chart shows them as bars with names.
@@ -387,6 +392,9 @@ pub enum Kind {
     /// The widget's `text` in as many rows as it needs and its place has:
     /// a row ends after the last word that fits, and at a new line.
     Paragraph,
+    /// The widget's `items` as the way to where one is, the last: a click
+    /// on one before it goes back there. For the mouse only.
+    Crumbs,
     /// The widget's `items`, a whole number each, as a line from left to
     /// right. Nothing to click.
     Trend,
@@ -495,7 +503,7 @@ impl Widget {
 
     /// Can it get the keys (Tab stops at it)?
     fn takes_keys(&self) -> bool {
-        self.active() && self.kind != Kind::Picture
+        self.active() && !matches!(self.kind, Kind::Picture | Kind::Crumbs)
     }
 
     /// Where a picture's pixels are shown: as large as fits, in the middle.
@@ -904,6 +912,7 @@ impl Form {
                 Kind::Select { .. } => Kind::Select { chosen: 0 },
                 Kind::Chart => Kind::Chart,
                 Kind::Trend => Kind::Trend,
+                Kind::Crumbs => Kind::Crumbs,
                 _ => return,
             };
             widget.items = items;
@@ -1218,6 +1227,28 @@ impl Form {
             return None;
         }
         Self::tab_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)
+    }
+
+    /// Where each crumb is: as wide as its letters, with room for a mark of
+    /// three letters between two. When they do not all fit, the first ones
+    /// are left out (those have no width).
+    fn crumb_rects(w: &Widget) -> Vec<Rect> {
+        let wide = |from: usize| w.items[from..].iter().map(|part| part.chars().count() + 3).sum::<usize>().saturating_sub(3) * GLYPH_WIDTH;
+        let from = (0..w.items.len()).find(|from| wide(*from) <= w.rect.width).unwrap_or(w.items.len());
+        let mut x = w.rect.x;
+        w.items.iter().enumerate().map(|(part, name)| {
+            let width = if part < from { 0 } else { name.chars().count() * GLYPH_WIDTH };
+            let place = Rect::new(x, w.rect.y, width, w.rect.height);
+            if part >= from {
+                x += width + 3 * GLYPH_WIDTH;
+            }
+            place
+        }).collect()
+    }
+
+    /// The crumb to go back to at this place, if any (the last is where one is).
+    fn crumb_at(w: &Widget, x: usize) -> Option<usize> {
+        Self::crumb_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width).filter(|part| part + 1 < w.items.len())
     }
 
     /// Where each segment is: the frame in equal parts.
@@ -1575,6 +1606,7 @@ impl Form {
                 let segment = Self::segment_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)?;
                 self.choose_tab(id, segment)
             }
+            Kind::Crumbs if first => Self::crumb_at(w, x).map(|part| Event::Chosen(id, part)),
             Kind::Swatches { .. } if first => {
                 let swatch = Self::swatch_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)?;
                 self.choose_swatch(id, swatch)
@@ -1699,7 +1731,7 @@ impl Form {
         self.hover = at.filter(|id| self.pressed.is_none_or(|p| p == *id));
         self.hover_row = self.hover.filter(|_| !self.scrolling).and_then(|id| {
             let w = &self.widgets[id];
-            let place = if matches!(w.kind, Kind::Tabs { .. } | Kind::Menus { .. }) { Self::tab_at(w, x) } else { (!Self::on_list_bar(w, x)).then(|| Self::list_row(w, y)).flatten() };
+            let place = if matches!(w.kind, Kind::Tabs { .. } | Kind::Menus { .. }) { Self::tab_at(w, x) } else if w.kind == Kind::Crumbs { Self::crumb_at(w, x) } else { (!Self::on_list_bar(w, x)).then(|| Self::list_row(w, y)).flatten() };
             place.map(|place| (id, place))
         });
         self.dirty |= event.is_some() || before != (self.hover, self.pressed, self.focus, self.hover_row);
@@ -1954,6 +1986,20 @@ impl Form {
                         text_in(canvas, inside, &w.items[segment], t.surface, tone(t.accent), Align::Center, 1);
                     } else {
                         text_in(canvas, inside, &w.items[segment], tone(t.text), tone(t.control), Align::Center, 1);
+                    }
+                }
+            }
+            Kind::Crumbs => {
+                let last = w.items.len().saturating_sub(1);
+                for (part, place) in Self::crumb_rects(w).into_iter().enumerate().filter(|(_, place)| place.width > 0) {
+                    // Where one is: plain. The others are links, with a line under the one the pointer is on.
+                    let color = tone(if part == last { t.text } else { t.accent });
+                    text_in(canvas, place, &w.items[part], color, t.surface, Align::Left, 1);
+                    if self.hover_row == Some((id, part)) && w.enabled {
+                        canvas.fill_rect(Rect::new(place.x, (middle(GLYPH_HEIGHT) + GLYPH_HEIGHT).min(r.y + r.height.saturating_sub(1)), place.width, 1), color);
+                    }
+                    if part < last {
+                        text_in(canvas, Rect::new(place.x + place.width, place.y, 3 * GLYPH_WIDTH, place.height), ">", tone(t.muted), t.surface, Align::Center, 1);
                     }
                 }
             }

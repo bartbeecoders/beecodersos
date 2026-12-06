@@ -432,6 +432,18 @@ pub mod ui {
         add(10, (x, y, w, h), &names.join("\n"), 0, 0)
     }
 
+    /// The way to where one is, part after part (Hive > Comb > Cell). A
+    /// click on a part before the last: `Event::Chosen` with its place;
+    /// `set_crumbs` then shows the parts that are left.
+    pub fn crumbs(x: u32, y: u32, w: u32, h: u32, parts: &[&str]) -> Id {
+        add(31, (x, y, w, h), &parts.join("\n"), 0, 0)
+    }
+
+    /// Other parts for crumbs.
+    pub fn set_crumbs(crumbs: Id, parts: &[&str]) {
+        set_text(crumbs, &parts.join("\n"));
+    }
+
     /// A few choices side by side in one frame, all in sight, one of them
     /// chosen: `Event::Chosen`, `value` tells which.
     pub fn segments(x: u32, y: u32, w: u32, h: u32, choices: &[&str], chosen: usize) -> Id {
