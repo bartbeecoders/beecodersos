@@ -87,6 +87,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: words that are pale, in the accent color or red", ui_ink),
     ("widgets: a trend, numbers as a line", ui_trend),
     ("widgets: crumbs, the way back", ui_crumbs),
+    ("widgets: an avatar, a disc with letters", ui_avatar),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2095,7 +2096,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(32, at, "", 0, 0), None);
+    check_eq!(ui.add(33, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3931,6 +3932,68 @@ fn ui_crumbs() -> TestResult {
     check!(gallery.form.noticed().is_some_and(|words| words.contains("Comb")));
     gallery.event(Event::Answered(1));
     check_eq!(gallery.form.widget(gallery.crumbs).map(|w| w.items.len()), Some(4));
+    Ok(())
+}
+
+fn ui_avatar() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{avatar_color, initials, Form, Kind, AVATAR_COLORS, DARK, LIGHT};
+    // The letters: the first of the first word and of the last, as capitals; one word, one letter.
+    check_eq!((initials("Maya Bee").as_str(), initials("willy").as_str(), initials("  anna  maria   de wit ").as_str()), ("MB", "W", "AW"));
+    check_eq!((initials("").as_str(), initials("   ").as_str(), initials("émile zola").as_str(), initials("42 bees").as_str()), ("", "", "ÉZ", "4B"));
+    // The color: one of the list, the same for the same name, not the same for all.
+    check!(AVATAR_COLORS.contains(&avatar_color("Maya Bee")) && avatar_color("Maya Bee") == avatar_color("Maya Bee"));
+    let names = ["Maya Bee", "Willy", "Flip", "Cassandra", "Thekla", "Kurt", "Max", "Alexander"];
+    check!(names.iter().any(|name| avatar_color(name) != avatar_color(names[0])));
+    check!(AVATAR_COLORS.contains(&avatar_color("")));
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    // In a place of 60 x 40 the disc is 40 across, in the middle: from 20 to 60.
+    let avatar = form.add(Rect::new(10, 10, 60, 40), "Maya Bee", Kind::Avatar);
+    form.draw(&canvas);
+    let color = avatar_color("Maya Bee");
+    // Round: the color at the middle of each side, the window's own in the corners and beside the disc.
+    check_eq!((canvas.pixel(21, 30), canvas.pixel(58, 30), canvas.pixel(40, 11), canvas.pixel(40, 48)), (color, color, color, color));
+    check_eq!((canvas.pixel(21, 11), canvas.pixel(58, 48), canvas.pixel(12, 30), canvas.pixel(66, 30)), (LIGHT.surface, LIGHT.surface, LIGHT.surface, LIGHT.surface));
+    // The letters are white, in the middle; the same in the dark theme (the disc has its own color).
+    let white = |from: usize, to: usize| (22..38).flat_map(|y| (from..to).map(move |x| (x, y))).filter(|(x, y)| canvas.pixel(*x, *y) == 0xFFFFFF).count();
+    check!(white(32, 40) > 8 && white(40, 48) > 8 && white(20, 30) == 0 && white(50, 60) == 0);
+    form.set_theme(DARK);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(21, 30), canvas.pixel(12, 30)), (color, DARK.surface));
+    check!(white(32, 40) > 8);
+    form.set_theme(LIGHT);
+    // Another name: other letters, and its own color.
+    form.take_dirty();
+    form.set_text(avatar, "Willy");
+    check!(form.take_dirty());
+    canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(21, 30), avatar_color("Willy"));
+    check!(white(36, 44) > 8 && white(22, 34) == 0);
+    // Nothing to click, Tab passes it by. No name: a disc without letters. No room: no trouble.
+    let pressed = form.pointer(40, 30, true);
+    check_eq!((pressed, form.pointer(40, 30, false), form.focus()), (None, None, None));
+    form.set_text(avatar, "");
+    canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(40, 30), white(20, 60)), (avatar_color(""), 0));
+    form.add(Rect::new(100, 10, 6, 6), "Tiny One", Kind::Avatar);
+    form.add(Rect::new(0, 0, 0, 0), "None", Kind::Avatar);
+    form.draw(&canvas);
+    // For apps: kind 32, its text the name.
+    let mut ui = AppUi::new();
+    let who = ui.add(32, [0, 0, 32, 32], "Flip", 0, 0).ok_or("no avatar")?;
+    check_eq!((ui.form.widget(who).map(|w| w.kind), ui.text(who).as_str()), (Some(Kind::Avatar), "Flip"));
+    check!(ui.set_text(who, "Kurt") && ui.text(who) == "Kurt");
+    // The gallery has three.
+    let gallery = Gallery::new();
+    check_eq!((0..200).filter_map(|id| gallery.form.widget(id)).filter(|w| w.kind == Kind::Avatar).count(), 3);
     Ok(())
 }
 

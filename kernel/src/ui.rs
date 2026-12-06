@@ -51,6 +51,9 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! An avatar (`Kind::Avatar`) stands for somebody: a disc with the first
+//! letters of their name, in a color that goes with the name.
+//!
 //! Crumbs (`Kind::Crumbs`) show the way to where one is, part after part
 //! (Hive > Comb > Cell): a click on a part before the last goes back to
 //! it (`Chosen`, with the part's place). The program then gives it the
@@ -215,6 +218,25 @@ pub fn corner_cover(radius: usize, x: usize, y: usize) -> u32 {
         }
     }
     inside
+}
+
+/// The colors of avatars: each dark enough for white letters, in the
+/// light theme and the dark one.
+pub const AVATAR_COLORS: [u32; 6] = [0x3A6EA5, 0x2E8B57, 0xB5651D, 0x8E44AD, 0xC0392B, 0x16808A];
+
+/// The letters of an avatar: the first of the name's first word and of
+/// its last, as capitals (one word: one letter).
+pub fn initials(name: &str) -> String {
+    let first = |word: Option<&str>| word.and_then(|word| word.chars().next()).into_iter().flat_map(char::to_uppercase).take(1);
+    let mut words = name.split_whitespace();
+    let (start, end) = (words.next(), words.next_back());
+    first(start).chain(first(end)).collect()
+}
+
+/// The color of an avatar: always the same for the same name.
+pub fn avatar_color(name: &str) -> u32 {
+    let sum = name.bytes().fold(0u32, |sum, byte| sum.wrapping_mul(31).wrapping_add(byte as u32));
+    AVATAR_COLORS[sum as usize % AVATAR_COLORS.len()]
 }
 
 /// A filled rectangle with rounded corners. The pixels on the curve are
@@ -392,6 +414,9 @@ pub enum Kind {
     /// The widget's `text` in as many rows as it needs and its place has:
     /// a row ends after the last word that fits, and at a new line.
     Paragraph,
+    /// A disc with the first letters of the widget's text, a name.
+    /// Nothing to click.
+    Avatar,
     /// The widget's `items` as the way to where one is, the last: a click
     /// on one before it goes back there. For the mouse only.
     Crumbs,
@@ -498,7 +523,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend | Kind::Avatar)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -2057,6 +2082,20 @@ impl Form {
                         let place = Rect::new((cx + dx * reach / 10) as usize, (cy + dy * reach / 10) as usize, dot, dot);
                         round_rect(canvas, place, dot / 2, mix(t.surface, tone(t.accent), FADE[(lit + 8 - i) % 8]), t.surface);
                     }
+                }
+            }
+            Kind::Avatar => {
+                // A disc as large as fits, in the middle; its letters when there is room for them.
+                let across = r.width.min(r.height);
+                if across < 8 {
+                    return;
+                }
+                let disc = Rect::new(r.x + (r.width - across) / 2, r.y + (r.height - across) / 2, across, across);
+                let color = tone(avatar_color(&w.text));
+                round_rect(canvas, disc, across / 2, color, t.surface);
+                let letters = initials(&w.text);
+                if letters.chars().count() * GLYPH_WIDTH + 4 <= across && GLYPH_HEIGHT <= across {
+                    text_in(canvas, disc, &letters, 0xFFFFFF, color, Align::Center, 1);
                 }
             }
             Kind::Badge => {

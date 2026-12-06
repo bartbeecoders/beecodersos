@@ -2067,7 +2067,10 @@ desktop.
   kind 31, `ui::crumbs`, `ui::set_crumbs`) show the way to where one
   is (Hive > Comb > Cell): a click on a part before the last goes back
   to it (`Chosen` with its place), and a path too long for its room
-  loses its first parts (`desktop-widgets-crumbs.scn`). A badge (`Kind::Badge`) is a number or a
+  loses its first parts (`desktop-widgets-crumbs.scn`). An avatar
+  (`Kind::Avatar`; for apps kind 32, `ui::avatar`) stands for somebody:
+  a disc with the first letters of their name ("Maya Bee": MB) in a
+  color that goes with the name. A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

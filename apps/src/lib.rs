@@ -300,6 +300,13 @@ pub mod ui {
         add(2, (x, y, w, h), text, 0, 0)
     }
 
+    /// Somebody: a disc with the first letters of their name ("Maya Bee":
+    /// MB), in a color that goes with the name. `set_text` gives it
+    /// another name.
+    pub fn avatar(x: u32, y: u32, w: u32, h: u32, name: &str) -> Id {
+        add(32, (x, y, w, h), name, 0, 0)
+    }
+
     /// A number or a word in a small pill in the accent color, as wide as
     /// it needs: how many there are, "New". `set_text` changes it; with ""
     /// it does not show.

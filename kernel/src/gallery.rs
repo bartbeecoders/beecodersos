@@ -95,11 +95,18 @@ impl Gallery {
         let crumbs = form.add(Rect::new(24, 332, 400, 20), "", Kind::Crumbs);
         form.set_items(crumbs, WAY.iter().map(|part| String::from(*part)).collect());
         form.set_tip(crumbs, "Crumbs: a click goes back");
+        // Three of the hive, each a disc with their letters.
+        let bees = ["Maya Bee", "Willy", "Flip Hopper"].iter().enumerate().map(|(place, name)| {
+            let bee = form.add(Rect::new(448 + place * 40, 326, 32, 32), name, Kind::Avatar);
+            form.set_tip(bee, name);
+            bee
+        }).collect::<Vec<_>>();
         // How the level went: a line that grows with every change of the slider.
         let trend = form.add(Rect::new(448, 230, 168, 40), "", Kind::Trend);
         form.set_items(trend, alloc::vec![String::from("50")]);
         let accent = form.add_select(Rect::new(448, 92, 168, 32), &ACCENTS.map(|(name, ..)| name));
         pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, levels, busy, waiting, trend, crumbs, accent]);
+        pages[0].extend(bees);
 
         // The second: a line typed in the field goes into the list.
         let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);

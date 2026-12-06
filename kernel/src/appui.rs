@@ -14,6 +14,7 @@
 //!          for each, a the chosen one; event 6),
 //!          26 busy sign (a ring of dots with a light going round),
 //!          30 trend (a line; text: a whole number in each line),
+//!          32 avatar (a disc with the first letters of its text, a name),
 //!          31 crumbs (the way to where one is; text: a part in each
 //!          line; a click on a part before the last is event 6),
 //!          29 toggle (a button that stays down: a is on; event 2),
@@ -137,6 +138,7 @@ impl AppUi {
             23 => self.form.add(rect, &name, Kind::Link),
             26 => self.form.add(rect, "", Kind::Busy),
             24 => self.form.add(rect, &name, Kind::Badge),
+            32 => self.form.add(rect, &name, Kind::Avatar),
             22 => {
                 let id = self.form.add(rect, "", Kind::Chart);
                 self.form.set_items(id, rows(text));
