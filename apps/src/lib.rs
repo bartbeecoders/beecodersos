@@ -291,6 +291,12 @@ pub mod ui {
         add(24, (x, y, w, h), text, 0, 0)
     }
 
+    /// Words to read that go on in the next row by themselves, in whatever
+    /// width the place has (a label is one line); "\n" starts a new row.
+    pub fn paragraph(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(27, (x, y, w, h), text, 0, 0)
+    }
+
     /// A ring of dots with a light going round: something is going on,
     /// wait. It turns by itself while the app waits in `event`; show it
     /// with `set_visible` only for as long as there is something to wait for.

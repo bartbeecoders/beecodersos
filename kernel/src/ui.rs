@@ -51,6 +51,9 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A paragraph (`Kind::Paragraph`) is words to read that go on in the next
+//! row by themselves, in whatever width it has; a label is one line.
+//!
 //! A label or a heading stands at the left of its place, or in the middle
 //! or at the right of it (`set_align`): a number above a column, a title
 //! over a picture.
@@ -330,6 +333,9 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// The widget's `text` in as many rows as it needs and its place has:
+    /// a row ends after the last word that fits, and at a new line.
+    Paragraph,
     /// A ring of dots with a light going round: wait. Nothing to click.
     Busy,
     /// The widget's `items` side by side in one frame, each as wide as
@@ -426,7 +432,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -1834,6 +1840,16 @@ impl Form {
                         text_in(canvas, inside, &w.items[segment], t.surface, tone(t.accent), Align::Center, 1);
                     } else {
                         text_in(canvas, inside, &w.items[segment], tone(t.text), tone(t.control), Align::Center, 1);
+                    }
+                }
+            }
+            Kind::Paragraph => {
+                let chars: Vec<char> = w.text.chars().collect();
+                let (columns, shown) = (r.width / GLYPH_WIDTH, r.height / AREA_ROW);
+                if columns > 0 {
+                    for (line, (start, count)) in Self::area_rows(&chars, columns).iter().enumerate().take(shown) {
+                        let row: String = chars[*start..start + count].iter().filter(|c| **c != '\n').collect();
+                        text_in(canvas, Rect::new(r.x, r.y + line * AREA_ROW, r.width, AREA_ROW), &row, tone(t.text), t.surface, Align::Left, 1);
                     }
                 }
             }

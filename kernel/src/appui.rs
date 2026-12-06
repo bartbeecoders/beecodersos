@@ -13,6 +13,7 @@
 //!          25 segments (choices side by side, one chosen: text a line
 //!          for each, a the chosen one; event 6),
 //!          26 busy sign (a ring of dots with a light going round),
+//!          27 paragraph (words to read, in as many rows as they need),
 //!          23 link (words to click: event 1), 24 badge (a number or a
 //!          word in a pill; no text: nothing),
 //!          22 chart (bars; text: a line for each, its name, a tab, a
@@ -155,6 +156,7 @@ impl AppUi {
                 self.form.add_picture(rect)
             }
             14 => self.form.add(rect, &long(text), Kind::Area { cursor: 0, top: 0 }),
+            27 => self.form.add(rect, &long(text), Kind::Paragraph),
             18 => {
                 // The first line: the columns (8 at most), each "Name:width".
                 let (head, body) = text.split_once('\n').unwrap_or((text, ""));
@@ -265,7 +267,7 @@ impl AppUi {
             Some(Kind::List { .. }) if self.form.widget(id).is_some_and(|w| !w.columns.is_empty()) => self.form.set_items(id, rows(text)),
             Some(Kind::Chart) => self.form.set_items(id, rows(text)),
             Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. }) => self.form.set_items(id, lines(text)),
-            Some(Kind::Area { .. }) => self.form.set_text(id, &long(text)),
+            Some(Kind::Area { .. } | Kind::Paragraph) => self.form.set_text(id, &long(text)),
             Some(Kind::Menus { .. }) => self.form.set_menus(id, menus(text)),
             Some(_) => self.form.set_text(id, &short(text)),
             None => return false,

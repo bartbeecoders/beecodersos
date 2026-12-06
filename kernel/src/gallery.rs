@@ -109,6 +109,8 @@ impl Gallery {
             form.set_icon(button, Some(symbol));
             pages[2].push(button);
         }
+        // Under them a paragraph: words that go on in the next row by themselves.
+        pages[2].push(form.add(Rect::new(24, 316, 592, 36), "A button can have a symbol before its name, or be a symbol alone. This paragraph goes on in the next row by itself.", Kind::Paragraph));
 
         // The fourth: a menu bar, radio buttons, and a picture they change.
         let menus = form.add_menus(Rect::new(24, 92, 592, 30), &[("Hive", &["Open", "Close", "-", "Count the bees"]), ("Honey", &["Taste", "Sell"]), ("Help", &["About"])]);

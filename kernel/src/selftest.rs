@@ -79,6 +79,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a hint in a field while it is empty", ui_hint),
     ("widgets: a busy sign, a light going round", ui_busy),
     ("widgets: a label at the left, in the middle or at the right", ui_align),
+    ("widgets: a paragraph goes on in the next row", ui_paragraph),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2087,7 +2088,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(27, at, "", 0, 0), None);
+    check_eq!(ui.add(28, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3395,6 +3396,63 @@ fn ui_align() -> TestResult {
     check_eq!((ui.form.widget(words).map(|w| w.align), ui.form.widget(title).map(|w| w.align)), (Some(Align::Right), Some(Align::Center)));
     check!(ui.set(words, 8, 0) && ui.form.widget(words).is_some_and(|w| w.align == Align::Left));
     check!(!ui.set(words, 8, 3) && !ui.set(press, 8, 1) && !ui.set(99, 8, 1));
+    Ok(())
+}
+
+fn ui_paragraph() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Form, Kind, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let picture = |form: &mut Form| {
+        canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+        form.draw(&canvas);
+        (0..100).flat_map(|y| (0..200).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).collect::<Vec<u32>>()
+    };
+    // A paragraph of this text in a place of this size looks like these labels, one under the other in rows of 18.
+    let same = |text: &str, width: usize, height: usize, rows: &[&str]| {
+        let mut paragraph = Form::new(LIGHT);
+        paragraph.set_design(200, 100);
+        paragraph.add(Rect::new(10, 10, width, height), text, Kind::Paragraph);
+        let mut labels = Form::new(LIGHT);
+        labels.set_design(200, 100);
+        for (i, row) in rows.iter().enumerate() {
+            labels.add(Rect::new(10, 10 + i * 18, width, 18), row, Kind::Label);
+        }
+        picture(&mut paragraph) == picture(&mut labels)
+    };
+    // Ten letters wide: a row ends after the last word that fits.
+    check!(same("one two three four five", 80, 54, &["one two", "three", "four five"]));
+    check!(!same("one two three four five", 80, 54, &["one two th", "ree four f", "ive"]));
+    // Wider, fewer rows; a new line starts one; an empty line is an empty row.
+    check!(same("one two three four five", 160, 54, &["one two three four", "five"]));
+    check!(same("one\ntwo\n\nfour", 80, 80, &["one", "two", "", "four"]));
+    // A word longer than a row is cut. Rows that have no room are left out.
+    check!(same("abcdefghijklmno", 80, 54, &["abcdefghij", "klmno"]));
+    check!(same("one two three four five", 80, 36, &["one two", "three"]));
+    check!(same("one two three four five", 80, 17, &[]));
+    // Nothing, or no room: no trouble.
+    check!(same("", 80, 54, &[]));
+    check!(same("words", 7, 54, &[]));
+    check!(same("words", 0, 0, &[]));
+    // Nothing to click, Tab passes it by; other text is something to draw.
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let words = form.add(Rect::new(10, 10, 80, 54), "one two", Kind::Paragraph);
+    let pressed = form.pointer(20, 20, true);
+    check_eq!((pressed, form.pointer(20, 20, false), form.focus()), (None, None, None));
+    form.take_dirty();
+    form.set_text(words, "three");
+    check!(form.take_dirty());
+    // For apps: kind 27; its text may be long and have new lines.
+    let mut ui = AppUi::new();
+    let long: String = core::iter::repeat_n("word ", 100).collect();
+    let about = ui.add(27, [0, 0, 300, 200], &long, 0, 0).ok_or("no paragraph")?;
+    check_eq!(ui.form.widget(about).map(|w| (w.kind, w.text.len())), Some((Kind::Paragraph, 500)));
+    check!(ui.set_text(about, "one\ntwo"));
+    check_eq!(ui.text(about).as_str(), "one\ntwo");
     Ok(())
 }
 
