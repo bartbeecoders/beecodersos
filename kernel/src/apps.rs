@@ -22,6 +22,7 @@
 //!   bee.ui_get(widget)                              its value
 //!   bee.ui_text(widget, text, len)                  other text (a list: other lines)
 //!   bee.ui_read(widget, buffer, size)               its text (a list: the chosen line): how long
+//!   bee.ui_hint(widget, text, len)                  pale words in a field while it is empty
 //!   bee.ui_notice(text, len)                        a few words in a corner of the window, for a moment
 //!   bee.ui_tip(widget, text, len)                   a few words shown when the pointer rests on it
 //!   bee.ui_picture(widget, pixels, width, height)   the pixels a picture widget shows
@@ -265,6 +266,10 @@ impl Os<'_> {
                 let tip = text(memory, arg(1), arg(2))?;
                 if self.ui.set_tip(id, &tip) { Some(0) } else { NO }
             }
+            "ui_hint" => {
+                let hint = text(memory, arg(1), arg(2))?;
+                if self.ui.set_hint(id, &hint) { Some(0) } else { NO }
+            }
             "ui_picture" => {
                 let (width, height) = (arg(2) as u32 as usize, arg(3) as u32 as usize);
                 if width > crate::appui::MAX_PICTURE || height > crate::appui::MAX_PICTURE {
@@ -479,7 +484,7 @@ pub fn check(name: &str, file: &[u8]) -> Result<(), String> {
 }
 
 /// What an app may import from "bee".
-const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove", "show", "key", "ui_add", "ui_set", "ui_get", "ui_text", "ui_read", "ui_tip", "ui_notice", "ui_picture", "ui_ask", "ui_event"];
+const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove", "show", "key", "ui_add", "ui_set", "ui_get", "ui_text", "ui_read", "ui_tip", "ui_hint", "ui_notice", "ui_picture", "ui_ask", "ui_event"];
 
 /// Does this app draw (so: does it run in a window of its own)?
 pub fn wants_window(file: &[u8]) -> bool {

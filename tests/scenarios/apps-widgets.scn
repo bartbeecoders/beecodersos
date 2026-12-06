@@ -14,6 +14,8 @@ $ sleep 1
 @screenshot 1920x1080 pixels 43,67=f4f6fa 545,122=3a6ea5 300,177=ffffff
 # No badge beside the heading yet (it would be at 154.., 80..100).
 @screenshot 1920x1080 pixels 157,90=f4f6fa
+# In the empty field a hint, pale: the upright of its first letter, "W".
+@screenshot 1920x1080 pixels 70,130=b1b8c2 70,134=b1b8c2 72,130=ffffff
 # A click in the field, a task typed, Enter: it is the list's first line, chosen.
 @mouse -760 -406
 @button left down

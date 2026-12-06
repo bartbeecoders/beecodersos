@@ -242,6 +242,14 @@ impl AppUi {
         }
     }
 
+    /// The hint of a field; false: not a field.
+    pub fn set_hint(&mut self, id: usize, hint: &str) -> bool {
+        matches!(self.form.widget(id).map(|w| w.kind), Some(Kind::Field { .. })) && {
+            self.form.set_hint(id, hint);
+            true
+        }
+    }
+
     /// Other text for a widget; for a list, tabs or a select: other lines.
     pub fn set_text(&mut self, id: usize, text: &str) -> bool {
         match self.form.widget(id).map(|w| w.kind) {

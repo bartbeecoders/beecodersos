@@ -47,6 +47,7 @@ mod sys {
         pub fn ui_read(widget: u32, buffer: *mut u8, size: usize) -> i32;
         pub fn ui_notice(text: *const u8, len: usize) -> i32;
         pub fn ui_tip(widget: u32, text: *const u8, len: usize) -> i32;
+        pub fn ui_hint(widget: u32, text: *const u8, len: usize) -> i32;
         pub fn ui_picture(widget: u32, pixels: *const u32, width: usize, height: usize) -> i32;
         pub fn ui_ask(title: *const u8, title_len: usize, text: *const u8, text_len: usize, buttons: *const u8, buttons_len: usize) -> i32;
         pub fn ui_event(wait_ms: u32) -> i64;
@@ -490,6 +491,12 @@ pub mod ui {
     /// click (60 characters at most), shown when the pointer rests on it.
     pub fn tip(widget: Id, text: &str) {
         unsafe { sys::ui_tip(widget.0, text.as_ptr(), text.len()) };
+    }
+
+    /// Pale words in a field for as long as it is empty, that say what to
+    /// type there (60 characters at most).
+    pub fn hint(field: Id, text: &str) {
+        unsafe { sys::ui_hint(field.0, text.as_ptr(), text.len()) };
     }
 
     pub fn set_text(widget: Id, text: &str) {

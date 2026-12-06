@@ -76,6 +76,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a badge, a number in a pill", ui_badge),
     ("widgets: segments, choices side by side", ui_segments),
     ("widgets: a secret field shows stars", ui_secret),
+    ("widgets: a hint in a field while it is empty", ui_hint),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -3210,6 +3211,67 @@ fn ui_secret() -> TestResult {
     // The gallery has one.
     let gallery = Gallery::new();
     check!(gallery.form.widget(gallery.secret).is_some_and(|w| w.secret));
+    Ok(())
+}
+
+fn ui_hint() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_TIP};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let field = form.add(Rect::new(10, 10, 180, 32), "", Kind::Field { cursor: 0 });
+    // How many pixels inside the field have the color of text, and how many any other than the field's own.
+    let look = |form: &mut Form| {
+        form.draw(&canvas);
+        let inside = (14..38).flat_map(|y| (16..184).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y));
+        (inside.clone().filter(|color| *color == LIGHT.text).count(), inside.filter(|color| *color != LIGHT.control).count())
+    };
+    check_eq!(look(&mut form), (0, 0));
+    // A hint: something in the empty field, and not in the color of what is typed.
+    form.take_dirty();
+    form.set_hint(field, "Name");
+    check!(form.take_dirty());
+    let (dark, hinted) = look(&mut form);
+    check!(dark == 0 && hinted > 0);
+    // With the keys in the field it stays (beside the cursor) until something is typed.
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    check!(look(&mut form).0 == 0 && look(&mut form).1 > hinted);
+    check_eq!(form.key(Key::Char('N')), Some(Event::Edited(field)));
+    let (dark, _) = look(&mut form);
+    check!(dark > 0);
+    // What was typed is the text; the hint never is. Emptied again: the hint again.
+    check_eq!(form.widget(field).map(|w| (w.text.as_str(), w.hint.as_str())), Some(("N", "Name")));
+    form.key(Key::Backspace);
+    check_eq!(look(&mut form).0, 0);
+    // In a secret field the hint is words, not stars.
+    form.key(Key::Tab);
+    let plain = look(&mut form);
+    form.set_secret(field, true);
+    check_eq!(look(&mut form), plain);
+    // 60 characters at most, no control characters; longer than the field: no trouble. Only a field has one.
+    let long: String = core::iter::repeat_n('x', MAX_TIP + 30).collect();
+    form.set_hint(field, &long);
+    check_eq!(form.widget(field).map(|w| w.hint.len()), Some(MAX_TIP));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(195, 26), canvas.pixel(5, 26)), (LIGHT.surface, LIGHT.surface));
+    form.set_hint(field, "a\nb");
+    check_eq!(form.widget(field).map(|w| w.hint.as_str()), Some("ab"));
+    let label = form.add(Rect::new(10, 60, 100, 20), "words", Kind::Label);
+    form.set_hint(label, "no");
+    form.set_hint(99, "no");
+    check!(form.widget(label).is_some_and(|w| w.hint.is_empty()));
+    // For apps: for a field only.
+    let mut ui = AppUi::new();
+    let word = ui.add(8, [0, 0, 100, 32], "", 0, 0).ok_or("no field")?;
+    let button = ui.add(2, [0, 40, 100, 32], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set_hint(word, "Your name") && ui.form.widget(word).is_some_and(|w| w.hint == "Your name"));
+    check!(!ui.set_hint(button, "no") && !ui.set_hint(99, "no"));
+    check_eq!(ui.text(word).as_str(), "");
     Ok(())
 }
 

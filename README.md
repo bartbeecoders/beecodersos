@@ -2029,7 +2029,10 @@ desktop.
   `desktop-widgets-segments.scn`). A field can be secret
   (`Form::set_secret`; for apps `ui_set` 7, `ui::secret`): what is typed
   shows as stars, for a password, and the program reads it as it was
-  typed (`desktop-widgets-secret.scn`). A badge (`Kind::Badge`) is a number or a
+  typed (`desktop-widgets-secret.scn`). A field can have a hint
+  (`Form::set_hint`; for apps `bee.ui_hint(widget, text, len)`,
+  `ui::hint`): pale words that say what to type, in sight while the field
+  is empty (`tasks` has "What is there to do?"). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

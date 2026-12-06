@@ -85,6 +85,7 @@ impl Gallery {
         // The second: a line typed in the field goes into the list.
         let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);
         let field = form.add(Rect::new(24, 128, 280, 32), "", Kind::Field { cursor: 0 });
+        form.set_hint(field, "A line for the list");
         let list = form.add_list(Rect::new(336, 100, 280, 150), &PARTS);
         let chosen = form.add(Rect::new(336, 260, 280, 20), "Chosen: Buttons", Kind::Label);
         let area = form.add(Rect::new(24, 176, 280, 176), AREA_TEXT, Kind::Area { cursor: 0, top: 0 });

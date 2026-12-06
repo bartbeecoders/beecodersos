@@ -51,6 +51,9 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A field can have a hint (`set_hint`): pale words that say what to type,
+//! in sight for as long as the field is empty.
+//!
 //! A field can be secret (`set_secret`): what is typed shows as stars,
 //! for a password. The program reads it as it was typed.
 //!
@@ -383,6 +386,8 @@ pub struct Widget {
     pub picture: Option<Picture>,
     /// A few words about it, for when the pointer rests on it (`set_tip`).
     pub tip: String,
+    /// Of a field: pale words in it while it is empty (`set_hint`).
+    pub hint: String,
     /// Of a field: what is typed shows as stars (`set_secret`).
     pub secret: bool,
     /// Of a list that is a table: each column's name and its width in
@@ -515,7 +520,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), hint: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -878,6 +883,15 @@ impl Form {
                 Kind::Area { cursor, top } => (*cursor, *top) = (0, 0),
                 _ => {}
             }
+            self.dirty = true;
+        }
+    }
+
+    /// Pale words in a field for as long as it is empty, that say what to
+    /// type there (60 characters at most; "": none). Only a field has one.
+    pub fn set_hint(&mut self, id: usize, hint: &str) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Field { .. })) {
+            widget.hint = hint.chars().filter(|c| !c.is_control()).take(MAX_TIP).collect();
             self.dirty = true;
         }
     }
@@ -1999,7 +2013,13 @@ impl Form {
                 let (start, fits) = Self::field_view(&r, cursor);
                 let shown: String = w.text.chars().skip(start).take(fits).map(|c| if w.secret { '*' } else { c }).collect();
                 let room = Rect::new(r.x + FIELD_PAD, r.y, r.width.saturating_sub(2 * FIELD_PAD), r.height);
-                text_in(canvas, room, &shown, tone(t.text), fill, Align::Left, 1);
+                if w.text.is_empty() {
+                    // Nothing typed yet: what to type, pale and never as stars.
+                    let hint: String = w.hint.chars().take(fits).collect();
+                    text_in(canvas, room, &hint, mix(fill, tone(t.muted), 150), fill, Align::Left, 1);
+                } else {
+                    text_in(canvas, room, &shown, tone(t.text), fill, Align::Left, 1);
+                }
                 if focused {
                     canvas.fill_rect(Rect::new(room.x + (cursor - start) * GLYPH_WIDTH, middle(GLYPH_HEIGHT + 2), 2, GLYPH_HEIGHT + 2), t.accent);
                 }
