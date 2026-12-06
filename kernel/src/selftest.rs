@@ -57,6 +57,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: clicks, drags and keys become events, and what is drawn", ui_widgets),
     ("widgets: the gallery does what its widgets say", ui_gallery),
     ("widgets: typing in a text field, choosing and scrolling in a list", ui_field_list),
+    ("widgets: tabs, hidden widgets, symbols and buttons with one", ui_tabs_symbols),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -1880,6 +1881,80 @@ fn ui_field_list() -> TestResult {
     Ok(())
 }
 
+fn ui_tabs_symbols() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::symbols::{self, Symbol};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    // Every symbol has pixels, none two the same, and nothing outside its square.
+    for (i, (symbol, name)) in symbols::ALL.iter().enumerate() {
+        let pixels = |s: Symbol| (0..256).filter(|at| s.pixel(at % 16, at / 16)).count();
+        check!(pixels(*symbol) >= 20 && !name.is_empty());
+        check!(!symbol.pixel(16, 0) && !symbol.pixel(0, 16));
+        for (other, _) in &symbols::ALL[..i] {
+            check!((0..256).any(|at| symbol.pixel(at % 16, at / 16) != other.pixel(at % 16, at / 16)));
+        }
+    }
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    // Drawn twice as large, every pixel of the symbol is 2 x 2; the rest is left alone.
+    canvas.fill_rect(canvas.bounds(), 0x101010);
+    symbols::draw(&canvas, 10, 10, Symbol::Plus, 0xABCDEF, 2);
+    check!(Symbol::Plus.pixel(7, 2) && !Symbol::Plus.pixel(6, 2));
+    check_eq!((canvas.pixel(10 + 14, 10 + 4), canvas.pixel(10 + 15, 10 + 5), canvas.pixel(10 + 13, 10 + 4)), (0xABCDEF, 0xABCDEF, 0x101010));
+    symbols::draw(&canvas, 195, 115, Symbol::Info, 0xFFFFFF, 4); // over the edge: no harm
+
+    let mut form = Form::new(LIGHT);
+    // "One" is 48 pixels wide (3 letters and 12 at each side), "Second" 72.
+    let tabs = form.add_tabs(Rect::new(10, 10, 180, 30), &["One", "Second", "3"]);
+    let first = form.add(Rect::new(10, 50, 100, 30), "Go", Kind::Button { primary: false });
+    let second = form.add(Rect::new(10, 50, 100, 30), "Other", Kind::Button { primary: false });
+    form.set_visible(second, false);
+    // Two buttons at the same place: only the one that shows is clicked.
+    form.pointer(20, 60, true);
+    check_eq!(form.pointer(20, 60, false), Some(Event::Clicked(first)));
+    check_eq!(form.pointer(70, 20, true), Some(Event::Chosen(tabs, 1)));
+    check_eq!(form.pointer(70, 20, false), None);
+    form.pointer(70, 20, true);
+    check_eq!(form.pointer(70, 20, false), None); // it was chosen already
+    form.set_visible(first, false);
+    form.set_visible(second, true);
+    form.pointer(20, 60, true);
+    check_eq!(form.pointer(20, 60, false), Some(Event::Clicked(second)));
+    // Hidden while it had the keys: they go nowhere, and Tab passes it by.
+    check_eq!(form.focus(), Some(second));
+    form.set_visible(second, false);
+    check_eq!((form.focus(), form.key(Key::Enter)), (None, None));
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(tabs));
+    check_eq!(form.key(Key::Right), Some(Event::Chosen(tabs, 2)));
+    check_eq!(form.key(Key::Right), None);
+    check_eq!(form.key(Key::Left), Some(Event::Chosen(tabs, 1)));
+    form.pointer(185, 20, true); // right of the last tab: nothing
+    check_eq!((form.pointer(185, 20, false), form.value(tabs)), (None, 1));
+    form.set_value(tabs, 9);
+    check_eq!(form.value(tabs), 2);
+
+    // Drawn: the line under the chosen tab; a hidden button leaves the
+    // background; a button with only a symbol has it in its middle.
+    let star = form.add(Rect::new(120, 50, 40, 32), "", Kind::Button { primary: false });
+    form.set_icon(star, Some(Symbol::Minus));
+    form.set_value(tabs, 0);
+    form.pointer(199, 119, false);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(30, 38), canvas.pixel(90, 38), canvas.pixel(90, 39)), (LIGHT.accent, LIGHT.surface, LIGHT.border));
+    check_eq!(canvas.pixel(60, 65), LIGHT.surface);
+    // The minus is rows 7 and 8, columns 2 to 13, of a symbol at 132,58.
+    check_eq!((canvas.pixel(132 + 2, 58 + 7), canvas.pixel(132 + 13, 58 + 8), canvas.pixel(132 + 7, 58 + 6)), (LIGHT.text, LIGHT.text, LIGHT.control));
+    let big = form.add_icon(Rect::new(10, 84, 40, 34), Symbol::Minus);
+    form.draw(&canvas);
+    // Twice as large in a place of 40 x 34: at 14,85, so its bar starts at 18,99.
+    check_eq!((canvas.pixel(18, 99), canvas.pixel(17, 99)), (LIGHT.text, LIGHT.surface));
+    form.pointer(20, 100, true);
+    check_eq!((form.pointer(20, 100, false), form.widget(big).map(|w| w.kind)), (None, Some(Kind::Icon)));
+    Ok(())
+}
+
 fn ui_gallery() -> TestResult {
     use crate::gallery::Gallery;
     use crate::ui::{Event, DARK, LIGHT};
@@ -1911,6 +1986,12 @@ fn ui_gallery() -> TestResult {
     check_eq!(g.form.pointer(x + 100, y, true), None);
     g.form.pointer(x + 100, y, false);
     check_eq!(g.form.value(g.slider), 80);
+    // The second page: its widgets take the clicks now, the first page's none.
+    let tabs = g.tabs;
+    check_eq!(g.form.widget(g.field).map(|w| w.visible), Some(false));
+    g.form.set_value(tabs, 1);
+    g.event(Event::Chosen(tabs, 1));
+    check_eq!((g.form.widget(g.field).map(|w| w.visible), g.form.widget(click_me).map(|w| w.visible)), (Some(true), Some(false)));
     // A line typed in the field becomes the last line of the list, and the chosen one.
     let field = g.field;
     click(&mut g, field);
@@ -1924,6 +2005,8 @@ fn ui_gallery() -> TestResult {
     check_eq!((g.form.value(g.list) as usize, text(&g, g.chosen), text(&g, g.field)), (lines, String::from("Chosen: Hi"), String::new()));
     g.event(Event::Submitted(g.field)); // an empty line adds nothing
     check_eq!(g.form.widget(g.list).map(|w| w.items.len()), Some(lines + 1));
+    g.form.set_value(tabs, 0);
+    g.event(Event::Chosen(tabs, 0));
     click(&mut g, reset);
     check_eq!((g.clicks, g.form.value(g.slider), text(&g, g.count)), (0, 50, String::from("Clicked 0 times")));
     check_eq!((g.form.widget(g.list).map(|w| w.items.len()), text(&g, g.chosen)), (Some(lines), String::from("Chosen: Buttons")));

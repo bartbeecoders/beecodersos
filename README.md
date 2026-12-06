@@ -1918,8 +1918,8 @@ desktop.
   `monitor.scn` reads the window from the host on a 4-processor VM.
 - **Widgets:** `kernel/src/ui.rs` holds the parts a mouse-driven program
   is built from: a `Form` of labels, headings, buttons, check boxes,
-  switches, sliders, progress bars, text fields and lists, in a light or a
-  dark `Theme`, with
+  switches, sliders, progress bars, text fields, lists, tabs and symbols,
+  in a light or a dark `Theme`, with
   rounded corners whose edge is mixed with what lies behind (`round_rect`).
   A form draws itself on a `Canvas` and turns the pointer and the keys into
   events (`Clicked`, `Toggled`, `Changed`, `Edited`, `Submitted`,
@@ -1933,7 +1933,15 @@ desktop.
   is done, and a line longer than the field moves along with the cursor. A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
-  lines than rows it has a bar at the right to drag. A form knows nothing of windows, so
+  lines than rows it has a bar at the right to drag. Tabs are a row of
+  names, one chosen (a click, or Left and Right): the program shows that
+  page's widgets and hides the others with `set_visible` (hidden widgets
+  are not drawn and take no clicks or keys). `kernel/src/symbols.rs` has 14
+  symbols of 16 x 16 pixels in one color (check, cross, plus, minus,
+  folder, file, search, home, star, heart, info, warning, play, trash),
+  drawn in the source as text; a button may carry one before its text
+  (`set_icon`), and `add_icon` shows one by itself, twice as large where
+  there is room. A form knows nothing of windows, so
   the self-tests press its buttons on a picture in memory. A window's
   program asks for the pointer in pixels with `console::pane_pointer` and
   then gets `Key::Pointer(x, y, down)` for a press, every move (the newest
@@ -1941,12 +1949,13 @@ desktop.
   character; the window the button went down in keeps the pointer until it
   is let go. `widgets` (or "Widgets" in the launcher) opens the gallery
   (`kernel/src/gallery.rs`): every widget, to try, and the example of a
-  program made with them (a line typed in its field goes into its list);
+  program made with them, on three tabs (a line typed in its field goes
+  into its list);
   Esc leaves, and **q** too while no text field has the keys.
-  `desktop-widgets.scn` hovers, drags the slider, flips the theme, chooses
-  in the list and types in the field with a USB mouse and keyboard. Not
-  there yet: menus, icons, tabs, dialogs, and widgets for apps in the
-  sandbox.
+  `desktop-widgets.scn` hovers, drags the slider, flips the theme, changes
+  tabs, chooses in the list and types in the field with a USB mouse and
+  keyboard. Not there yet: menus, dialogs, pictures, and widgets for apps
+  in the sandbox.
 - `sleep SECONDS` waits (used by the tests while another window works).
 - The boot flags `desktop=off` and `desktop=on` decide for one boot, whatever
   was saved. The screen is set up before the disk is read, so a machine with

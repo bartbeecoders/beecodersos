@@ -30,6 +30,7 @@ mod textops;
 mod doplan;
 mod monitor;
 mod ui;
+mod symbols;
 mod gallery;
 mod clock;
 mod image;

@@ -9,6 +9,8 @@ use crate::ui::{Event, Form, Kind, DARK, LIGHT};
 use crate::{console, session};
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
+use crate::symbols::{self, Symbol};
 
 pub struct Gallery {
     pub form: Form,
@@ -24,36 +26,71 @@ pub struct Gallery {
     pub field: usize,
     pub list: usize,
     pub chosen: usize,
+    pub tabs: usize,
+    /// The widgets of each tab's page.
+    pages: [Vec<usize>; 3],
 }
 
 /// What the list shows at first: the widgets there are.
-pub const PARTS: [&str; 8] = ["Buttons", "Check boxes", "Switches", "Sliders", "Progress bars", "Text fields", "Lists", "Labels"];
+pub const PARTS: [&str; 8] = ["Buttons", "Check boxes", "Switches", "Sliders", "Progress bars", "Text fields", "Lists", "Tabs"];
 /// The list takes no more lines than this.
 const MAX_LINES: usize = 50;
 
 impl Gallery {
     pub fn new() -> Gallery {
         let mut form = Form::new(LIGHT);
-        form.add(Rect::new(24, 16, 400, 32), "Widgets", Kind::Heading);
-        form.add(Rect::new(24, 54, 592, 20), "Click and drag, or use Tab, Space and the arrow keys.", Kind::Label);
+        form.add(Rect::new(24, 12, 400, 32), "Widgets", Kind::Heading);
+        let tabs = form.add_tabs(Rect::new(24, 52, 592, 30), &["Controls", "Text and lists", "Icons"]);
+        form.add(Rect::new(24, 368, 592, 20), "Click and drag, or use Tab, Space and the arrow keys. Esc leaves.", Kind::Label);
+        let mut pages = [Vec::new(), Vec::new(), Vec::new()];
+
+        // The first page: what is clicked, switched and dragged.
         let click = form.add(Rect::new(24, 92, 120, 32), "Click me", Kind::Button { primary: true });
         let reset = form.add(Rect::new(156, 92, 96, 32), "Reset", Kind::Button { primary: false });
         let count = form.add(Rect::new(272, 92, 136, 32), "Clicked 0 times", Kind::Label);
         let enable = form.add(Rect::new(24, 146, 200, 24), "Slider enabled", Kind::Checkbox { on: true });
         let dark = form.add(Rect::new(272, 146, 136, 24), "Dark theme", Kind::Switch { on: false });
-        form.add(Rect::new(24, 194, 64, 24), "Level", Kind::Label);
+        let level = form.add(Rect::new(24, 194, 64, 24), "Level", Kind::Label);
         let slider = form.add(Rect::new(96, 194, 288, 24), "", Kind::Slider { value: 50, max: 100 });
         let percent = form.add(Rect::new(392, 194, 32, 24), "50%", Kind::Label);
-        form.add(Rect::new(24, 234, 64, 24), "Shown", Kind::Label);
+        let shown = form.add(Rect::new(24, 234, 64, 24), "Shown", Kind::Label);
         let progress = form.add(Rect::new(104, 234, 272, 24), "", Kind::Progress { value: 50, max: 100 });
         let off = form.add(Rect::new(24, 284, 120, 32), "Disabled", Kind::Button { primary: false });
         form.set_enabled(off, false);
-        form.add(Rect::new(24, 340, 380, 20), "Esc leaves. Type a line and press Enter:", Kind::Label);
-        // The right side: a line typed in the field goes into the list.
-        let field = form.add(Rect::new(432, 334, 184, 32), "", Kind::Field { cursor: 0 });
-        let list = form.add_list(Rect::new(432, 92, 184, 150), &PARTS);
-        let chosen = form.add(Rect::new(432, 252, 184, 20), "Chosen: Buttons", Kind::Label);
-        Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, list, chosen }
+        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off]);
+
+        // The second: a line typed in the field goes into the list.
+        let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);
+        let field = form.add(Rect::new(24, 128, 280, 32), "", Kind::Field { cursor: 0 });
+        let list = form.add_list(Rect::new(336, 100, 280, 150), &PARTS);
+        let chosen = form.add(Rect::new(336, 260, 280, 20), "Chosen: Buttons", Kind::Label);
+        pages[1].extend([hint, field, list, chosen]);
+
+        // The third: every symbol with its name, seven in a row, and buttons with one.
+        for (i, (symbol, name)) in symbols::ALL.iter().enumerate() {
+            let (x, y) = (24 + i % 7 * 84, 100 + i / 7 * 76);
+            pages[2].push(form.add_icon(Rect::new(x, y, 84, 40), *symbol));
+            let width = name.len() * 8;
+            pages[2].push(form.add(Rect::new(x + (84 - width) / 2, y + 44, width, 20), name, Kind::Label));
+        }
+        for (x, width, name, symbol, primary) in [(24, 96, "Add", Symbol::Plus, true), (132, 112, "Delete", Symbol::Trash, false), (256, 112, "Search", Symbol::Search, false), (380, 40, "", Symbol::Star, false)] {
+            let button = form.add(Rect::new(x, 268, width, 32), name, Kind::Button { primary });
+            form.set_icon(button, Some(symbol));
+            pages[2].push(button);
+        }
+
+        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, list, chosen, tabs, pages };
+        gallery.show_page(0);
+        gallery
+    }
+
+    /// Show the widgets of one page and hide the others'.
+    fn show_page(&mut self, page: usize) {
+        for (i, widgets) in self.pages.iter().enumerate() {
+            for id in widgets {
+                self.form.set_visible(*id, i == page);
+            }
+        }
     }
 
     fn show_level(&mut self, level: u32) {
@@ -89,6 +126,7 @@ impl Gallery {
                 self.show_chosen();
             }
             Event::Chosen(id, _) if id == self.list => self.show_chosen(),
+            Event::Chosen(id, page) if id == self.tabs => self.show_page(page),
             Event::Submitted(id) if id == self.field => {
                 // The line typed becomes the list's last line, and the chosen one.
                 let mut lines = self.form.widget(self.list).map(|w| w.items.clone()).unwrap_or_default();

@@ -35,24 +35,35 @@ $ sleep 1
 @keys spc
 $ sleep 1
 @screenshot 1920x1080 pixels 43,67=f4f6fa
-# The list at 470..654, 154..304: its first line is chosen; a click on its
-# fifth row (253..277) chooses that one.
-@screenshot 1920x1080 pixels 628,259=ffffff 628,169=3a6ea5
-@mouse 210 39
+# The tab "Text and lists" at 150..286, 114..144: its page has a list at
+# 374..654, 162..312, whose first line is chosen; a click on its fifth row
+# (261..285) chooses that one.
+@mouse -110 -89
 @button left down
 @button left up
 $ sleep 1
-@screenshot 1920x1080 pixels 628,259=3a6ea5 628,169=ffffff
-# The text field at 470..654, 396..428: a click gives it the keys (its
-# border turns blue), and then q is a letter, not the way out.
-@screenshot 1920x1080 pixels 560,396=b4bfcd
-@mouse 0 150
+@screenshot 1920x1080 pixels 628,273=ffffff 628,177=3a6ea5
+@mouse 220 142
 @button left down
 @button left up
-@mouse 0 -60
+$ sleep 1
+@screenshot 1920x1080 pixels 628,273=3a6ea5 628,177=ffffff
+# The text field at 62..342, 190..222: a click gives it the keys (its
+# border turns blue), and then q is a letter, not the way out.
+@screenshot 1920x1080 pixels 200,190=b4bfcd
+@mouse -238 -67
+@button left down
+@button left up
 @keys q ret
 $ sleep 1
-@screenshot 1920x1080 pixels 560,396=3a6ea5
+@screenshot 1920x1080 pixels 200,190=3a6ea5
+# The tab "Icons" at 286..350: the field is gone, and there is the plus
+# (the third symbol, twice its size at 256,166: its upright bar at 270..274).
+@mouse 118 -75
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 200,190=f4f6fa 271,172=1b2430 265,172=f4f6fa
 $ threads
 ~ widgets +(waiting|ready|running)
 @keys esc

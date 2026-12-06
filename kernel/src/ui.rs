@@ -18,10 +18,16 @@
 //! line moves along so the cursor stays in view. A list shows its lines in
 //! rows: a click or the arrow keys choose one, and with more lines than rows
 //! it has a bar at its right to drag.
+//!
+//! Tabs are a row of names of which one is chosen; a program shows the
+//! widgets of that page and hides the others (`set_visible`). A button may
+//! carry a symbol (`symbols.rs`) before its text, and a symbol can be a
+//! widget by itself.
 
 use crate::font::{GLYPH_HEIGHT, GLYPH_WIDTH};
 use crate::gfx::{Canvas, Rect};
 use crate::input::Key;
+use crate::symbols::{self, Symbol};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -203,14 +209,24 @@ pub enum Kind {
     Field { cursor: usize },
     /// The widget's `items` in rows: the chosen one, and the first shown.
     List { chosen: usize, top: usize },
+    /// The widget's `items` as names in a row, one of them chosen.
+    Tabs { chosen: usize },
+    /// The widget's `icon`, in the middle of its rectangle (twice as large
+    /// with room for it).
+    Icon,
 }
 
 pub struct Widget {
     pub rect: Rect,
     pub text: String,
     pub kind: Kind,
-    /// The lines of a list.
+    /// The lines of a list, the names of tabs.
     pub items: Vec<String>,
+    /// The symbol before a button's text, or the one an `Icon` shows.
+    pub icon: Option<Symbol>,
+    /// Hidden widgets are not drawn and take no clicks or keys (the pages
+    /// of tabs that are not chosen).
+    pub visible: bool,
     /// Switched off: drawn pale, and the pointer and keys pass it by.
     pub enabled: bool,
 }
@@ -218,7 +234,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked, and get the keys?
     fn active(&self) -> bool {
-        self.enabled && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. })
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon)
     }
 }
 
@@ -235,7 +251,7 @@ pub enum Event {
     Edited(usize),
     /// Enter in a text field: the line is done.
     Submitted(usize),
-    /// Another line of a list was chosen (its place in `items`).
+    /// Another line of a list or another tab was chosen (its place in `items`).
     Chosen(usize, usize),
 }
 
@@ -248,7 +264,7 @@ pub struct Form {
     hover: Option<usize>,
     pressed: Option<usize>,
     focus: Option<usize>,
-    /// The row of a list under the pointer: (the list, the line's place).
+    /// The row of a list or the tab under the pointer: (the widget, the place in its `items`).
     hover_row: Option<(usize, usize)>,
     /// The button went down on a list's bar: it is being dragged.
     scrolling: bool,
@@ -265,7 +281,7 @@ impl Form {
 
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
-        self.widgets.push(Widget { rect, text: String::from(text), kind, items: Vec::new(), enabled: true });
+        self.widgets.push(Widget { rect, text: String::from(text), kind, items: Vec::new(), icon: None, visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -275,6 +291,51 @@ impl Form {
         let id = self.add(rect, "", Kind::List { chosen: 0, top: 0 });
         self.widgets[id].items = items.iter().map(|item| String::from(*item)).collect();
         id
+    }
+
+    /// Tabs with these names, the first one chosen; returns their number.
+    pub fn add_tabs(&mut self, rect: Rect, names: &[&str]) -> usize {
+        let id = self.add(rect, "", Kind::Tabs { chosen: 0 });
+        self.widgets[id].items = names.iter().map(|name| String::from(*name)).collect();
+        id
+    }
+
+    /// A symbol as a widget; returns its number.
+    pub fn add_icon(&mut self, rect: Rect, symbol: Symbol) -> usize {
+        let id = self.add(rect, "", Kind::Icon);
+        self.widgets[id].icon = Some(symbol);
+        id
+    }
+
+    /// The symbol on a button (before its text), or of an `Icon`.
+    pub fn set_icon(&mut self, id: usize, symbol: Option<Symbol>) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| w.icon != symbol) {
+            widget.icon = symbol;
+            self.dirty = true;
+        }
+    }
+
+    /// Show or hide a widget.
+    pub fn set_visible(&mut self, id: usize, visible: bool) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| w.visible != visible) {
+            widget.visible = visible;
+            self.dirty = true;
+            if !visible {
+                self.forget(id);
+            }
+        }
+    }
+
+    /// The widget takes no part any more: the pointer and the keys let go of it.
+    fn forget(&mut self, id: usize) {
+        for state in [&mut self.hover, &mut self.pressed, &mut self.focus] {
+            if *state == Some(id) {
+                *state = None;
+            }
+        }
+        if self.hover_row.is_some_and(|(widget, _)| widget == id) {
+            self.hover_row = None;
+        }
     }
 
     /// Other lines for a list; the first is chosen.
@@ -301,7 +362,7 @@ impl Form {
         match self.widgets.get(id).map(|w| w.kind) {
             Some(Kind::Slider { value, .. } | Kind::Progress { value, .. }) => value,
             Some(Kind::Checkbox { on } | Kind::Switch { on }) => on as u32,
-            Some(Kind::List { chosen, .. }) => chosen as u32,
+            Some(Kind::List { chosen, .. } | Kind::Tabs { chosen }) => chosen as u32,
             _ => 0,
         }
     }
@@ -311,6 +372,10 @@ impl Form {
     pub fn set_value(&mut self, id: usize, new: u32) {
         if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::List { .. })) {
             self.choose(id, new as usize);
+            return;
+        }
+        if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Tabs { .. })) {
+            self.choose_tab(id, new as usize);
             return;
         }
         let Some(widget) = self.widgets.get_mut(id) else { return };
@@ -337,10 +402,8 @@ impl Form {
         if let Some(widget) = self.widgets.get_mut(id).filter(|w| w.enabled != enabled) {
             widget.enabled = enabled;
             self.dirty = true;
-            for state in [&mut self.hover, &mut self.pressed, &mut self.focus] {
-                if *state == Some(id) && !enabled {
-                    *state = None;
-                }
+            if !enabled {
+                self.forget(id);
             }
         }
     }
@@ -421,6 +484,36 @@ impl Form {
         (line != chosen).then_some(Event::Chosen(id, line))
     }
 
+    /// Where each tab is: its name with 12 pixels at each side, side by side.
+    fn tab_rects(w: &Widget) -> Vec<Rect> {
+        let mut x = w.rect.x;
+        let mut out = Vec::new();
+        for name in &w.items {
+            let width = name.chars().count() * GLYPH_WIDTH + 24;
+            out.push(Rect::new(x, w.rect.y, width, w.rect.height));
+            x += width;
+        }
+        out
+    }
+
+    /// The tab at this place, if any.
+    fn tab_at(w: &Widget, x: usize) -> Option<usize> {
+        if !matches!(w.kind, Kind::Tabs { .. }) {
+            return None;
+        }
+        Self::tab_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)
+    }
+
+    /// Choose a tab (the last one, for a number too large).
+    fn choose_tab(&mut self, id: usize, tab: usize) -> Option<Event> {
+        let w = self.widgets.get_mut(id)?;
+        let Kind::Tabs { chosen } = w.kind else { return None };
+        let tab = tab.min(w.items.len().checked_sub(1)?);
+        w.kind = Kind::Tabs { chosen: tab };
+        self.dirty |= tab != chosen;
+        (tab != chosen).then_some(Event::Chosen(id, tab))
+    }
+
     /// A key for the text field that has the focus.
     fn edit(&mut self, id: usize, cursor: usize, key: Key) -> Option<Event> {
         let w = &mut self.widgets[id];
@@ -497,6 +590,7 @@ impl Form {
                 w.kind = Kind::List { chosen, top };
                 None
             }
+            Kind::Tabs { .. } if first => Self::tab_at(w, x).and_then(|tab| self.choose_tab(id, tab)),
             _ => None,
         }
     }
@@ -545,7 +639,8 @@ impl Form {
         self.hover = at.filter(|id| self.pressed.is_none_or(|p| p == *id));
         self.hover_row = self.hover.filter(|_| !self.scrolling).and_then(|id| {
             let w = &self.widgets[id];
-            (!Self::on_list_bar(w, x)).then(|| Self::list_row(w, y)).flatten().map(|line| (id, line))
+            let place = if matches!(w.kind, Kind::Tabs { .. }) { Self::tab_at(w, x) } else { (!Self::on_list_bar(w, x)).then(|| Self::list_row(w, y)).flatten() };
+            place.map(|place| (id, place))
         });
         self.dirty |= event.is_some() || before != (self.hover, self.pressed, self.focus, self.hover_row);
         event
@@ -567,6 +662,8 @@ impl Form {
         let event = match (key, self.widgets[id].kind) {
             (_, Kind::Field { cursor }) => self.edit(id, cursor, key),
             (_, Kind::List { chosen, .. }) => self.list_key(id, chosen, key),
+            (Key::Left, Kind::Tabs { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
+            (Key::Right, Kind::Tabs { chosen }) => self.choose_tab(id, chosen + 1),
             (Key::Enter | Key::Char(' '), _) => self.press(id),
             (Key::Left | Key::Down, Kind::Slider { value, max }) => self.slide(id, value.saturating_sub((max / 20).max(1))),
             (Key::Right | Key::Up, Kind::Slider { value, max }) => self.slide(id, value.saturating_add((max / 20).max(1))),
@@ -581,7 +678,7 @@ impl Form {
     /// Draw the whole form: the window's background, then every widget.
     pub fn draw(&self, canvas: &Canvas) {
         canvas.fill_rect(canvas.bounds(), self.theme.surface);
-        for (id, widget) in self.widgets.iter().enumerate() {
+        for (id, widget) in self.widgets.iter().enumerate().filter(|(_, widget)| widget.visible) {
             self.draw_widget(canvas, id, widget);
         }
     }
@@ -595,7 +692,7 @@ impl Form {
         let middle = |height: usize| r.y + r.height.saturating_sub(height) / 2;
         let focused = self.focus == Some(id) && w.active();
         // A field and a list show it in their own border.
-        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::List { .. }) {
+        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::List { .. } | Kind::Tabs { .. }) {
             // The keys go here: a line around it.
             round_box(canvas, Rect::new(r.x.saturating_sub(3), r.y.saturating_sub(3), r.width + 6, r.height + 6), 8, t.surface, t.accent, t.surface);
         }
@@ -607,7 +704,34 @@ impl Form {
                 let lit = |by: u32| if primary { mix(rest, t.accent_text, by) } else if by > 40 { t.control_pressed } else { t.control_hover };
                 let fill = tone(if pressed { lit(70) } else if hover { lit(30) } else { rest });
                 round_box(canvas, r, 6, fill, tone(if primary { t.accent } else { t.border }), t.surface);
-                text_in(canvas, r, &w.text, tone(text), fill, Align::Center, 1);
+                // The symbol and the text together in the middle.
+                let glyphs = w.text.chars().count().min(r.width / GLYPH_WIDTH);
+                let before = if w.icon.is_none() { 0 } else if glyphs > 0 { symbols::SIZE + 8 } else { symbols::SIZE };
+                let start = r.x + r.width.saturating_sub(before + glyphs * GLYPH_WIDTH) / 2;
+                if let Some(symbol) = w.icon {
+                    symbols::draw(canvas, start, middle(symbols::SIZE), symbol, tone(text), 1);
+                }
+                let room = Rect::new(start + before, r.y, (r.x + r.width).saturating_sub(start + before), r.height);
+                text_in(canvas, room, &w.text, tone(text), fill, Align::Left, 1);
+            }
+            Kind::Icon => {
+                let Some(symbol) = w.icon else { return };
+                let scale = if r.width >= 2 * symbols::SIZE && r.height >= 2 * symbols::SIZE { 2 } else { 1 };
+                let size = symbols::SIZE * scale;
+                symbols::draw(canvas, r.x + r.width.saturating_sub(size) / 2, middle(size), symbol, tone(t.text), scale);
+            }
+            Kind::Tabs { chosen } => {
+                // A line under them all, and a thicker one under the chosen tab.
+                canvas.fill_rect(Rect::new(r.x, (r.y + r.height).saturating_sub(1), r.width, 1), tone(t.border));
+                for (tab, place) in Self::tab_rects(w).into_iter().enumerate() {
+                    let lit = self.hover_row == Some((id, tab)) || (focused && tab == chosen);
+                    let color = if tab == chosen { t.accent } else if lit { t.text } else { t.muted };
+                    text_in(canvas, place, &w.items[tab], tone(color), t.surface, Align::Center, 1);
+                    if tab == chosen {
+                        let under = Rect::new(place.x + 4, (place.y + place.height).saturating_sub(3), place.width.saturating_sub(8), 3);
+                        round_rect(canvas, under, 1, tone(t.accent), t.surface);
+                    }
+                }
             }
             Kind::Checkbox { on } => {
                 let square = Rect::new(r.x, middle(BOX), BOX, BOX);
