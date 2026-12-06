@@ -20,6 +20,7 @@ pub struct Gallery {
     pub about: usize,
     pub levels: usize,
     pub busy: usize,
+    pub trend: usize,
     pub stars: usize,
     pub favorite: usize,
     pub secret: usize,
@@ -86,8 +87,11 @@ impl Gallery {
         form.set_tip(levels, "Segments: the level, in three steps");
         let busy = form.add(Rect::new(448, 194, 24, 24), "", Kind::Busy);
         let waiting = form.add(Rect::new(484, 194, 132, 24), "Busy as a bee", Kind::Label);
+        // How the level went: a line that grows with every change of the slider.
+        let trend = form.add(Rect::new(448, 230, 168, 40), "", Kind::Trend);
+        form.set_items(trend, alloc::vec![String::from("50")]);
         let accent = form.add_select(Rect::new(448, 92, 168, 32), &ACCENTS.map(|(name, ..)| name));
-        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, levels, busy, waiting, accent]);
+        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, levels, busy, waiting, trend, accent]);
 
         // The second: a line typed in the field goes into the list.
         let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);
@@ -160,7 +164,7 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, stars, favorite, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
+        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, trend, stars, favorite, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
         gallery.show_comb();
         gallery.show_jars();
         gallery.show_page(0);
@@ -201,6 +205,11 @@ impl Gallery {
     }
 
     fn show_level(&mut self, level: u32) {
+        // The trend remembers the last 24 levels.
+        let mut levels = self.form.widget(self.trend).map(|w| w.items.clone()).unwrap_or_default();
+        levels.push(format!("{level}"));
+        let from = levels.len().saturating_sub(24);
+        self.form.set_items(self.trend, levels.split_off(from));
         self.form.set_value(self.slider, level);
         self.form.set_value(self.progress, level);
         self.form.set_text(self.percent, &format!("{level}%"));
@@ -234,6 +243,7 @@ impl Gallery {
                 self.clicks = 0;
                 self.show_clicks();
                 self.show_level(50);
+                self.form.set_items(self.trend, alloc::vec![String::from("50")]);
                 self.form.set_value(self.levels, 1);
                 self.form.set_items(self.list, PARTS.iter().map(|part| String::from(*part)).collect());
                 self.form.set_text(self.field, "");

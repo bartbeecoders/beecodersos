@@ -85,6 +85,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a rating, stars to light", ui_rating),
     ("widgets: a toggle, a button that stays down", ui_toggle),
     ("widgets: words that are pale, in the accent color or red", ui_ink),
+    ("widgets: a trend, numbers as a line", ui_trend),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2093,7 +2094,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(30, at, "", 0, 0), None);
+    check_eq!(ui.add(31, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3750,6 +3751,88 @@ fn ui_ink() -> TestResult {
     // The gallery's line of help is pale.
     let gallery = Gallery::new();
     check!((0..200).filter_map(|id| gallery.form.widget(id)).any(|w| w.ink == Ink::Muted && w.text.starts_with("Click and drag")));
+    Ok(())
+}
+
+fn ui_trend() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let items = |numbers: &[&str]| numbers.iter().map(|number| String::from(*number)).collect::<Vec<_>>();
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    // In 101 x 60 at 10, 10: the points from x 12 to 108, the line from y 12 (the most) to 64 (the least).
+    let trend = form.add(Rect::new(10, 10, 101, 60), "", Kind::Trend);
+    // Where the line is in a column: its first and last row with the accent color (none: nothing).
+    let at = |x: usize| {
+        let rows: Vec<usize> = (0..100).filter(|y| canvas.pixel(x, *y) == LIGHT.accent).collect();
+        rows.first().copied().zip(rows.last().copied())
+    };
+    let draw = |form: &mut Form| {
+        canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+        form.draw(&canvas);
+    };
+    // Nothing to show: only the line it stands on, under it.
+    draw(&mut form);
+    check_eq!((at(60), canvas.pixel(60, 69), canvas.pixel(60, 40)), (None, LIGHT.border, LIGHT.surface));
+    // From the least to the most: it rises from the bottom left to the top right, through the middle.
+    form.set_items(trend, items(&["0", "10"]));
+    check!(form.take_dirty());
+    draw(&mut form);
+    let (left, middle, right) = (at(14).ok_or("no line at the left")?, at(60).ok_or("no line in the middle")?, at(106).ok_or("no line at the right")?);
+    check!(left.0 > 58 && left.1 <= 66 && right.0 >= 12 && right.1 < 20 && middle.0 > 30 && middle.1 < 46);
+    // It is one line: no column between its ends is without it, and it never goes down again.
+    let mut last = 100;
+    for x in 12..=108 {
+        let (top, _) = at(x).ok_or("a gap in the line")?;
+        check!(top <= last);
+        last = top;
+    }
+    check_eq!((at(5), at(115)), (None, None));
+    // Up and down again: highest in the middle, as low at the right as at the left.
+    form.set_items(trend, items(&["5", "50", "5"]));
+    draw(&mut form);
+    let (left, middle, right) = (at(14).ok_or("no left")?, at(60).ok_or("no middle")?, at(106).ok_or("no right")?);
+    check!(middle.0 < 16 && left.0 > 56 && right.0 > 56);
+    // All the same: a level line through the middle. One number: a dot. Not a number counts as nothing.
+    form.set_items(trend, items(&["7", "7", "7"]));
+    draw(&mut form);
+    check_eq!((at(14).map(|rows| rows.0), at(60).map(|rows| rows.0)), (at(106).map(|rows| rows.0), at(106).map(|rows| rows.0)));
+    check!(at(60).is_some_and(|rows| rows.0 > 30 && rows.1 < 46));
+    form.set_items(trend, items(&["7"]));
+    draw(&mut form);
+    check!(at(60).is_none() && (104..=110).any(|x| at(x).is_some()));
+    form.set_items(trend, items(&["many", "3", "", "18446744073709551615"]));
+    draw(&mut form);
+    check!(at(14).is_some_and(|rows| rows.0 > 58) && at(108).is_some_and(|rows| rows.0 < 14));
+    // Nothing to click, Tab passes it by; no room: no trouble.
+    let pressed = form.pointer(60, 40, true);
+    check_eq!((pressed, form.pointer(60, 40, false), form.focus()), (None, None, None));
+    let small = form.add(Rect::new(150, 10, 3, 3), "", Kind::Trend);
+    form.set_items(small, items(&["1", "2", "3"]));
+    let none = form.add(Rect::new(0, 0, 0, 0), "", Kind::Trend);
+    form.set_items(none, items(&["1", "2"]));
+    draw(&mut form);
+    let _ = Event::Clicked(0);
+    // For apps: kind 30, its text a number in each line; other text, another line.
+    let mut ui = AppUi::new();
+    let line = ui.add(30, [0, 0, 100, 40], "1\n5\n2\n", 0, 0).ok_or("no trend")?;
+    check_eq!(ui.form.widget(line).map(|w| (w.kind, w.items.len())), Some((Kind::Trend, 3)));
+    check!(ui.set_text(line, "4\n4\n"));
+    check_eq!(ui.form.widget(line).map(|w| w.items.clone()), Some(items(&["4", "4"])));
+    // The gallery's remembers the levels of its slider: one at first, one more with every change, 24 at most.
+    let mut gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.trend).map(|w| w.items.clone()), Some(items(&["50"])));
+    gallery.event(Event::Changed(gallery.slider, 80));
+    check_eq!(gallery.form.widget(gallery.trend).map(|w| w.items.clone()), Some(items(&["50", "80"])));
+    for level in 0..40 {
+        gallery.event(Event::Changed(gallery.slider, level));
+    }
+    check_eq!(gallery.form.widget(gallery.trend).map(|w| (w.items.len(), w.items.last().cloned())), Some((24, Some(String::from("39")))));
     Ok(())
 }
 

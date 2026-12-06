@@ -2059,7 +2059,11 @@ desktop.
   heading or a paragraph can have another color (`Form::set_ink`; for
   apps `ui_set` 10, `ui::ink` with `PALE`, `ACCENT`, `RED`): pale for
   what matters less, red for what went wrong (`memo` says "Not saved
-  yet" in red, and how much is kept in pale). A badge (`Kind::Badge`) is a number or a
+  yet" in red, and how much is kept in pale). A trend (`Kind::Trend`;
+  for apps kind 30, `ui::trend`, `ui::set_trend`) draws numbers as one
+  line from left to right, the least at the bottom and the most at the
+  top: the gallery's shows how the level of its slider went
+  (`desktop-widgets-trend.scn`). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

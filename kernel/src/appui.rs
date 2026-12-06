@@ -13,6 +13,7 @@
 //!          25 segments (choices side by side, one chosen: text a line
 //!          for each, a the chosen one; event 6),
 //!          26 busy sign (a ring of dots with a light going round),
+//!          30 trend (a line; text: a whole number in each line),
 //!          29 toggle (a button that stays down: a is on; event 2),
 //!          28 rating (stars: a so many lit, of b, 10 at most; event 3),
 //!          27 paragraph (words to read, in as many rows as they need),
@@ -140,6 +141,11 @@ impl AppUi {
                 id
             }
             21 => self.form.add(rect, "", Kind::Line),
+            30 => {
+                let id = self.form.add(rect, "", Kind::Trend);
+                self.form.set_items(id, lines(text));
+                id
+            }
             2 | 3 => self.form.add(rect, &name, Kind::Button { primary: kind == 3 }),
             4 => self.form.add(rect, &name, Kind::Checkbox { on: a != 0 }),
             5 => self.form.add(rect, &name, Kind::Switch { on: a != 0 }),
@@ -281,7 +287,7 @@ impl AppUi {
         match self.form.widget(id).map(|w| w.kind) {
             Some(Kind::List { .. }) if self.form.widget(id).is_some_and(|w| !w.columns.is_empty()) => self.form.set_items(id, rows(text)),
             Some(Kind::Chart) => self.form.set_items(id, rows(text)),
-            Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. }) => self.form.set_items(id, lines(text)),
+            Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. } | Kind::Trend) => self.form.set_items(id, lines(text)),
             Some(Kind::Area { .. } | Kind::Paragraph) => self.form.set_text(id, &long(text)),
             Some(Kind::Menus { .. }) => self.form.set_menus(id, menus(text)),
             Some(_) => self.form.set_text(id, &short(text)),

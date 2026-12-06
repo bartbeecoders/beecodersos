@@ -51,6 +51,10 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A trend (`Kind::Trend`) draws numbers as one line from left to right,
+//! from the least at the bottom to the most at the top: how something
+//! went, at a glance. A chart shows them as bars with names.
+//!
 //! The words of a label, a heading or a paragraph can be pale, for what
 //! matters less, or in the accent color, or red for what went wrong
 //! (`set_ink`).
@@ -383,6 +387,9 @@ pub enum Kind {
     /// The widget's `text` in as many rows as it needs and its place has:
     /// a row ends after the last word that fits, and at a new line.
     Paragraph,
+    /// The widget's `items`, a whole number each, as a line from left to
+    /// right. Nothing to click.
+    Trend,
     /// A ring of dots with a light going round: wait. Nothing to click.
     Busy,
     /// The widget's `items` side by side in one frame, each as wide as
@@ -483,7 +490,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -896,6 +903,7 @@ impl Form {
                 Kind::Segments { .. } => Kind::Segments { chosen: 0 },
                 Kind::Select { .. } => Kind::Select { chosen: 0 },
                 Kind::Chart => Kind::Chart,
+                Kind::Trend => Kind::Trend,
                 _ => return,
             };
             widget.items = items;
@@ -1947,6 +1955,36 @@ impl Form {
                     } else {
                         text_in(canvas, inside, &w.items[segment], tone(t.text), tone(t.control), Align::Center, 1);
                     }
+                }
+            }
+            Kind::Trend => {
+                // The line it stands on, and room for the line's two pixels at each edge.
+                if r.width < 6 || r.height < 8 {
+                    return;
+                }
+                canvas.fill_rect(Rect::new(r.x, r.y + r.height - 1, r.width, 1), tone(t.border));
+                let numbers: Vec<u64> = w.items.iter().map(|item| item.trim().parse().unwrap_or(0)).collect();
+                let (Some(least), Some(most)) = (numbers.iter().min().copied(), numbers.iter().max().copied()) else { return };
+                let (left, right, top, bottom) = (r.x + 2, r.x + r.width - 3, r.y + 2, r.y + r.height - 6);
+                // How far down a number is: the most at the top; all the same, in the middle.
+                let down = |number: u64| if most == least { (bottom - top) / 2 } else { ((most - number) as u128 * (bottom - top) as u128 / (most - least) as u128) as usize };
+                let color = tone(t.accent);
+                if numbers.len() == 1 {
+                    round_rect(canvas, Rect::new(right - 2, top + down(numbers[0]) - 1, 4, 4), 2, color, t.surface);
+                    return;
+                }
+                let steps = numbers.len() - 1;
+                let mut before = top + down(numbers[0]);
+                for x in left..=right {
+                    // Between two numbers the line goes straight from one to the other.
+                    let along = (x - left) * steps;
+                    let (from, part) = ((along / (right - left)).min(steps - 1), along % (right - left));
+                    let part = if along / (right - left) >= steps { right - left } else { part };
+                    let (a, b) = (down(numbers[from]) as isize, down(numbers[from + 1]) as isize);
+                    let y = top + (a + (b - a) * part as isize / (right - left) as isize) as usize;
+                    // Two pixels thick, and joined to the column before it.
+                    canvas.fill_rect(Rect::new(x, y.min(before), 1, y.abs_diff(before) + 2), color);
+                    before = y;
                 }
             }
             Kind::Paragraph => {

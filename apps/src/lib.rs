@@ -255,6 +255,22 @@ pub mod ui {
         add(22, (x, y, w, h), &bar_text(bars), 0, 0)
     }
 
+    /// Numbers as one line from left to right, from the least at the
+    /// bottom to the most at the top: how something went. `set_trend`
+    /// gives it other numbers (256 at most).
+    pub fn trend(x: u32, y: u32, w: u32, h: u32, numbers: &[u32]) -> Id {
+        add(30, (x, y, w, h), &trend_text(numbers), 0, 0)
+    }
+
+    /// Other numbers for a trend.
+    pub fn set_trend(trend: Id, numbers: &[u32]) {
+        set_text(trend, &trend_text(numbers));
+    }
+
+    fn trend_text(numbers: &[u32]) -> String {
+        numbers.iter().map(|number| alloc::format!("{number}\n")).collect()
+    }
+
     /// Other bars for a chart.
     pub fn set_bars(chart: Id, bars: &[(&str, u32)]) {
         set_text(chart, &bar_text(bars));
