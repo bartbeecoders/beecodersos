@@ -5,7 +5,7 @@
 
 use crate::gfx::Rect;
 use crate::input::{self, Key};
-use crate::ui::{Event, Form, Kind, DARK, LIGHT};
+use crate::ui::{Event, Form, Kind, Theme, DARK, LIGHT};
 use crate::{console, session};
 use alloc::format;
 use alloc::string::String;
@@ -27,12 +27,16 @@ pub struct Gallery {
     pub list: usize,
     pub chosen: usize,
     pub tabs: usize,
+    pub accent: usize,
     /// The widgets of each tab's page.
     pages: [Vec<usize>; 3],
 }
 
 /// What the list shows at first: the widgets there are.
 pub const PARTS: [&str; 8] = ["Buttons", "Check boxes", "Switches", "Sliders", "Progress bars", "Text fields", "Lists", "Tabs"];
+/// The colors to choose from for what is chosen or switched on: its name,
+/// and the color in the light and in the dark theme.
+pub const ACCENTS: [(&str, u32, u32); 4] = [("Blue accent", LIGHT.accent, DARK.accent), ("Green accent", 0x2E8B57, 0x5CC98A), ("Honey accent", 0xB87A00, 0xF2C14E), ("Rose accent", 0xC2456B, 0xF08BA8)];
 /// The list takes no more lines than this.
 const MAX_LINES: usize = 50;
 
@@ -57,7 +61,8 @@ impl Gallery {
         let progress = form.add(Rect::new(104, 234, 272, 24), "", Kind::Progress { value: 50, max: 100 });
         let off = form.add(Rect::new(24, 284, 120, 32), "Disabled", Kind::Button { primary: false });
         form.set_enabled(off, false);
-        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off]);
+        let accent = form.add_select(Rect::new(448, 92, 168, 32), &ACCENTS.map(|(name, ..)| name));
+        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, accent]);
 
         // The second: a line typed in the field goes into the list.
         let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);
@@ -79,7 +84,7 @@ impl Gallery {
             pages[2].push(button);
         }
 
-        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, list, chosen, tabs, pages };
+        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, list, chosen, tabs, accent, pages };
         gallery.show_page(0);
         gallery
     }
@@ -91,6 +96,13 @@ impl Gallery {
                 self.form.set_visible(*id, i == page);
             }
         }
+    }
+
+    /// The light or the dark theme, with the accent color chosen.
+    fn show_theme(&mut self) {
+        let (dark, (_, light_accent, dark_accent)) = (self.form.value(self.dark) != 0, ACCENTS[self.form.value(self.accent) as usize % ACCENTS.len()]);
+        let theme = if dark { Theme { accent: dark_accent, ..DARK } } else { Theme { accent: light_accent, ..LIGHT } };
+        self.form.set_theme(theme);
     }
 
     fn show_level(&mut self, level: u32) {
@@ -117,14 +129,22 @@ impl Gallery {
                 self.clicks += 1;
                 self.show_clicks();
             }
+            // Reset asks first; the last button of the question is "Reset".
             Event::Clicked(id) if id == self.reset => {
+                self.form.ask("Reset the gallery?", "The counter, the slider, the colors and\nthe list go back to how they were.", &["Cancel", "Reset"]);
+            }
+            Event::Answered(1) => {
                 self.clicks = 0;
                 self.show_clicks();
                 self.show_level(50);
                 self.form.set_items(self.list, PARTS.iter().map(|part| String::from(*part)).collect());
                 self.form.set_text(self.field, "");
                 self.show_chosen();
+                self.form.set_value(self.accent, 0);
+                self.form.set_value(self.dark, 0);
+                self.show_theme();
             }
+            Event::Chosen(id, _) if id == self.accent => self.show_theme(),
             Event::Chosen(id, _) if id == self.list => self.show_chosen(),
             Event::Chosen(id, page) if id == self.tabs => self.show_page(page),
             Event::Submitted(id) if id == self.field => {
@@ -141,7 +161,7 @@ impl Gallery {
                 }
             }
             Event::Toggled(id, on) if id == self.enable => self.form.set_enabled(self.slider, on),
-            Event::Toggled(id, on) if id == self.dark => self.form.set_theme(if on { DARK } else { LIGHT }),
+            Event::Toggled(id, _) if id == self.dark => self.show_theme(),
             Event::Changed(id, level) if id == self.slider => self.show_level(level),
             _ => {}
         }
@@ -157,8 +177,10 @@ pub fn run(window: usize) {
             return;
         }
         let event = match input::read_key() {
-            Key::Ctrl('q') | Key::Escape => return,
-            Key::Char('q') if !gallery.form.typing() => return,
+            Key::Ctrl('q') => return,
+            // Esc closes a menu or a question first.
+            Key::Escape if !gallery.form.popup() => return,
+            Key::Char('q') if !gallery.form.typing() && !gallery.form.popup() => return,
             Key::Ctrl('d') if session::current().is_none_or(session::is_closed) => return,
             Key::Pointer(x, y, down) => gallery.form.pointer(x as usize, y as usize, down),
             Key::Resized => {

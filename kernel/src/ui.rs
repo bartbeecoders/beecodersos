@@ -23,6 +23,13 @@
 //! widgets of that page and hides the others (`set_visible`). A button may
 //! carry a symbol (`symbols.rs`) before its text, and a symbol can be a
 //! widget by itself.
+//!
+//! Two things lie over the other widgets. A select shows one of a handful
+//! of choices; a click opens them in a menu under it, a click on one
+//! chooses it, a click anywhere else closes the menu and does nothing more.
+//! And a form can ask a question (`ask`): a panel in the middle with a
+//! title, a few lines and buttons, the rest of the window dimmed; until it
+//! is answered (`Event::Answered`) the pointer and the keys reach nothing else.
 
 use crate::font::{GLYPH_HEIGHT, GLYPH_WIDTH};
 use crate::gfx::{Canvas, Rect};
@@ -211,6 +218,9 @@ pub enum Kind {
     List { chosen: usize, top: usize },
     /// The widget's `items` as names in a row, one of them chosen.
     Tabs { chosen: usize },
+    /// One of the widget's `items`, shown like a button; pressed, it opens
+    /// them all in a menu below it.
+    Select { chosen: usize },
     /// The widget's `icon`, in the middle of its rectangle (twice as large
     /// with room for it).
     Icon,
@@ -253,6 +263,20 @@ pub enum Event {
     Submitted(usize),
     /// Another line of a list or another tab was chosen (its place in `items`).
     Chosen(usize, usize),
+    /// The question of `Form::ask` was answered with this button (its place
+    /// among the buttons; Esc is the first).
+    Answered(usize),
+}
+
+/// A question over the form, see `Form::ask`.
+struct Dialog {
+    title: String,
+    lines: Vec<String>,
+    buttons: Vec<String>,
+    /// The button under the pointer, the one held, and the one Enter presses.
+    hover: Option<usize>,
+    pressed: Option<usize>,
+    focus: usize,
 }
 
 /// The widgets of one window.
@@ -268,6 +292,13 @@ pub struct Form {
     hover_row: Option<(usize, usize)>,
     /// The button went down on a list's bar: it is being dragged.
     scrolling: bool,
+    /// The select whose menu is open.
+    open: Option<usize>,
+    /// The question being asked.
+    dialog: Option<Dialog>,
+    /// The size of the picture the form was last drawn on: the question
+    /// lies in its middle.
+    size: core::cell::Cell<(usize, usize)>,
     /// Was the button down at the last `pointer`?
     down: bool,
     /// Something looks different since the last `take_dirty`.
@@ -276,7 +307,7 @@ pub struct Form {
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, down: false, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, open: None, dialog: None, size: core::cell::Cell::new((640, 400)), down: false, dirty: true }
     }
 
     /// One more widget; returns its number.
@@ -298,6 +329,39 @@ impl Form {
         let id = self.add(rect, "", Kind::Tabs { chosen: 0 });
         self.widgets[id].items = names.iter().map(|name| String::from(*name)).collect();
         id
+    }
+
+    /// A select with these choices, the first one chosen; returns its number.
+    pub fn add_select(&mut self, rect: Rect, choices: &[&str]) -> usize {
+        let id = self.add(rect, "", Kind::Select { chosen: 0 });
+        self.widgets[id].items = choices.iter().map(|choice| String::from(*choice)).collect();
+        id
+    }
+
+    /// Ask a question over the form: a title, text (lines parted by '\n')
+    /// and buttons, of which the last is the one Enter presses at first.
+    /// `Event::Answered` tells which one it was; Esc is the first. Until
+    /// then nothing else in the form takes clicks or keys.
+    pub fn ask(&mut self, title: &str, text: &str, buttons: &[&str]) {
+        if buttons.is_empty() {
+            return;
+        }
+        self.open = None;
+        (self.hover, self.pressed, self.hover_row, self.scrolling) = (None, None, None, false);
+        self.dialog = Some(Dialog {
+            title: String::from(title),
+            lines: text.lines().map(String::from).collect(),
+            buttons: buttons.iter().map(|button| String::from(*button)).collect(),
+            hover: None,
+            pressed: None,
+            focus: buttons.len() - 1,
+        });
+        self.dirty = true;
+    }
+
+    /// Is a menu open or a question asked? (Then Esc is for the form.)
+    pub fn popup(&self) -> bool {
+        self.open.is_some() || self.dialog.is_some()
     }
 
     /// A symbol as a widget; returns its number.
@@ -336,6 +400,9 @@ impl Form {
         if self.hover_row.is_some_and(|(widget, _)| widget == id) {
             self.hover_row = None;
         }
+        if self.open == Some(id) {
+            self.open = None;
+        }
     }
 
     /// Other lines for a list; the first is chosen.
@@ -362,7 +429,7 @@ impl Form {
         match self.widgets.get(id).map(|w| w.kind) {
             Some(Kind::Slider { value, .. } | Kind::Progress { value, .. }) => value,
             Some(Kind::Checkbox { on } | Kind::Switch { on }) => on as u32,
-            Some(Kind::List { chosen, .. } | Kind::Tabs { chosen }) => chosen as u32,
+            Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen }) => chosen as u32,
             _ => 0,
         }
     }
@@ -374,7 +441,7 @@ impl Form {
             self.choose(id, new as usize);
             return;
         }
-        if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Tabs { .. })) {
+        if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Tabs { .. } | Kind::Select { .. })) {
             self.choose_tab(id, new as usize);
             return;
         }
@@ -504,14 +571,103 @@ impl Form {
         Self::tab_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)
     }
 
-    /// Choose a tab (the last one, for a number too large).
+    /// Choose a tab, or a choice of a select (the last one, for a number too large).
     fn choose_tab(&mut self, id: usize, tab: usize) -> Option<Event> {
         let w = self.widgets.get_mut(id)?;
-        let Kind::Tabs { chosen } = w.kind else { return None };
+        let (Kind::Tabs { chosen } | Kind::Select { chosen }) = w.kind else { return None };
         let tab = tab.min(w.items.len().checked_sub(1)?);
-        w.kind = Kind::Tabs { chosen: tab };
+        w.kind = if matches!(w.kind, Kind::Tabs { .. }) { Kind::Tabs { chosen: tab } } else { Kind::Select { chosen: tab } };
         self.dirty |= tab != chosen;
         (tab != chosen).then_some(Event::Chosen(id, tab))
+    }
+
+    /// Where the menu of a select is: under it, a row for each choice.
+    fn menu_rect(w: &Widget) -> Rect {
+        Rect::new(w.rect.x, w.rect.y + w.rect.height + 2, w.rect.width, w.items.len() * ROW + 2 * LIST_PAD)
+    }
+
+    /// The choice of a select's menu at this place, if any.
+    fn menu_row(w: &Widget, x: usize, y: usize) -> Option<usize> {
+        let menu = Self::menu_rect(w);
+        let row = y.checked_sub(menu.y + LIST_PAD)? / ROW;
+        (x >= menu.x && x < menu.x + menu.width && row < w.items.len()).then_some(row)
+    }
+
+    /// The pointer while a menu is open: it is all there is.
+    fn menu_pointer(&mut self, id: usize, x: usize, y: usize, first: bool) -> Option<Event> {
+        let row = Self::menu_row(&self.widgets[id], x, y);
+        let before = (self.hover, self.hover_row);
+        (self.hover, self.hover_row) = (None, row.map(|row| (id, row)));
+        self.dirty |= before != (self.hover, self.hover_row);
+        if !first {
+            return None;
+        }
+        // A press closes it: on a choice, that one is chosen; anywhere
+        // else nothing more happens (what lies there is not pressed).
+        (self.open, self.pressed, self.hover_row, self.dirty) = (None, None, None, true);
+        row.and_then(|row| self.choose_tab(id, row))
+    }
+
+    /// Where the question's panel is, and each of its buttons (from the
+    /// right: the last one in the corner).
+    fn dialog_layout(&self, dialog: &Dialog) -> (Rect, Vec<Rect>) {
+        let (width, height) = self.size.get();
+        let w = 380.min(width.saturating_sub(16));
+        let h = 16 + 24 + 8 + dialog.lines.len() * 20 + 16 + 32 + 16;
+        let panel = Rect::new(width.saturating_sub(w) / 2, height.saturating_sub(h) / 2, w, h);
+        let mut right = panel.x + w.saturating_sub(16);
+        let mut buttons = alloc::vec![Rect::new(0, 0, 0, 0); dialog.buttons.len()];
+        for (i, name) in dialog.buttons.iter().enumerate().rev() {
+            let width = (name.chars().count() * GLYPH_WIDTH + 32).min(right.saturating_sub(panel.x));
+            buttons[i] = Rect::new(right - width, panel.y + h - 48, width, 32);
+            right = buttons[i].x.saturating_sub(8);
+        }
+        (panel, buttons)
+    }
+
+    /// The question is answered: it goes away.
+    fn answer(&mut self, button: usize) -> Option<Event> {
+        self.dialog = None;
+        self.dirty = true;
+        Some(Event::Answered(button))
+    }
+
+    /// The pointer while a question is asked: only its buttons take it.
+    fn dialog_pointer(&mut self, x: usize, y: usize, down: bool, first: bool) -> Option<Event> {
+        let Some(dialog) = self.dialog.as_ref() else { return None };
+        let (_, buttons) = self.dialog_layout(dialog);
+        let at = buttons.iter().position(|r| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+        let was_down = self.down;
+        let dialog = self.dialog.as_mut()?;
+        let before = (dialog.hover, dialog.pressed, dialog.focus);
+        if first {
+            dialog.pressed = at;
+            dialog.focus = at.unwrap_or(dialog.focus);
+        }
+        let clicked = if !down && was_down { dialog.pressed.take().filter(|button| at == Some(*button)) } else { None };
+        dialog.hover = at.filter(|button| dialog.pressed.is_none_or(|p| p == *button));
+        self.dirty |= before != (dialog.hover, dialog.pressed, dialog.focus);
+        clicked.and_then(|button| self.answer(button))
+    }
+
+    /// A key while a question is asked: Tab and the arrows go from button
+    /// to button, Enter or Space presses the one in the accent color, Esc
+    /// the first.
+    fn dialog_key(&mut self, key: Key) -> Option<Event> {
+        let dialog = self.dialog.as_mut()?;
+        let count = dialog.buttons.len();
+        match key {
+            Key::Tab | Key::Right => dialog.focus = (dialog.focus + 1) % count,
+            Key::Left => dialog.focus = (dialog.focus + count - 1) % count,
+            Key::Enter | Key::Char(' ') => {
+                let button = dialog.focus;
+                return self.answer(button);
+            }
+            Key::Escape => return self.answer(0),
+            _ => return None,
+        }
+        self.dirty = true;
+        None
     }
 
     /// A key for the text field that has the focus.
@@ -591,6 +747,10 @@ impl Form {
                 None
             }
             Kind::Tabs { .. } if first => Self::tab_at(w, x).and_then(|tab| self.choose_tab(id, tab)),
+            Kind::Select { .. } if first => {
+                (self.open, self.hover_row, self.dirty) = (Some(id), None, true);
+                None
+            }
             _ => None,
         }
     }
@@ -610,10 +770,18 @@ impl Form {
     /// The pointer is at (x, y) of the window's content, with the left
     /// button down or not. Call it for every `Key::Pointer`.
     pub fn pointer(&mut self, x: usize, y: usize, down: bool) -> Option<Event> {
+        let first = down && !self.down;
+        if self.dialog.is_some() || self.open.is_some() {
+            let event = match self.open {
+                Some(id) if self.dialog.is_none() => self.menu_pointer(id, x, y, first),
+                _ => self.dialog_pointer(x, y, down, first),
+            };
+            self.down = down;
+            return event;
+        }
         let before = (self.hover, self.pressed, self.focus, self.hover_row);
         let at = self.at(x, y);
         let mut event = None;
-        let first = down && !self.down;
         if first {
             self.pressed = at;
             if at.is_some() {
@@ -650,6 +818,16 @@ impl Form {
     /// Space or Enter presses it, the arrows, Home and End move a slider
     /// or choose in a list; a text field takes what is typed.
     pub fn key(&mut self, key: Key) -> Option<Event> {
+        if self.dialog.is_some() {
+            return self.dialog_key(key);
+        }
+        if self.open.is_some() && matches!(key, Key::Tab | Key::Escape) {
+            // The menu closes; Tab then goes on to the next widget.
+            (self.open, self.hover_row, self.dirty) = (None, None, true);
+            if key == Key::Escape {
+                return None;
+            }
+        }
         if key == Key::Tab {
             let count = self.widgets.len();
             let from = self.focus.map_or(0, |f| f + 1);
@@ -662,6 +840,13 @@ impl Form {
         let event = match (key, self.widgets[id].kind) {
             (_, Kind::Field { cursor }) => self.edit(id, cursor, key),
             (_, Kind::List { chosen, .. }) => self.list_key(id, chosen, key),
+            (Key::Enter | Key::Char(' '), Kind::Select { .. }) => {
+                self.open = if self.open == Some(id) { None } else { Some(id) };
+                (self.hover_row, self.dirty) = (None, true);
+                None
+            }
+            (Key::Up, Kind::Select { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
+            (Key::Down, Kind::Select { chosen }) => self.choose_tab(id, chosen + 1),
             (Key::Left, Kind::Tabs { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
             (Key::Right, Kind::Tabs { chosen }) => self.choose_tab(id, chosen + 1),
             (Key::Enter | Key::Char(' '), _) => self.press(id),
@@ -675,11 +860,86 @@ impl Form {
         event
     }
 
-    /// Draw the whole form: the window's background, then every widget.
+    /// Draw the whole form: the window's background, then every widget,
+    /// then what lies over them: an open menu, a question.
     pub fn draw(&self, canvas: &Canvas) {
+        self.size.set((canvas.width(), canvas.height()));
         canvas.fill_rect(canvas.bounds(), self.theme.surface);
         for (id, widget) in self.widgets.iter().enumerate().filter(|(_, widget)| widget.visible) {
             self.draw_widget(canvas, id, widget);
+        }
+        if let Some(id) = self.open {
+            self.draw_menu(canvas, id, &self.widgets[id]);
+        }
+        if let Some(dialog) = &self.dialog {
+            self.draw_dialog(canvas, dialog);
+        }
+    }
+
+    /// A button: its box, and its symbol and text together in the middle.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_button(&self, canvas: &Canvas, r: Rect, text: &str, icon: Option<Symbol>, primary: bool, hover: bool, pressed: bool, tone: &dyn Fn(u32) -> u32, behind: u32) {
+        let t = &self.theme;
+        let (rest, ink) = if primary { (t.accent, t.accent_text) } else { (t.control, t.text) };
+        let lit = |by: u32| if primary { mix(rest, t.accent_text, by) } else if by > 40 { t.control_pressed } else { t.control_hover };
+        let fill = tone(if pressed { lit(70) } else if hover { lit(30) } else { rest });
+        round_box(canvas, r, 6, fill, tone(if primary { t.accent } else { t.border }), behind);
+        let glyphs = text.chars().count().min(r.width / GLYPH_WIDTH);
+        let before = if icon.is_none() { 0 } else if glyphs > 0 { symbols::SIZE + 8 } else { symbols::SIZE };
+        let start = r.x + r.width.saturating_sub(before + glyphs * GLYPH_WIDTH) / 2;
+        if let Some(symbol) = icon {
+            symbols::draw(canvas, start, r.y + r.height.saturating_sub(symbols::SIZE) / 2, symbol, tone(ink), 1);
+        }
+        let room = Rect::new(start + before, r.y, (r.x + r.width).saturating_sub(start + before), r.height);
+        text_in(canvas, room, text, tone(ink), fill, Align::Left, 1);
+    }
+
+    /// The open menu of a select: its choices in rows, a tick at the chosen one.
+    fn draw_menu(&self, canvas: &Canvas, id: usize, w: &Widget) {
+        let t = &self.theme;
+        let Kind::Select { chosen } = w.kind else { return };
+        let menu = Self::menu_rect(w);
+        round_box(canvas, menu, 6, t.control, t.accent, t.surface);
+        for (row, choice) in w.items.iter().enumerate() {
+            let place = Rect::new(menu.x + LIST_PAD, menu.y + LIST_PAD + row * ROW, menu.width.saturating_sub(2 * LIST_PAD), ROW);
+            let back = if self.hover_row == Some((id, row)) { t.control_hover } else { t.control };
+            round_rect(canvas, place, 4, back, t.control);
+            text_in(canvas, Rect::new(place.x + 6, place.y, place.width.saturating_sub(12 + symbols::SIZE), ROW), choice, t.text, back, Align::Left, 1);
+            if row == chosen && place.width > 2 * symbols::SIZE {
+                symbols::draw(canvas, place.x + place.width - symbols::SIZE - 4, place.y + (ROW - symbols::SIZE) / 2, Symbol::Check, t.accent, 1);
+            }
+        }
+    }
+
+    /// The question: the form dimmed, and a panel in its middle.
+    fn draw_dialog(&self, canvas: &Canvas, dialog: &Dialog) {
+        let t = &self.theme;
+        let mut row = alloc::vec![0u32; canvas.width()];
+        for y in 0..canvas.height() {
+            for (x, pixel) in row.iter_mut().enumerate() {
+                *pixel = mix(canvas.pixel(x, y), 0x000000, 110);
+            }
+            canvas.put_row(0, y, &row);
+        }
+        let (panel, buttons) = self.dialog_layout(dialog);
+        round_box(canvas, panel, 10, t.surface, t.border, mix(t.surface, 0x000000, 110));
+        let inside = Rect::new(panel.x + 16, panel.y + 16, panel.width.saturating_sub(32), 24);
+        text_in(canvas, inside, &dialog.title, t.text, t.surface, Align::Left, 1);
+        // The title once more, a pixel to the right: bold.
+        for (i, c) in dialog.title.chars().take(inside.width.saturating_sub(1) / GLYPH_WIDTH).enumerate() {
+            let code = crate::vga::cp437(c) as usize;
+            for (gy, bits) in crate::font::FONT[code].iter().enumerate() {
+                for gx in (0..GLYPH_WIDTH).filter(|gx| bits & (0x80 >> gx) != 0) {
+                    canvas.fill_rect(Rect::new(inside.x + i * GLYPH_WIDTH + gx + 1, inside.y + 4 + gy, 1, 1), t.text);
+                }
+            }
+        }
+        for (i, line) in dialog.lines.iter().enumerate() {
+            text_in(canvas, Rect::new(inside.x, panel.y + 48 + i * 20, inside.width, 20), line, t.muted, t.surface, Align::Left, 1);
+        }
+        for (i, (place, name)) in buttons.iter().zip(&dialog.buttons).enumerate() {
+            let (hover, pressed) = (dialog.hover == Some(i), dialog.pressed == Some(i) && dialog.hover == Some(i));
+            self.draw_button(canvas, *place, name, None, i == dialog.focus, hover, pressed, &|color| color, t.surface);
         }
     }
 
@@ -699,20 +959,17 @@ impl Form {
         match w.kind {
             Kind::Label => text_in(canvas, r, &w.text, tone(t.text), t.surface, Align::Left, 1),
             Kind::Heading => text_in(canvas, r, &w.text, tone(t.text), t.surface, Align::Left, 2),
-            Kind::Button { primary } => {
-                let (rest, text) = if primary { (t.accent, t.accent_text) } else { (t.control, t.text) };
-                let lit = |by: u32| if primary { mix(rest, t.accent_text, by) } else if by > 40 { t.control_pressed } else { t.control_hover };
-                let fill = tone(if pressed { lit(70) } else if hover { lit(30) } else { rest });
-                round_box(canvas, r, 6, fill, tone(if primary { t.accent } else { t.border }), t.surface);
-                // The symbol and the text together in the middle.
-                let glyphs = w.text.chars().count().min(r.width / GLYPH_WIDTH);
-                let before = if w.icon.is_none() { 0 } else if glyphs > 0 { symbols::SIZE + 8 } else { symbols::SIZE };
-                let start = r.x + r.width.saturating_sub(before + glyphs * GLYPH_WIDTH) / 2;
-                if let Some(symbol) = w.icon {
-                    symbols::draw(canvas, start, middle(symbols::SIZE), symbol, tone(text), 1);
+            Kind::Button { primary } => self.draw_button(canvas, r, &w.text, w.icon, primary, hover, pressed, &tone, t.surface),
+            Kind::Select { chosen } => {
+                let open = self.open == Some(id);
+                let fill = tone(if open { t.control_pressed } else if hover { t.control_hover } else { t.control });
+                round_box(canvas, r, 6, fill, tone(if open { t.accent } else { t.border }), t.surface);
+                let name = w.items.get(chosen).map_or("", |choice| choice.as_str());
+                text_in(canvas, Rect::new(r.x + 10, r.y, r.width.saturating_sub(36), r.height), name, tone(t.text), fill, Align::Left, 1);
+                // An arrow down at the right: there is more to choose.
+                for i in 0..5 {
+                    canvas.fill_rect(Rect::new((r.x + r.width).saturating_sub(22) + i, middle(5) + i, 9 - 2 * i, 1), tone(t.muted));
                 }
-                let room = Rect::new(start + before, r.y, (r.x + r.width).saturating_sub(start + before), r.height);
-                text_in(canvas, room, &w.text, tone(text), fill, Align::Left, 1);
             }
             Kind::Icon => {
                 let Some(symbol) = w.icon else { return };

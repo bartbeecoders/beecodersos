@@ -58,6 +58,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: the gallery does what its widgets say", ui_gallery),
     ("widgets: typing in a text field, choosing and scrolling in a list", ui_field_list),
     ("widgets: tabs, hidden widgets, symbols and buttons with one", ui_tabs_symbols),
+    ("widgets: a select's menu and a question lie over the rest", ui_popups),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -1955,6 +1956,102 @@ fn ui_tabs_symbols() -> TestResult {
     Ok(())
 }
 
+fn ui_popups() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{mix, Event, Form, Kind, LIGHT};
+    let surface = Surface::new(400, 200, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    let select = form.add_select(Rect::new(10, 10, 120, 32), &["Red", "Green", "Blue"]);
+    // Under the select, where its menu opens (44..122: three rows from 47).
+    let under = form.add(Rect::new(10, 50, 120, 30), "Under", Kind::Button { primary: false });
+    let click = |form: &mut Form, x: usize, y: usize| {
+        form.pointer(x, y, true);
+        form.pointer(x, y, false)
+    };
+    check!(!form.popup());
+    check_eq!(click(&mut form, 20, 20), None);
+    check!(form.popup());
+    // The second row: chosen, and the button under it is not clicked.
+    check_eq!(form.pointer(20, 47 + 30, true), Some(Event::Chosen(select, 1)));
+    check_eq!(form.pointer(20, 47 + 30, false), None);
+    check!(!form.popup());
+    check_eq!(form.value(select), 1);
+    // Open, and a press beside the menu: closed, nothing chosen, nothing clicked.
+    click(&mut form, 20, 20);
+    check_eq!(click(&mut form, 300, 60), None);
+    check_eq!((form.popup(), form.value(select)), (false, 1));
+    click(&mut form, 20, 20);
+    check_eq!(form.pointer(20, 47 + 30, true), None); // the row it had already
+    form.pointer(20, 47 + 30, false);
+    check_eq!(click(&mut form, 20, 60), Some(Event::Clicked(under))); // closed: the button again
+    // The keys: Down and Up choose, Space opens, Esc closes, Tab closes and goes on.
+    click(&mut form, 20, 20);
+    click(&mut form, 20, 20); // a press on the select itself closes its menu
+    check_eq!((form.popup(), form.focus()), (false, Some(select)));
+    check_eq!(form.key(Key::Down), Some(Event::Chosen(select, 2)));
+    check_eq!(form.key(Key::Down), None);
+    check_eq!(form.key(Key::Up), Some(Event::Chosen(select, 1)));
+    check_eq!((form.key(Key::Char(' ')), form.popup()), (None, true));
+    check_eq!((form.key(Key::Escape), form.popup(), form.focus()), (None, false, Some(select)));
+    form.key(Key::Enter);
+    check_eq!((form.key(Key::Tab), form.popup(), form.focus()), (None, false, Some(under)));
+    // Drawn open: the menu covers the button under the select; a tick at the chosen row.
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(100, 65), LIGHT.control);
+    click(&mut form, 20, 20);
+    form.pointer(399, 199, false);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(60, 46), canvas.pixel(100, 65)), (LIGHT.control, LIGHT.control));
+    check!((0..16).any(|x| canvas.pixel(107 + x, 47 + 24 + 12) == LIGHT.accent)); // the tick
+    check!((0..16).all(|x| canvas.pixel(107 + x, 47 + 12) != LIGHT.accent));
+    form.set_visible(select, false); // hidden while open: its menu goes too
+    check!(!form.popup());
+    form.set_visible(select, true);
+
+    // A question: on a picture of 400 x 200 its panel is 380 x 152 at 10,24,
+    // "Delete" (80 wide) at 294..374, 128..160 and "Keep" (64) at 222..286.
+    form.ask("Delete it?", "It is gone for good.\nReally.", &["Keep", "Delete"]);
+    check!(form.popup());
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(2, 2), mix(LIGHT.surface, 0, 110)); // the form is dimmed
+    check_eq!((canvas.pixel(200, 30), canvas.pixel(300, 134), canvas.pixel(230, 134)), (LIGHT.surface, LIGHT.accent, LIGHT.control));
+    // Nothing behind it takes a click or a key.
+    check_eq!(click(&mut form, 20, 60), None);
+    check_eq!(form.value(select), 1);
+    check_eq!(form.key(Key::Down), None);
+    // Pressed on a button and let go beside it: no answer. On it: the answer.
+    form.pointer(300, 140, true);
+    check_eq!(form.pointer(200, 60, false), None);
+    check!(form.popup());
+    check_eq!(click(&mut form, 230, 140), Some(Event::Answered(0)));
+    check!(!form.popup());
+    check_eq!(click(&mut form, 20, 60), Some(Event::Clicked(under)));
+    // Enter is the last button, Left or Tab goes to the other, Esc is the first.
+    let buttons = ["Keep", "Delete"];
+    form.ask("Delete it?", "", &buttons);
+    check_eq!(form.key(Key::Enter), Some(Event::Answered(1)));
+    form.ask("Delete it?", "", &buttons);
+    form.key(Key::Left);
+    check_eq!(form.key(Key::Char(' ')), Some(Event::Answered(0)));
+    form.ask("Delete it?", "", &buttons);
+    form.key(Key::Tab);
+    form.key(Key::Tab);
+    check_eq!(form.key(Key::Enter), Some(Event::Answered(1)));
+    form.ask("Delete it?", "", &buttons);
+    check_eq!(form.key(Key::Escape), Some(Event::Answered(0)));
+    // No buttons: no question (it could never be answered). A tiny picture: no trouble.
+    form.ask("Stuck?", "", &[]);
+    check!(!form.popup());
+    form.ask("A question with a very long title that does not fit", "and a long line of text below it, too", &["A long button", "Another long button"]);
+    let tiny = Surface::new(30, 20, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&tiny.canvas());
+    click(&mut form, 5, 5);
+    check_eq!(form.key(Key::Escape), Some(Event::Answered(0)));
+    Ok(())
+}
+
 fn ui_gallery() -> TestResult {
     use crate::gallery::Gallery;
     use crate::ui::{Event, DARK, LIGHT};
@@ -2007,7 +2104,25 @@ fn ui_gallery() -> TestResult {
     check_eq!(g.form.widget(g.list).map(|w| w.items.len()), Some(lines + 1));
     g.form.set_value(tabs, 0);
     g.event(Event::Chosen(tabs, 0));
+    // Another accent color, in the light and in the dark theme.
+    let (accent, honey) = (g.accent, crate::gallery::ACCENTS[2]);
+    g.form.set_value(accent, 2);
+    g.event(Event::Chosen(accent, 2));
+    check_eq!(g.form.theme, crate::ui::Theme { accent: honey.1, ..LIGHT });
+    click(&mut g, dark);
+    check_eq!(g.form.theme, crate::ui::Theme { accent: honey.2, ..DARK });
+    // Reset asks first: "Cancel" (Esc) changes nothing, "Reset" (Enter) does it.
     click(&mut g, reset);
+    check!(g.form.popup());
+    if let Some(event) = g.form.key(Key::Escape) {
+        g.event(event);
+    }
+    check_eq!((g.form.popup(), g.clicks, g.form.value(g.slider)), (false, 2, 80));
+    click(&mut g, reset);
+    if let Some(event) = g.form.key(Key::Enter) {
+        g.event(event);
+    }
+    check_eq!(g.form.theme, LIGHT);
     check_eq!((g.clicks, g.form.value(g.slider), text(&g, g.count)), (0, 50, String::from("Clicked 0 times")));
     check_eq!((g.form.widget(g.list).map(|w| w.items.len()), text(&g, g.chosen)), (Some(lines), String::from("Chosen: Buttons")));
     Ok(())

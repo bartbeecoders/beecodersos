@@ -35,10 +35,34 @@ $ sleep 1
 @keys spc
 $ sleep 1
 @screenshot 1920x1080 pixels 43,67=f4f6fa
+# The select "Blue accent" at 486..654, 154..186: a click opens its menu
+# under it (over the window's background), a click on its second row
+# (215..239) makes green what was blue.
+@screenshot 1920x1080 pixels 546,190=f4f6fa
+@mouse 232 -50
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 546,190=ffffff 68,158=3a6ea5
+@mouse 0 57
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 546,190=f4f6fa 68,158=2e8b57
+# "Reset" (194..290, 154..186) asks first: the window is dimmed behind the
+# question. Enter is its button "Reset": blue again.
+@mouse -318 -57
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 43,67=8b8c8e
+@keys ret
+$ sleep 1
+@screenshot 1920x1080 pixels 43,67=f4f6fa 68,158=3a6ea5
 # The tab "Text and lists" at 150..286, 114..144: its page has a list at
 # 374..654, 162..312, whose first line is chosen; a click on its fifth row
 # (261..285) chooses that one.
-@mouse -110 -89
+@mouse -24 -39
 @button left down
 @button left up
 $ sleep 1

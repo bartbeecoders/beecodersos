@@ -1918,12 +1918,12 @@ desktop.
   `monitor.scn` reads the window from the host on a 4-processor VM.
 - **Widgets:** `kernel/src/ui.rs` holds the parts a mouse-driven program
   is built from: a `Form` of labels, headings, buttons, check boxes,
-  switches, sliders, progress bars, text fields, lists, tabs and symbols,
-  in a light or a dark `Theme`, with
+  switches, sliders, progress bars, text fields, lists, tabs, selects and
+  symbols, in a light or a dark `Theme`, with
   rounded corners whose edge is mixed with what lies behind (`round_rect`).
   A form draws itself on a `Canvas` and turns the pointer and the keys into
   events (`Clicked`, `Toggled`, `Changed`, `Edited`, `Submitted`,
-  `Chosen`): a button is clicked when the
+  `Chosen`, `Answered`): a button is clicked when the
   left button goes down and up on it, a slider follows the pointer while
   the button is held (also beyond its ends), the widget under the pointer
   lights up; Tab goes to the next widget, Space or Enter presses it, the
@@ -1941,7 +1941,15 @@ desktop.
   folder, file, search, home, star, heart, info, warning, play, trash),
   drawn in the source as text; a button may carry one before its text
   (`set_icon`), and `add_icon` shows one by itself, twice as large where
-  there is room. A form knows nothing of windows, so
+  there is room. Two things lie over the other widgets: a select shows one
+  of a handful of choices and opens them in a menu under it (a click on a
+  choice chooses it, a click anywhere else only closes the menu; Up and
+  Down choose without opening, Space opens, Esc closes); and `Form::ask`
+  asks a question: the window dimmed, a panel in the middle with a title,
+  lines of text and buttons. Until it is answered nothing else takes
+  clicks or keys; Enter presses the button in the accent color (at first
+  the last one), Tab and the arrows go to another, Esc is the first. A
+  form knows nothing of windows, so
   the self-tests press its buttons on a picture in memory. A window's
   program asks for the pointer in pixels with `console::pane_pointer` and
   then gets `Key::Pointer(x, y, down)` for a press, every move (the newest
@@ -1950,12 +1958,12 @@ desktop.
   is let go. `widgets` (or "Widgets" in the launcher) opens the gallery
   (`kernel/src/gallery.rs`): every widget, to try, and the example of a
   program made with them, on three tabs (a line typed in its field goes
-  into its list);
+  into its list, a select changes the accent color, "Reset" asks first);
   Esc leaves, and **q** too while no text field has the keys.
-  `desktop-widgets.scn` hovers, drags the slider, flips the theme, changes
-  tabs, chooses in the list and types in the field with a USB mouse and
-  keyboard. Not there yet: menus, dialogs, pictures, and widgets for apps
-  in the sandbox.
+  `desktop-widgets.scn` hovers, drags the slider, flips the theme, opens
+  the menu, answers the question, changes tabs, chooses in the list and
+  types in the field with a USB mouse and keyboard. Not there yet: menu
+  bars, pictures, tooltips, and widgets for apps in the sandbox.
 - `sleep SECONDS` waits (used by the tests while another window works).
 - The boot flags `desktop=off` and `desktop=on` decide for one boot, whatever
   was saved. The screen is set up before the disk is read, so a machine with
