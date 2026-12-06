@@ -71,6 +71,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: swatches, colors to choose one from", ui_swatches),
     ("widgets: a panel around others and a line between them take no clicks", ui_panel),
     ("widgets: a notice shows for a moment and goes by itself", ui_notice),
+    ("widgets: a chart, numbers as bars", ui_chart),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2079,7 +2080,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(22, at, "", 0, 0), None);
+    check_eq!(ui.add(23, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2996,6 +2997,51 @@ fn ui_notice() -> TestResult {
     let mut gallery = Gallery::new();
     gallery.event(Event::Answered(1));
     check_eq!(gallery.form.noticed(), Some("The gallery is as it was"));
+    Ok(())
+}
+
+fn ui_chart() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let items = |lines: &[&str]| lines.iter().map(|line| String::from(*line)).collect::<Vec<_>>();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let chart = form.add(Rect::new(10, 10, 180, 100), "", Kind::Chart);
+    form.set_items(chart, items(&["a\t10", "b\t5", "c\t0"]));
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    // The floor at 90, 60 pixels for the highest; each bar 45 wide in its 60.
+    // "a" is all of it (17..62, 30..90), "b" half (77..122, 60..90), "c" has none.
+    check_eq!((canvas.pixel(40, 35), canvas.pixel(40, 88), canvas.pixel(14, 60), canvas.pixel(65, 60)), (LIGHT.accent, LIGHT.accent, LIGHT.surface, LIGHT.surface));
+    check_eq!((canvas.pixel(100, 55), canvas.pixel(100, 65), canvas.pixel(100, 88)), (LIGHT.surface, LIGHT.accent, LIGHT.accent));
+    check_eq!((canvas.pixel(160, 85), canvas.pixel(160, 90), canvas.pixel(12, 90)), (LIGHT.surface, LIGHT.border, LIGHT.border));
+    // Nothing to click, and Tab passes it by.
+    let event = form.pointer(40, 60, true);
+    check_eq!((event, form.pointer(40, 60, false), form.focus()), (None, None, None));
+    // Other bars: a small one beside a large one still shows (2 pixels).
+    form.set_items(chart, items(&["big\t1000000", "small\t1"]));
+    check!(form.take_dirty());
+    canvas.fill_rect(Rect::new(0, 0, 200, 120), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(145, 89), canvas.pixel(145, 87), canvas.pixel(55, 35)), (LIGHT.accent, LIGHT.surface, LIGHT.accent));
+    // No number, not a number, very large ones, none at all, no room: no trouble.
+    form.set_items(chart, items(&["only a name", "x\tmany", "y\t18446744073709551615", "z\t-3"]));
+    form.draw(&canvas);
+    form.set_items(chart, Vec::new());
+    form.draw(&canvas);
+    let small = form.add(Rect::new(0, 0, 2, 10), "", Kind::Chart);
+    form.set_items(small, items(&["a\t1", "b\t2", "c\t3"]));
+    form.draw(&canvas);
+    let _ = Event::Clicked(0);
+    // For apps: kind 22, its text a line for each bar; other text, other bars.
+    let mut ui = AppUi::new();
+    let bars = ui.add(22, [0, 0, 100, 60], "a\t1\nb\t2\n", 0, 0).ok_or("no chart")?;
+    check_eq!(ui.form.widget(bars).map(|w| (w.kind, w.items.len())), Some((Kind::Chart, 2)));
+    check!(ui.set_text(bars, "c\t3\n"));
+    check_eq!(ui.form.widget(bars).map(|w| w.items.clone()), Some(items(&["c\t3"])));
     Ok(())
 }
 

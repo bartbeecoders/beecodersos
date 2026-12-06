@@ -1,5 +1,6 @@
 //! planets: the eight planets in a table. A click on a column's name puts
-//! them in that order; once more turns the order around. Esc leaves.
+//! them in that order; once more turns the order around. Under it the
+//! numbers of that column as bars. Esc leaves.
 #![no_std]
 #![no_main]
 
@@ -23,9 +24,9 @@ const PLANETS: [(&str, u32, u32, u32, u32); 8] = [
 ];
 const COLUMNS: [(&str, u32); 5] = [("Planet", 120), ("Diameter (km)", 136), ("Moons", 72), ("Day (hours)", 120), ("Year (days)", 120)];
 
-/// The rows in the order of a column, from small to large or the other way.
-fn rows(column: usize, down: bool) -> Vec<String> {
-    let mut planets = PLANETS;
+/// The planets in the order of a column, from small to large or the other way.
+fn sorted(column: usize, down: bool) -> Vec<(&'static str, u32, u32, u32, u32)> {
+    let mut planets = PLANETS.to_vec();
     match column {
         0 => planets.sort_by_key(|p| p.0),
         1 => planets.sort_by_key(|p| p.1),
@@ -36,7 +37,17 @@ fn rows(column: usize, down: bool) -> Vec<String> {
     if down {
         planets.reverse();
     }
-    planets.iter().map(|(name, km, moons, day, year)| format!("{name}\t{km}\t{moons}\t{day}\t{year}")).collect()
+    planets
+}
+
+fn rows(column: usize, down: bool) -> Vec<String> {
+    sorted(column, down).iter().map(|(name, km, moons, day, year)| format!("{name}\t{km}\t{moons}\t{day}\t{year}")).collect()
+}
+
+/// The numbers of a column in the same order (for the names: the diameters).
+fn bars(column: usize, down: bool) -> Vec<(&'static str, u32)> {
+    let mut planets = sorted(column, down);
+    planets.drain(..).map(|p| (p.0, [p.1, p.1, p.2, p.3, p.4][column.min(4)])).collect()
 }
 
 #[no_mangle]
@@ -44,14 +55,16 @@ pub extern "C" fn main() {
     ui::heading(24, 12, 400, 32, "Planets");
     // As they lie from the sun: by the length of their year.
     let (mut column, mut down) = (4, false);
-    let table = ui::table(24, 56, 592, 258, &COLUMNS, &rows(column, down));
-    let about = ui::label(24, 328, 592, 20, "");
-    let help = ui::label(24, 360, 592, 20, "Click the name of a column to sort by it; once more turns it around.");
+    let table = ui::table(24, 56, 592, 222, &COLUMNS, &rows(column, down));
+    let about = ui::label(24, 284, 592, 20, "");
+    let chart = ui::chart(24, 308, 592, 84, &[]);
+    ui::tip(table, "Click the name of a column to sort by it; once more turns it around");
     ui::anchor(table, ui::WIDE + ui::TALL);
     ui::anchor(about, ui::BOTTOM);
-    ui::anchor(help, ui::BOTTOM);
+    ui::anchor(chart, ui::WIDE + ui::BOTTOM);
     let show = |column: usize, down: bool| {
         ui::sorted(table, Some((column, down)));
+        ui::set_bars(chart, &bars(column, down));
         ui::set_text(about, &format!("By {}, {}", COLUMNS[column].0.to_lowercase(), match (column, down) {
             (0, false) => "from A to Z",
             (0, true) => "from Z to A",

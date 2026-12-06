@@ -47,6 +47,9 @@
 //! A notice (`notice`) is a line of words in the bottom right corner of the window that
 //! goes by itself after a few seconds: "Saved", and nothing to click.
 //!
+//! A chart shows numbers as bars side by side, each with its name under
+//! it and its number over it, as high as it is of the largest.
+//!
 //! A panel is a frame with a name in its top edge, around widgets that
 //! belong together (add it before them: widgets are drawn in the order
 //! they were added); a line parts what does not. Neither takes clicks or keys.
@@ -299,6 +302,9 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// The widget's `items` as bars: each a name, a tab and a whole number.
+    /// Nothing to click.
+    Chart,
     /// A frame around other widgets, with the widget's `text` as its name
     /// in the top edge (none: a plain frame). It is not filled.
     Panel,
@@ -376,7 +382,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -779,6 +785,7 @@ impl Form {
                 Kind::List { .. } => Kind::List { chosen: 0, top: 0 },
                 Kind::Tabs { .. } => Kind::Tabs { chosen: 0 },
                 Kind::Select { .. } => Kind::Select { chosen: 0 },
+                Kind::Chart => Kind::Chart,
                 _ => return,
             };
             widget.items = items;
@@ -1720,6 +1727,32 @@ impl Form {
                 if half > 0 && name.width > 12 {
                     canvas.fill_rect(name, t.surface);
                     text_in(canvas, Rect::new(name.x + 6, name.y, name.width - 12, name.height), &w.text, tone(t.muted), t.surface, Align::Left, 1);
+                }
+            }
+            Kind::Chart => {
+                // A row for the numbers at the top, one for the names at the bottom, the bars between.
+                let count = w.items.len();
+                if count == 0 || r.width < count || r.height < 2 * (GLYPH_HEIGHT + 4) + 2 {
+                    return;
+                }
+                let bars: Vec<(&str, u64)> = w.items.iter().map(|item| {
+                    let (name, number) = item.split_once('\t').unwrap_or((item, ""));
+                    (name, number.trim().parse().unwrap_or(0))
+                }).collect();
+                let most = bars.iter().map(|(_, number)| *number).max().unwrap_or(0).max(1);
+                let (floor, slot) = (r.y + r.height - GLYPH_HEIGHT - 4, r.width / count);
+                let room = floor - (r.y + GLYPH_HEIGHT + 4);
+                canvas.fill_rect(Rect::new(r.x, floor, r.width, 1), tone(t.border));
+                for (i, (name, number)) in bars.iter().enumerate() {
+                    // A bar that stands for something shows, however small beside the largest.
+                    let high = if *number == 0 { 0 } else { ((*number as u128 * room as u128 / most as u128) as usize).max(2) };
+                    let wide = (slot * 3 / 4).max(1);
+                    let x = r.x + i * slot;
+                    if high > 0 {
+                        round_rect(canvas, Rect::new(x + (slot - wide) / 2, floor - high, wide, high), 3.min(high / 2).min(wide / 2), tone(t.accent), t.surface);
+                    }
+                    text_in(canvas, Rect::new(x, floor - high - GLYPH_HEIGHT - 2, slot, GLYPH_HEIGHT), &alloc::format!("{number}"), tone(t.muted), t.surface, Align::Center, 1);
+                    text_in(canvas, Rect::new(x, floor + 3, slot, GLYPH_HEIGHT), name, tone(t.text), t.surface, Align::Center, 1);
                 }
             }
             Kind::Line => {

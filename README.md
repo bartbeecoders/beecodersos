@@ -1388,6 +1388,8 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   `planets` shows the eight planets in one: a click on a column's name
   sorts by it, once more turns the order around, and an arrow after the
   name shows which and how (`ui::sorted`, `ui_set` 6; `apps-planets.scn`).
+  Under the table a chart, kind 22 (`ui::chart`, `ui::set_bars`), has the
+  numbers of that column as bars in the same order.
   Tests: a self-test of the
   numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
   with a USB mouse and keyboard and reads the file. Not there yet: telling
@@ -2018,7 +2020,10 @@ desktop.
   click, or Left and Right (`Chosen`); the chosen one has a ring. A panel
   (`Kind::Panel`) is a frame with a name in its top edge around widgets
   that belong together (added before them), a line (`Kind::Line`) parts
-  the others; neither takes clicks or keys. A notice (`Form::notice`) is
+  the others; neither takes clicks or keys. A chart (`Kind::Chart`) shows
+  its items (a name, a tab, a whole number) as bars side by side, the
+  largest as high as the chart, each with its number over it and its name
+  under it. A notice (`Form::notice`) is
   a few words in a dark box in the window's bottom right corner that go
   by themselves after 2.5 seconds (`tick` takes them away); clicks and
   keys go on meanwhile. A

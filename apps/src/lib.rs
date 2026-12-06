@@ -247,6 +247,22 @@ pub mod ui {
     }
 
     /// Text twice as large.
+    /// Numbers as bars side by side, each with its name under it and its
+    /// number over it; the largest is as high as the chart. `set_bars`
+    /// gives it other ones.
+    pub fn chart(x: u32, y: u32, w: u32, h: u32, bars: &[(&str, u32)]) -> Id {
+        add(22, (x, y, w, h), &bar_text(bars), 0, 0)
+    }
+
+    /// Other bars for a chart.
+    pub fn set_bars(chart: Id, bars: &[(&str, u32)]) {
+        set_text(chart, &bar_text(bars));
+    }
+
+    fn bar_text(bars: &[(&str, u32)]) -> String {
+        bars.iter().map(|(name, number)| alloc::format!("{name}\t{number}\n")).collect()
+    }
+
     /// A frame around widgets that belong together, with a name in its top
     /// edge ("": none). Add it before the widgets inside it.
     pub fn panel(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
