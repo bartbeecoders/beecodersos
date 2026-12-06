@@ -12,6 +12,7 @@
 //!          (its pixels come with `ui_picture`), 14 text area (many lines),
 //!          25 segments (choices side by side, one chosen: text a line
 //!          for each, a the chosen one; event 6),
+//!          26 busy sign (a ring of dots with a light going round),
 //!          23 link (words to click: event 1), 24 badge (a number or a
 //!          word in a pill; no text: nothing),
 //!          22 chart (bars; text: a line for each, its name, a tab, a
@@ -124,6 +125,7 @@ impl AppUi {
             1 => self.form.add(rect, &name, Kind::Heading),
             20 => self.form.add(rect, &name, Kind::Panel),
             23 => self.form.add(rect, &name, Kind::Link),
+            26 => self.form.add(rect, "", Kind::Busy),
             24 => self.form.add(rect, &name, Kind::Badge),
             22 => {
                 let id = self.form.add(rect, "", Kind::Chart);

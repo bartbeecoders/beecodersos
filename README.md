@@ -2032,7 +2032,10 @@ desktop.
   typed (`desktop-widgets-secret.scn`). A field can have a hint
   (`Form::set_hint`; for apps `bee.ui_hint(widget, text, len)`,
   `ui::hint`): pale words that say what to type, in sight while the field
-  is empty (`tasks` has "What is there to do?"). A badge (`Kind::Badge`) is a number or a
+  is empty (`tasks` has "What is there to do?"). A busy sign
+  (`Kind::Busy`; for apps kind 26, `ui::busy`) is a ring of eight dots
+  with a light going round, one dot every 120 ms: `tick` turns it for as
+  long as it is in sight (`desktop-widgets-busy.scn`). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

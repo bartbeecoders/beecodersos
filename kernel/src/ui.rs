@@ -51,6 +51,10 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A busy sign (`Kind::Busy`) is a ring of eight dots with a light that
+//! goes round: something is going on, wait. It turns with `tick`, for as
+//! long as it is in sight.
+//!
 //! A field can have a hint (`set_hint`): pale words that say what to type,
 //! in sight for as long as the field is empty.
 //!
@@ -267,6 +271,8 @@ const STEP: usize = 30;
 /// (milliseconds), and the most characters of a tip.
 pub const TIP_DELAY: u64 = 600;
 pub const MAX_TIP: usize = 60;
+/// How long the light of a busy sign stays on one dot (milliseconds).
+pub const BUSY_STEP: u64 = 120;
 /// How long a notice shows (milliseconds).
 pub const NOTICE_TIME: u64 = 2500;
 /// A text area: the height of a row, the room above and under its rows,
@@ -318,6 +324,8 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// A ring of dots with a light going round: wait. Nothing to click.
+    Busy,
     /// The widget's `items` side by side in one frame, each as wide as
     /// the others; one of them is chosen.
     Segments { chosen: usize },
@@ -410,7 +418,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -506,6 +514,8 @@ pub struct Form {
     /// pointer has left it (it was pressed, or a key was).
     tip: Option<usize>,
     quiet: Option<usize>,
+    /// The time of the last `tick`: where the light of a busy sign is.
+    clock: u64,
     /// The notice that shows, and until when (`None`: from the next `tick` on).
     notice: Option<(String, Option<u64>)>,
     /// Something looks different since the last `take_dirty`.
@@ -514,7 +524,7 @@ pub struct Form {
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, notice: None, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, clock: 0, notice: None, dirty: true }
     }
 
     /// One more widget; returns its number.
@@ -747,10 +757,13 @@ impl Form {
             None => None,
         };
         let tip_due = self.tick_tip(now);
-        match (notice_due, tip_due) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        // A busy sign in sight: its light is one dot further every `BUSY_STEP`.
+        let busy_due = self.widgets.iter().any(|w| w.visible && w.kind == Kind::Busy).then(|| {
+            self.dirty |= now / BUSY_STEP != self.clock / BUSY_STEP;
+            (now / BUSY_STEP + 1).saturating_mul(BUSY_STEP)
+        });
+        self.clock = now;
+        [notice_due, tip_due, busy_due].into_iter().flatten().min()
     }
 
     fn tick_tip(&mut self, now: u64) -> Option<u64> {
@@ -1803,6 +1816,22 @@ impl Form {
                         text_in(canvas, inside, &w.items[segment], t.surface, tone(t.accent), Align::Center, 1);
                     } else {
                         text_in(canvas, inside, &w.items[segment], tone(t.text), tone(t.control), Align::Center, 1);
+                    }
+                }
+            }
+            Kind::Busy => {
+                // Eight dots on a ring; the light is on one, and fades behind it.
+                let side = r.width.min(r.height);
+                let dot = (side / 6).max(2);
+                if side >= 3 * dot {
+                    let reach = ((side - dot) / 2) as isize;
+                    let (cx, cy) = ((r.x + (r.width - dot) / 2) as isize, (r.y + (r.height - dot) / 2) as isize);
+                    let lit = (self.clock / BUSY_STEP % 8) as usize;
+                    const RING: [(isize, isize); 8] = [(0, -10), (7, -7), (10, 0), (7, 7), (0, 10), (-7, 7), (-10, 0), (-7, -7)];
+                    const FADE: [u32; 8] = [255, 200, 150, 110, 80, 60, 45, 35];
+                    for (i, (dx, dy)) in RING.iter().enumerate() {
+                        let place = Rect::new((cx + dx * reach / 10) as usize, (cy + dy * reach / 10) as usize, dot, dot);
+                        round_rect(canvas, place, dot / 2, mix(t.surface, tone(t.accent), FADE[(lit + 8 - i) % 8]), t.surface);
                     }
                 }
             }

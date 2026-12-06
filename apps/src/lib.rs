@@ -291,6 +291,13 @@ pub mod ui {
         add(24, (x, y, w, h), text, 0, 0)
     }
 
+    /// A ring of dots with a light going round: something is going on,
+    /// wait. It turns by itself while the app waits in `event`; show it
+    /// with `set_visible` only for as long as there is something to wait for.
+    pub fn busy(x: u32, y: u32, w: u32, h: u32) -> Id {
+        add(26, (x, y, w, h), "", 0, 0)
+    }
+
     /// Words to click, in the accent color: `Event::Clicked`, like a button.
     pub fn link(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
         add(23, (x, y, w, h), text, 0, 0)

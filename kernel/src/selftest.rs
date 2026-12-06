@@ -77,6 +77,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: segments, choices side by side", ui_segments),
     ("widgets: a secret field shows stars", ui_secret),
     ("widgets: a hint in a field while it is empty", ui_hint),
+    ("widgets: a busy sign, a light going round", ui_busy),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2085,7 +2086,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(26, at, "", 0, 0), None);
+    check_eq!(ui.add(27, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3272,6 +3273,67 @@ fn ui_hint() -> TestResult {
     check!(ui.set_hint(word, "Your name") && ui.form.widget(word).is_some_and(|w| w.hint == "Your name"));
     check!(!ui.set_hint(button, "no") && !ui.set_hint(99, "no"));
     check_eq!(ui.text(word).as_str(), "");
+    Ok(())
+}
+
+fn ui_busy() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Form, Kind, BUSY_STEP, LIGHT};
+    let surface = Surface::new(100, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(100, 100);
+    // In 60 x 60 at 20, 20: dots of 10, their middles 25 from the middle (50, 50).
+    // The top one is at 45..55, 20..30, the right one at 70..80, 45..55.
+    let busy = form.add(Rect::new(20, 20, 60, 60), "", Kind::Busy);
+    form.draw(&canvas);
+    form.take_dirty();
+    // At time 0 the light is on the top dot; the one after it (to the right, the
+    // light comes to it last) is the palest, the one before it the next brightest.
+    let (top, right, left) = (canvas.pixel(50, 25), canvas.pixel(75, 50), canvas.pixel(25, 50));
+    check_eq!((top, canvas.pixel(50, 50), canvas.pixel(22, 22)), (LIGHT.accent, LIGHT.surface, LIGHT.surface));
+    check!(right != LIGHT.surface && left != LIGHT.surface && right != top && left != top && right != left);
+    // It says when the light moves on, and until then there is nothing to draw.
+    check_eq!((form.tick(0), form.take_dirty()), (Some(BUSY_STEP), false));
+    check_eq!((form.tick(BUSY_STEP - 1), form.take_dirty()), (Some(BUSY_STEP), false));
+    // Two steps on the light is on the right dot, and the top one has faded.
+    check_eq!((form.tick(2 * BUSY_STEP), form.take_dirty()), (Some(3 * BUSY_STEP), true));
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(75, 50), LIGHT.accent);
+    check!(canvas.pixel(50, 25) != LIGHT.accent && canvas.pixel(50, 25) != LIGHT.surface);
+    // After eight steps it is where it was.
+    form.tick(8 * BUSY_STEP);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(50, 25), canvas.pixel(75, 50), canvas.pixel(25, 50)), (top, right, left));
+    // Nothing to click, Tab passes it by.
+    let pressed = form.pointer(50, 25, true);
+    check_eq!((pressed, form.pointer(50, 25, false), form.focus()), (None, None, None));
+    // Out of sight it does not ask to be told the time; in sight again it does.
+    form.take_dirty();
+    form.set_visible(busy, false);
+    check_eq!(form.tick(20 * BUSY_STEP), None);
+    form.take_dirty();
+    check_eq!((form.tick(30 * BUSY_STEP), form.take_dirty()), (None, false));
+    form.set_visible(busy, true);
+    check_eq!(form.tick(31 * BUSY_STEP + 5), Some(32 * BUSY_STEP));
+    // A very late time, or no room: no trouble.
+    form.tick(u64::MAX);
+    form.add(Rect::new(0, 0, 5, 40), "", Kind::Busy);
+    form.add(Rect::new(0, 0, 0, 0), "", Kind::Busy);
+    form.draw(&canvas);
+    // For apps: kind 26.
+    let mut ui = AppUi::new();
+    let sign = ui.add(26, [0, 0, 24, 24], "", 0, 0).ok_or("no busy sign")?;
+    check_eq!(ui.form.widget(sign).map(|w| w.kind), Some(Kind::Busy));
+    // The gallery's turns on its first page only.
+    let mut gallery = Gallery::new();
+    check!(gallery.form.tick(0).is_some() && gallery.form.widget(gallery.busy).is_some_and(|w| w.visible));
+    gallery.form.set_value(gallery.tabs, 1);
+    gallery.event(crate::ui::Event::Chosen(gallery.tabs, 1));
+    check_eq!(gallery.form.tick(BUSY_STEP), None);
     Ok(())
 }
 

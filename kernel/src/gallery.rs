@@ -19,6 +19,7 @@ pub struct Gallery {
     pub click: usize,
     pub about: usize,
     pub levels: usize,
+    pub busy: usize,
     pub secret: usize,
     pub reset: usize,
     pub enable: usize,
@@ -79,8 +80,10 @@ impl Gallery {
         form.set_items(levels, ["Low", "Half", "Full"].iter().map(|name| String::from(*name)).collect());
         form.set_value(levels, 1);
         form.set_tip(levels, "Segments: the level, in three steps");
+        let busy = form.add(Rect::new(448, 194, 24, 24), "", Kind::Busy);
+        let waiting = form.add(Rect::new(484, 194, 132, 24), "Busy as a bee", Kind::Label);
         let accent = form.add_select(Rect::new(448, 92, 168, 32), &ACCENTS.map(|(name, ..)| name));
-        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, levels, accent]);
+        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, levels, busy, waiting, accent]);
 
         // The second: a line typed in the field goes into the list.
         let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);
@@ -139,7 +142,7 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
+        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
         gallery.show_comb();
         gallery.show_jars();
         gallery.show_page(0);
