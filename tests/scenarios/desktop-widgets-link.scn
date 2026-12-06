@@ -1,0 +1,27 @@
+# A link in the widget gallery: words to click. The window's content is at
+# 38,62; "About the gallery" (164..300, 284..316 in the window) has its
+# words at 202..338, 354..370 on the screen, the line under them at 370.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 1
+# No line under it, and no notice.
+@screenshot 1920x1080 pixels 204,370=f4f6fa 336,370=f4f6fa 340,420=f4f6fa
+# The pointer starts at 960,540. On the link: the line, in the accent color.
+@mouse -700 -180
+$ sleep 1
+@screenshot 1920x1080 pixels 204,370=3a6ea5 336,370=3a6ea5 340,370=f4f6fa
+# A click: the gallery says something in a notice (318..662, 414..446).
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 340,420=1b2430 640,440=1b2430
+# Off the link: the line goes; a little later the notice does.
+@mouse 300 -100
+$ sleep 3
+@screenshot 1920x1080 pixels 204,370=f4f6fa 340,420=f4f6fa
+@keys esc
+$ sleep 1
+$ threads
+!~ widgets

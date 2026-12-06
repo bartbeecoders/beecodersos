@@ -17,6 +17,7 @@ pub struct Gallery {
     pub clicks: u32,
     pub count: usize,
     pub click: usize,
+    pub about: usize,
     pub reset: usize,
     pub enable: usize,
     pub dark: usize,
@@ -70,8 +71,10 @@ impl Gallery {
         let progress = form.add(Rect::new(104, 234, 272, 24), "", Kind::Progress { value: 50, max: 100 });
         let off = form.add(Rect::new(24, 284, 120, 32), "Disabled", Kind::Button { primary: false });
         form.set_enabled(off, false);
+        let about = form.add(Rect::new(164, 284, 136, 32), "About the gallery", Kind::Link);
+        form.set_tip(about, "A link: words to click");
         let accent = form.add_select(Rect::new(448, 92, 168, 32), &ACCENTS.map(|(name, ..)| name));
-        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, accent]);
+        pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, accent]);
 
         // The second: a line typed in the field goes into the list.
         let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);
@@ -126,7 +129,7 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
+        let mut gallery = Gallery { form, clicks: 0, count, click, about, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
         gallery.show_comb();
         gallery.show_jars();
         gallery.show_page(0);
@@ -190,6 +193,7 @@ impl Gallery {
                 self.clicks += 1;
                 self.show_clicks();
             }
+            Event::Clicked(id) if id == self.about => self.form.notice("Every pixel here is drawn by the kernel"),
             // Reset asks first; the last button of the question is "Reset".
             Event::Clicked(id) if id == self.reset => {
                 self.form.ask("Reset the gallery?", "The counter, the slider, the colors and\nthe list go back to how they were.", &["Cancel", "Reset"]);

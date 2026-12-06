@@ -47,6 +47,9 @@
 //! A notice (`notice`) is a line of words in the bottom right corner of the window that
 //! goes by itself after a few seconds: "Saved", and nothing to click.
 //!
+//! A link is words to click: in the accent color, with a line under them
+//! when the pointer is on them. It tells `Clicked`, like a button.
+//!
 //! A chart shows numbers as bars side by side, each with its name under
 //! it and its number over it, as high as it is of the largest.
 //!
@@ -302,6 +305,8 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// Words to click, in the accent color (`Event::Clicked`).
+    Link,
     /// The widget's `items` as bars: each a name, a tab and a whole number.
     /// Nothing to click.
     Chart,
@@ -1445,7 +1450,7 @@ impl Form {
             return Some(Event::Toggled(id, true));
         }
         match &mut self.widgets[id].kind {
-            Kind::Button { .. } => Some(Event::Clicked(id)),
+            Kind::Button { .. } | Kind::Link => Some(Event::Clicked(id)),
             Kind::Checkbox { on } | Kind::Switch { on } => {
                 *on = !*on;
                 Some(Event::Toggled(id, *on))
@@ -1727,6 +1732,15 @@ impl Form {
                 if half > 0 && name.width > 12 {
                     canvas.fill_rect(name, t.surface);
                     text_in(canvas, Rect::new(name.x + 6, name.y, name.width - 12, name.height), &w.text, tone(t.muted), t.surface, Align::Left, 1);
+                }
+            }
+            Kind::Link => {
+                // Darker while pressed; the line under the words while the pointer is on them.
+                let color = tone(if pressed { mix(t.accent, t.text, 96) } else { t.accent });
+                text_in(canvas, r, &w.text, color, t.surface, Align::Left, 1);
+                if hover && w.enabled {
+                    let wide = (w.text.chars().count() * GLYPH_WIDTH).min(r.width);
+                    canvas.fill_rect(Rect::new(r.x, (middle(GLYPH_HEIGHT) + GLYPH_HEIGHT).min(r.y + r.height.saturating_sub(1)), wide, 1), color);
                 }
             }
             Kind::Chart => {

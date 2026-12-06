@@ -72,6 +72,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a panel around others and a line between them take no clicks", ui_panel),
     ("widgets: a notice shows for a moment and goes by itself", ui_notice),
     ("widgets: a chart, numbers as bars", ui_chart),
+    ("widgets: a link, words to click", ui_link),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2080,7 +2081,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(23, at, "", 0, 0), None);
+    check_eq!(ui.add(24, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2997,6 +2998,58 @@ fn ui_notice() -> TestResult {
     let mut gallery = Gallery::new();
     gallery.event(Event::Answered(1));
     check_eq!(gallery.form.noticed(), Some("The gallery is as it was"));
+    Ok(())
+}
+
+fn ui_link() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    // Four letters (32 pixels) in a place of 100 x 24: the words at 14..30, the line under them at 30.
+    let link = form.add(Rect::new(10, 10, 100, 24), "More", Kind::Link);
+    let other = form.add(Rect::new(10, 50, 100, 24), "Less", Kind::Link);
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let count = |color: u32, y: usize| (10..110).filter(|x| canvas.pixel(*x, y) == color).count();
+    form.draw(&canvas);
+    // In the accent color, and no line under it.
+    check!((14..30).any(|y| count(LIGHT.accent, y) > 0));
+    check_eq!((count(LIGHT.accent, 30), count(LIGHT.text, 20)), (0, 0));
+    // The pointer on it: the line, as wide as the words.
+    check_eq!(form.pointer(20, 20, false), None);
+    form.draw(&canvas);
+    check_eq!((count(LIGHT.accent, 30), canvas.pixel(10, 30), canvas.pixel(41, 30), canvas.pixel(42, 30)), (32, LIGHT.accent, LIGHT.accent, LIGHT.surface));
+    // A click tells so, and the keys go there; Space and Enter click too, Tab goes on.
+    check_eq!((form.pointer(20, 20, true), form.pointer(20, 20, false), form.focus()), (None, Some(Event::Clicked(link)), Some(link)));
+    check_eq!((form.key(Key::Char(' ')), form.key(Key::Enter)), (Some(Event::Clicked(link)), Some(Event::Clicked(link))));
+    form.key(Key::Tab);
+    check_eq!((form.focus(), form.key(Key::Enter)), (Some(other), Some(Event::Clicked(other))));
+    // Pressed and let go beside it: nothing.
+    form.pointer(20, 20, true);
+    check_eq!(form.pointer(150, 80, false), None);
+    // Switched off: no click, no line, paler.
+    form.set_enabled(link, false);
+    form.pointer(20, 20, true);
+    check_eq!(form.pointer(20, 20, false), None);
+    form.draw(&canvas);
+    check_eq!((count(LIGHT.accent, 30), (14..30).map(|y| count(LIGHT.accent, y)).sum::<usize>()), (0, 0));
+    // No room: no trouble.
+    form.add(Rect::new(0, 0, 3, 0), "Long words", Kind::Link);
+    form.pointer(1, 0, false);
+    form.draw(&canvas);
+    // For apps: kind 23, a click is event 1.
+    let mut ui = AppUi::new();
+    let more = ui.add(23, [0, 0, 100, 24], "More", 0, 0).ok_or("no link")?;
+    check_eq!((ui.form.widget(more).map(|w| w.kind), ui.text(more).as_str()), (Some(Kind::Link), "More"));
+    check_eq!(AppUi::code(Event::Clicked(more)) >> 48, 1);
+    // The gallery's link says something in a notice.
+    let mut gallery = Gallery::new();
+    gallery.event(Event::Clicked(gallery.about));
+    check!(gallery.form.noticed().is_some());
     Ok(())
 }
 

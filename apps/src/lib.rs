@@ -283,6 +283,11 @@ pub mod ui {
         add(2, (x, y, w, h), text, 0, 0)
     }
 
+    /// Words to click, in the accent color: `Event::Clicked`, like a button.
+    pub fn link(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(23, (x, y, w, h), text, 0, 0)
+    }
+
     /// The button that matters most, in the accent color.
     pub fn primary_button(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
         add(3, (x, y, w, h), text, 0, 0)
