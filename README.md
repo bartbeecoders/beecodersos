@@ -2041,7 +2041,11 @@ desktop.
   `MIDDLE`, `AT_RIGHT`): the count of `tasks` is at the right. A
   paragraph (`Kind::Paragraph`; for apps kind 27, `ui::paragraph`) is
   words to read that go on in the next row by themselves, after the last
-  word that fits, in as many rows as its place has. A badge (`Kind::Badge`) is a number or a
+  word that fits, in as many rows as its place has. A second click on
+  the same line of a list or table within 400 ms (a double click) tells
+  `Clicked` for the list, as Enter does: the line is wanted, not only
+  chosen (the gallery says "Opened: ..." in a notice, `planets` a word
+  about the planet). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

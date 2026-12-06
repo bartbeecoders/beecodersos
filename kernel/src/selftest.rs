@@ -80,6 +80,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a busy sign, a light going round", ui_busy),
     ("widgets: a label at the left, in the middle or at the right", ui_align),
     ("widgets: a paragraph goes on in the next row", ui_paragraph),
+    ("widgets: a double click on a line of a list", ui_double_click),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -3453,6 +3454,50 @@ fn ui_paragraph() -> TestResult {
     check_eq!(ui.form.widget(about).map(|w| (w.kind, w.text.len())), Some((Kind::Paragraph, 500)));
     check!(ui.set_text(about, "one\ntwo"));
     check_eq!(ui.text(about).as_str(), "one\ntwo");
+    Ok(())
+}
+
+fn ui_double_click() -> TestResult {
+    use crate::gallery::Gallery;
+    use crate::gfx::Rect;
+    use crate::ui::{Event, Form, LIGHT, DOUBLE_CLICK};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 200);
+    // Rows of 24 from 14 on: the first at 14..38, the second at 38..62.
+    let list = form.add_list(Rect::new(10, 10, 180, 150), &["one", "two", "three"]);
+    let other = form.add_list(Rect::new(10, 165, 180, 30), &["solo"]);
+    let click = |form: &mut Form, y: usize, now: u64| {
+        form.tick(now);
+        let event = form.pointer(50, y, true);
+        event.or(form.pointer(50, y, false))
+    };
+    // A click chooses; one more on the same line in time: the list is clicked.
+    check_eq!(click(&mut form, 50, 1000), Some(Event::Chosen(list, 1)));
+    check_eq!((click(&mut form, 50, 1000 + DOUBLE_CLICK), form.value(list)), (Some(Event::Clicked(list)), 1));
+    // A third click is the first of a new pair, not a double click again.
+    check_eq!(click(&mut form, 50, 1100 + DOUBLE_CLICK), None);
+    check_eq!(click(&mut form, 50, 1200 + DOUBLE_CLICK), Some(Event::Clicked(list)));
+    // Too late: only a click on the line that is chosen already.
+    check_eq!(click(&mut form, 50, 5000), None);
+    check_eq!(click(&mut form, 50, 5001 + DOUBLE_CLICK), None);
+    // The second click was in time for the one before it, though.
+    check_eq!(click(&mut form, 50, 5100 + DOUBLE_CLICK), Some(Event::Clicked(list)));
+    // Two lines one after the other: each is chosen, none is wanted.
+    check_eq!((click(&mut form, 20, 9000), click(&mut form, 50, 9010)), (Some(Event::Chosen(list, 0)), Some(Event::Chosen(list, 1))));
+    // Nor a click in each of two lists, or one under the last line and one on it.
+    check_eq!((click(&mut form, 175, 9020), click(&mut form, 50, 9030), click(&mut form, 175, 9040)), (None, None, None));
+    // (The last click was in the other list: this one starts a pair, the next ends it.)
+    check_eq!((click(&mut form, 50, 9050), click(&mut form, 50, 9060)), (None, Some(Event::Clicked(list))));
+    check_eq!((click(&mut form, 50, 9070), click(&mut form, 120, 9080), click(&mut form, 50, 9090)), (None, None, None));
+    // The first line of the first list by a click, the keys there: Enter says the same as a double click.
+    form.key(Key::Up);
+    check_eq!(form.key(Key::Enter), Some(Event::Clicked(list)));
+    let _ = other;
+    // The gallery says which line was wanted.
+    let mut gallery = Gallery::new();
+    gallery.form.set_value(gallery.list, 2);
+    gallery.event(Event::Clicked(gallery.list));
+    check_eq!(gallery.form.noticed(), Some("Opened: Switches"));
     Ok(())
 }
 

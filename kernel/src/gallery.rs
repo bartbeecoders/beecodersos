@@ -242,6 +242,13 @@ impl Gallery {
             }
             Event::Chosen(id, _) if id == self.accent => self.show_theme(),
             Event::Chosen(id, _) if id == self.list => self.show_chosen(),
+            // A double click on a line, or Enter: the line is wanted.
+            Event::Clicked(id) if id == self.list => {
+                let line = self.form.value(self.list) as usize;
+                if let Some(name) = self.form.widget(self.list).and_then(|w| w.items.get(line)).cloned() {
+                    self.form.notice(&format!("Opened: {name}"));
+                }
+            }
             Event::Chosen(id, page) if id == self.tabs => self.show_page(page),
             Event::Submitted(id) if id == self.field => {
                 // The line typed becomes the list's last line, and the chosen one.

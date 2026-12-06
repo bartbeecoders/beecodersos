@@ -58,7 +58,7 @@ pub extern "C" fn main() {
     let table = ui::table(24, 56, 592, 222, &COLUMNS, &rows(column, down));
     let about = ui::label(24, 284, 592, 20, "");
     let chart = ui::chart(24, 308, 592, 84, &[]);
-    ui::tip(table, "Click the name of a column to sort by it; once more turns it around");
+    ui::tip(table, "Click a column's name to sort; double-click a planet");
     ui::anchor(table, ui::WIDE + ui::TALL);
     ui::anchor(about, ui::BOTTOM);
     ui::anchor(chart, ui::WIDE + ui::BOTTOM);
@@ -76,6 +76,12 @@ pub extern "C" fn main() {
     loop {
         match ui::event(10_000) {
             Event::Closed | Event::Key(bee::Key::Escape) => return,
+            // A double click on a planet, or Enter: a word about it.
+            Event::Clicked(id) if id == table => {
+                if let Some((name, km, moons, day, year)) = sorted(column, down).get(ui::value(table) as usize) {
+                    ui::notice(&format!("{name}: {km} km, {moons} moons, {day} h, {year} d"));
+                }
+            }
             Event::Header(id, clicked) if id == table && clicked < COLUMNS.len() => {
                 down = clicked == column && !down;
                 column = clicked;

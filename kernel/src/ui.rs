@@ -51,6 +51,10 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A second click on the same line of a list or table soon after the
+//! first (`DOUBLE_CLICK`) tells `Clicked` for the list, as Enter does: the
+//! line is not only chosen, it is wanted: open it.
+//!
 //! A paragraph (`Kind::Paragraph`) is words to read that go on in the next
 //! row by themselves, in whatever width it has; a label is one line.
 //!
@@ -280,6 +284,9 @@ const STEP: usize = 30;
 /// (milliseconds), and the most characters of a tip.
 pub const TIP_DELAY: u64 = 600;
 pub const MAX_TIP: usize = 60;
+/// Two clicks on a line of a list no further apart are a double click
+/// (milliseconds, by the time `tick` was told).
+pub const DOUBLE_CLICK: u64 = 400;
 /// How long the light of a busy sign stays on one dot (milliseconds).
 pub const BUSY_STEP: u64 = 120;
 /// How long a notice shows (milliseconds).
@@ -528,6 +535,9 @@ pub struct Form {
     /// pointer has left it (it was pressed, or a key was).
     tip: Option<usize>,
     quiet: Option<usize>,
+    /// The line of a list that was clicked last, and when (by `clock`):
+    /// one more click on it in time is a double click.
+    clicked: Option<(usize, usize, u64)>,
     /// The time of the last `tick`: where the light of a busy sign is.
     clock: u64,
     /// The notice that shows, and until when (`None`: from the next `tick` on).
@@ -538,7 +548,7 @@ pub struct Form {
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, clock: 0, notice: None, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, clicked: None, clock: 0, notice: None, dirty: true }
     }
 
     /// One more widget; returns its number.
@@ -1466,7 +1476,20 @@ impl Form {
                     self.scrolling = Self::on_list_bar(w, x);
                 }
                 if !self.scrolling {
-                    return if first { Self::list_row(w, y).and_then(|line| self.choose(id, line)) } else { None };
+                    if !first {
+                        return None;
+                    }
+                    let Some(line) = Self::list_row(w, y) else {
+                        self.clicked = None;
+                        return None;
+                    };
+                    // The same line again, soon: it is wanted, as with Enter.
+                    if self.clicked.is_some_and(|(list, last, when)| (list, last) == (id, line) && self.clock.saturating_sub(when) <= DOUBLE_CLICK) {
+                        self.clicked = None;
+                        return Some(Event::Clicked(id));
+                    }
+                    self.clicked = Some((id, line, self.clock));
+                    return self.choose(id, line);
                 }
                 // The bar: the line at this height comes to the middle.
                 let (rows, room) = (Self::list_rows(w), w.rect.height.saturating_sub(2 * LIST_PAD).max(1));

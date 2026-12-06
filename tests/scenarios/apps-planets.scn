@@ -36,6 +36,17 @@ $ sleep 1
 @mouse 260 178
 $ sleep 1
 @screenshot 1920x1080 pixels 600,205=3a6ea5 600,157=ffffff
+# No notice yet (it will be at 302..662, 414..446, over the chart).
+@screenshot 1920x1080 pixels 320,418=f4f6fa
+# The row is wanted, not only chosen: a word about Uranus in a notice, which
+# goes again. Enter says so here; a double click says the same, but the two
+# clicks of this test are half a second apart, more than a double click
+# allows (400 ms), so that one is tried in the self-test, with exact times.
+@keys ret
+$ sleep 1
+@screenshot 1920x1080 pixels 320,418=1b2430 650,440=1b2430 600,205=3a6ea5
+$ sleep 3
+@screenshot 1920x1080 pixels 320,418=f4f6fa
 $ threads
 ~ app +(waiting|ready)
 @keys esc
