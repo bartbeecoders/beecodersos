@@ -10,7 +10,8 @@
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
 //!          (its pixels come with `ui_picture`), 14 text area (many lines),
-//!          23 link (words to click: event 1),
+//!          23 link (words to click: event 1), 24 badge (a number or a
+//!          word in a pill; no text: nothing),
 //!          22 chart (bars; text: a line for each, its name, a tab, a
 //!          whole number),
 //!          20 panel (a frame around other widgets, its text in the top
@@ -120,6 +121,7 @@ impl AppUi {
             1 => self.form.add(rect, &name, Kind::Heading),
             20 => self.form.add(rect, &name, Kind::Panel),
             23 => self.form.add(rect, &name, Kind::Link),
+            24 => self.form.add(rect, &name, Kind::Badge),
             22 => {
                 let id = self.form.add(rect, "", Kind::Chart);
                 self.form.set_items(id, rows(text));

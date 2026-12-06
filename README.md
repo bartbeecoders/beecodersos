@@ -1382,7 +1382,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   saves and leaves through them, and looks for the notice ("Saved in
   memo.txt": `bee.ui_notice(text, len)`, `ui::notice`) that shows after a save. A radio button is kind 16 (`ui::radio`,
   with its group), a stepper kind 17 (`ui::stepper`), a panel kind 20 and a line kind
-  21 (`ui::panel`, `ui::line`), a link kind 23 (`ui::link`), swatches kind 19 (`ui::swatches`;
+  21 (`ui::panel`, `ui::line`), a link kind 23 (`ui::link`), a badge kind 24 (`ui::badge`), swatches kind 19 (`ui::swatches`;
   a line of six hex digits for each color, 16 at most), a table kind 18
   (`ui::table`; the first line of its text has the columns, event 11).
   `planets` shows the eight planets in one: a click on a column's name
@@ -2023,7 +2023,10 @@ desktop.
   the others; neither takes clicks or keys. A link (`Kind::Link`) is
   words to click, in the accent color and with a line under them while
   the pointer is on them: `Clicked`, like a button (the gallery has one:
-  `desktop-widgets-link.scn`). A chart (`Kind::Chart`) shows
+  `desktop-widgets-link.scn`). A badge (`Kind::Badge`) is a number or a
+  word in a small pill in the accent color, as wide as it needs, and
+  nothing at all without text (`tasks` has one beside its heading: how
+  many tasks). A chart (`Kind::Chart`) shows
   its items (a name, a tab, a whole number) as bars side by side, the
   largest as high as the chart, each with its number over it and its name
   under it. A notice (`Form::notice`) is

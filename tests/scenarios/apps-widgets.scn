@@ -12,6 +12,8 @@ $ sleep 1
 # The light background, "Add" in the accent color, an empty list (white),
 # "Done" pale: there is nothing to be done.
 @screenshot 1920x1080 pixels 43,67=f4f6fa 545,122=3a6ea5 300,177=ffffff
+# No badge beside the heading yet (it would be at 154.., 80..100).
+@screenshot 1920x1080 pixels 157,90=f4f6fa
 # A click in the field, a task typed, Enter: it is the list's first line, chosen.
 @mouse -760 -406
 @button left down
@@ -19,6 +21,8 @@ $ sleep 1
 @keys b u y spc h o n e y ret
 $ sleep 1
 @screenshot 1920x1080 pixels 300,177=3a6ea5
+# The badge says how many: a pill in the accent color, 24 wide for one digit.
+@screenshot 1920x1080 pixels 157,90=3a6ea5 174,90=3a6ea5 182,90=f4f6fa
 # It is kept in the app's own file.
 $ cat /apps/data/tasks/tasks.txt
 buy honey

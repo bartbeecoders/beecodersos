@@ -283,6 +283,13 @@ pub mod ui {
         add(2, (x, y, w, h), text, 0, 0)
     }
 
+    /// A number or a word in a small pill in the accent color, as wide as
+    /// it needs: how many there are, "New". `set_text` changes it; with ""
+    /// it does not show.
+    pub fn badge(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(24, (x, y, w, h), text, 0, 0)
+    }
+
     /// Words to click, in the accent color: `Event::Clicked`, like a button.
     pub fn link(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
         add(23, (x, y, w, h), text, 0, 0)

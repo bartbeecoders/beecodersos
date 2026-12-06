@@ -21,6 +21,7 @@ struct Window {
     done: Id,
     clear: Id,
     count: Id,
+    badge: Id,
 }
 
 impl Window {
@@ -30,6 +31,8 @@ impl Window {
         ui::set_value(self.list, chosen as u32);
         ui::set_enabled(self.done, !tasks.is_empty());
         ui::set_enabled(self.clear, !tasks.is_empty());
+        // Beside the heading: how many (nothing when there are none).
+        ui::set_text(self.badge, &if tasks.is_empty() { String::new() } else { format!("{}", tasks.len()) });
         ui::set_text(self.count, &match tasks.len() {
             0 => String::from("Nothing to do"),
             1 => String::from("1 task"),
@@ -59,6 +62,7 @@ pub extern "C" fn main() {
         done: ui::button(24, 336, 116, 32, "Done"),
         clear: ui::button(152, 336, 132, 32, "Clear all"),
         count: ui::label(304, 336, 312, 32, ""),
+        badge: ui::badge(116, 18, 64, 20, ""),
     };
     ui::set_icon(window.add, Some(Symbol::Plus));
     ui::set_icon(window.done, Some(Symbol::Check));

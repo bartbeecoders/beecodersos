@@ -47,6 +47,9 @@
 //! A notice (`notice`) is a line of words in the bottom right corner of the window that
 //! goes by itself after a few seconds: "Saved", and nothing to click.
 //!
+//! A badge is a number or a word in a small pill in the accent color:
+//! how many there are, or "New". Without text it does not show.
+//!
 //! A link is words to click: in the accent color, with a line under them
 //! when the pointer is on them. It tells `Clicked`, like a button.
 //!
@@ -305,6 +308,9 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// The widget's `text` in a pill in the accent color, as wide as the
+    /// text needs; nothing when there is no text. Nothing to click.
+    Badge,
     /// Words to click, in the accent color (`Event::Clicked`).
     Link,
     /// The widget's `items` as bars: each a name, a tab and a whole number.
@@ -387,7 +393,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -1732,6 +1738,14 @@ impl Form {
                 if half > 0 && name.width > 12 {
                     canvas.fill_rect(name, t.surface);
                     text_in(canvas, Rect::new(name.x + 6, name.y, name.width - 12, name.height), &w.text, tone(t.muted), t.surface, Align::Left, 1);
+                }
+            }
+            Kind::Badge => {
+                let (wide, high) = ((w.text.chars().count() * GLYPH_WIDTH + 16).min(r.width), (GLYPH_HEIGHT + 4).min(r.height));
+                if !w.text.is_empty() && wide > 16 {
+                    let pill = Rect::new(r.x, middle(high), wide, high);
+                    round_rect(canvas, pill, high / 2, tone(t.accent), t.surface);
+                    text_in(canvas, pill, &w.text, t.surface, tone(t.accent), Align::Center, 1);
                 }
             }
             Kind::Link => {

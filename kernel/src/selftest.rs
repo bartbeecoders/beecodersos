@@ -73,6 +73,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a notice shows for a moment and goes by itself", ui_notice),
     ("widgets: a chart, numbers as bars", ui_chart),
     ("widgets: a link, words to click", ui_link),
+    ("widgets: a badge, a number in a pill", ui_badge),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2081,7 +2082,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(24, at, "", 0, 0), None);
+    check_eq!(ui.add(25, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3050,6 +3051,49 @@ fn ui_link() -> TestResult {
     let mut gallery = Gallery::new();
     gallery.event(Event::Clicked(gallery.about));
     check!(gallery.form.noticed().is_some());
+    Ok(())
+}
+
+fn ui_badge() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let badge = form.add(Rect::new(10, 10, 100, 30), "12", Kind::Badge);
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let count = |color: u32, y: usize| (0..200).filter(|x| canvas.pixel(*x, y) == color).count();
+    form.draw(&canvas);
+    // Two digits: a pill of 32 x 20 at 10, 15 (in the middle of its place's
+    // height), in the accent color, the digits in the color of the window.
+    check_eq!((canvas.pixel(26, 16), canvas.pixel(12, 25), canvas.pixel(40, 25), canvas.pixel(43, 25), canvas.pixel(26, 13), canvas.pixel(26, 36)), (LIGHT.accent, LIGHT.accent, LIGHT.accent, LIGHT.surface, LIGHT.surface, LIGHT.surface));
+    check!((17..33).any(|y| (14..38).any(|x| canvas.pixel(x, y) == LIGHT.surface)));
+    // Round ends: its corner is not filled.
+    check!(canvas.pixel(10, 15) != LIGHT.accent);
+    // Nothing to click, and Tab passes it by.
+    let pressed = form.pointer(20, 25, true);
+    check_eq!((pressed, form.pointer(20, 25, false), form.focus()), (None, None, None));
+    // More text, a wider pill; none, no pill.
+    form.set_text(badge, "1234");
+    canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(50, 16), canvas.pixel(60, 25)), (LIGHT.accent, LIGHT.surface));
+    form.set_text(badge, "");
+    canvas.fill_rect(Rect::new(0, 0, 200, 100), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((15..35).map(|y| count(LIGHT.accent, y)).sum::<usize>(), 0);
+    // Longer than its place, or no place at all: no trouble, and not outside it.
+    form.set_text(badge, "a very long word for a badge");
+    form.add(Rect::new(150, 50, 10, 3), "9", Kind::Badge);
+    form.add(Rect::new(0, 0, 0, 0), "9", Kind::Badge);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 25), canvas.pixel(112, 25)), (LIGHT.accent, LIGHT.surface));
+    // For apps: kind 24.
+    let mut ui = AppUi::new();
+    let new = ui.add(24, [0, 0, 60, 20], "New", 0, 0).ok_or("no badge")?;
+    check_eq!((ui.form.widget(new).map(|w| w.kind), ui.text(new).as_str()), (Some(Kind::Badge), "New"));
     Ok(())
 }
 
