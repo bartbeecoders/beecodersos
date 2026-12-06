@@ -337,6 +337,9 @@ pub struct Widget {
     /// Of a list that is a table: each column's name and its width in
     /// pixels (the last one takes the room that is left).
     pub columns: Vec<(String, usize)>,
+    /// Of a table: the column its lines are in the order of, and whether
+    /// that is from large to small (`set_sorted`): an arrow after its name.
+    pub sorted: Option<(usize, bool)>,
     /// Of a menu bar: the entries under each title.
     pub menus: Vec<Vec<String>>,
     /// Hidden widgets are not drawn and take no clicks or keys (the pages
@@ -457,7 +460,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), columns: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), columns: Vec::new(), sorted: None, menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -528,6 +531,15 @@ impl Form {
         let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::List { .. })) else { return };
         widget.columns = columns.iter().map(|(name, width)| (String::from(*name), *width)).collect();
         (self.stale, self.dirty) = (true, true);
+    }
+
+    /// Says which column a table's lines are in the order of (true: from
+    /// large to small), or none: an arrow after that column's name shows
+    /// it. The program puts the lines in order itself.
+    pub fn set_sorted(&mut self, id: usize, sorted: Option<(usize, bool)>) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| w.sorted != sorted) {
+            (widget.sorted, self.dirty) = (sorted, true);
+        }
     }
 
     /// A menu bar: titles, each with the entries of its menu ("-": a line
@@ -1774,8 +1786,19 @@ impl Form {
                 let width = r.width.saturating_sub(2 * LIST_PAD + if more { LIST_BAR } else { 0 });
                 let (head, columns) = (Self::list_head(w), Self::columns_at(w, width));
                 // A table: the names of its columns, and a line under them.
-                for ((name, _), (from, wide)) in w.columns.iter().zip(&columns) {
-                    text_in(canvas, Rect::new(r.x + LIST_PAD + from + 6, r.y + LIST_PAD, wide.saturating_sub(10), ROW), name, tone(t.muted), fill, Align::Left, 1);
+                for (column, ((name, _), (from, wide))) in w.columns.iter().zip(&columns).enumerate() {
+                    let sorted = w.sorted.filter(|(by, _)| *by == column);
+                    let ink = tone(if sorted.is_some() { t.text } else { t.muted });
+                    text_in(canvas, Rect::new(r.x + LIST_PAD + from + 6, r.y + LIST_PAD, wide.saturating_sub(10), ROW), name, ink, fill, Align::Left, 1);
+                    // The arrow after the name of the column the lines are in the order of:
+                    // pointing up from small to large, down the other way.
+                    let after = 6 + name.chars().count() * GLYPH_WIDTH + 6;
+                    if let Some((_, down)) = sorted.filter(|_| after + 7 + 4 <= *wide) {
+                        for line in 0..4 {
+                            let half = if down { 3 - line } else { line };
+                            canvas.fill_rect(Rect::new(r.x + LIST_PAD + from + after + 3 - half, r.y + LIST_PAD + ROW / 2 - 2 + line, 2 * half + 1, 1), ink);
+                        }
+                    }
                 }
                 if head > 0 {
                     canvas.fill_rect(Rect::new(r.x + LIST_PAD + 2, r.y + LIST_PAD + head - 2, width.saturating_sub(4), 1), tone(t.border));

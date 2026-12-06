@@ -22,7 +22,8 @@ $ sleep 1
 @mouse 200 250
 $ sleep 1
 # Saturn with its 146 first: a digit there now. The first row is the chosen one still.
-@screenshot 1920x1080 pixels 345,155=ffffff 600,157=3a6ea5
+# After "Moons" an arrow that points down: its top line is at 373..379, 131.
+@screenshot 1920x1080 pixels 345,155=ffffff 600,157=3a6ea5 376,131=1b2430 373,131=1b2430 373,134=ffffff
 # A click on the third row chooses it.
 @mouse -260 -178
 @button left down

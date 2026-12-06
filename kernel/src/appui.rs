@@ -18,6 +18,8 @@
 //!          15 menu bar (text: a line for each title, and under it a line
 //!          that starts with a space for each entry of its menu)
 //!   set:   0 value, 1 enabled, 2 visible, 3 symbol (its place + 1; 0: none),
+//!          6 a table's sort mark (0 none, else 1 + 2 * column + 1 if from
+//!          large to small),
 //!          4 the dark theme (for the whole form), 5 what it does in a
 //!          larger window: 1 follow the right edge + 2 the bottom edge
 //!          + 4 grow wider + 8 grow taller
@@ -176,6 +178,8 @@ impl AppUi {
                     None => return false,
                 },
             },
+            // A table's sort mark: 0 none, else 1 + 2 * column + (1: from large to small).
+            6 => self.form.set_sorted(id, value.checked_sub(1).map(|mark| ((mark / 2) as usize, mark % 2 == 1))),
             5 => self.form.set_anchor(id, Anchor { right: value & 1 != 0, bottom: value & 2 != 0, wide: value & 4 != 0, tall: value & 8 != 0 }),
             _ => return false,
         }

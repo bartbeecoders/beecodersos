@@ -1383,7 +1383,8 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   with its group), a stepper kind 17 (`ui::stepper`), a table kind 18
   (`ui::table`; the first line of its text has the columns, event 11).
   `planets` shows the eight planets in one: a click on a column's name
-  sorts by it, once more turns the order around (`apps-planets.scn`).
+  sorts by it, once more turns the order around, and an arrow after the
+  name shows which and how (`ui::sorted`, `ui_set` 6; `apps-planets.scn`).
   Tests: a self-test of the
   numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
   with a USB mouse and keyboard and reads the file. Not there yet: telling
@@ -2008,7 +2009,8 @@ desktop.
   (`set_columns`: each one's name and width in pixels) is a table: its
   lines have a tab between their cells, each drawn under its column's
   name, and a click on a name gives `Header(widget, column)`, for the
-  program to sort by. A
+  program to sort by; `set_sorted` puts an arrow after the name of the
+  column the lines are in the order of, up or down. A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
   lines than rows it has a bar at the right to drag. Tabs are a row of

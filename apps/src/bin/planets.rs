@@ -51,6 +51,7 @@ pub extern "C" fn main() {
     ui::anchor(about, ui::BOTTOM);
     ui::anchor(help, ui::BOTTOM);
     let show = |column: usize, down: bool| {
+        ui::sorted(table, Some((column, down)));
         ui::set_text(about, &format!("By {}, {}", COLUMNS[column].0.to_lowercase(), match (column, down) {
             (0, false) => "from A to Z",
             (0, true) => "from Z to A",

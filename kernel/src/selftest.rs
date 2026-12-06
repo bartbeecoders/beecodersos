@@ -2782,6 +2782,24 @@ fn ui_table() -> TestResult {
     let canvas = surface.canvas();
     form.draw(&canvas);
     check_eq!((canvas.pixel(150, 16), canvas.pixel(150, 35), canvas.pixel(150, 40), canvas.pixel(150, 65)), (LIGHT.control, LIGHT.border, LIGHT.accent, LIGHT.control));
+    // The column the lines are in the order of: an arrow after its name
+    // ("Number", from 93 + 6: 48 wide, then 6 further; four lines from 23 down), up or down.
+    check_eq!(canvas.pixel(156, 24), LIGHT.control);
+    form.set_sorted(table, Some((1, false)));
+    check!(form.take_dirty());
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(156, 23), canvas.pixel(153, 23), canvas.pixel(153, 26), canvas.pixel(159, 26)), (LIGHT.text, LIGHT.control, LIGHT.text, LIGHT.text));
+    form.set_sorted(table, Some((1, true)));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(156, 26), canvas.pixel(153, 26), canvas.pixel(153, 23), canvas.pixel(159, 23)), (LIGHT.text, LIGHT.control, LIGHT.text, LIGHT.text));
+    // The same again changes nothing; a column there is not, or none: no arrow.
+    check!(form.take_dirty());
+    form.set_sorted(table, Some((1, true)));
+    check!(!form.take_dirty());
+    form.set_sorted(table, Some((7, false)));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(156, 23), canvas.pixel(156, 26)), (LIGHT.control, LIGHT.control));
+    form.set_sorted(table, None);
     // In a taller window (anchored) more rows show.
     form.set_anchor(table, crate::ui::Anchor { tall: true, ..Default::default() });
     let tall = Surface::new(200, 200, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
@@ -2809,6 +2827,11 @@ fn ui_table() -> TestResult {
     check!(ui.set_text(id, "Venus\t0\r\nSaturn\t146"));
     check_eq!(ui.form.widget(id).map(|w| w.items.clone()), Some(vec![String::from("Venus\t0"), String::from("Saturn\t146")]));
     check_eq!(ui.text(id).as_str(), "Venus\t0");
+    // The sort mark: 1 + 2 * column, + 1 for large to small; 0 for none.
+    check!(ui.set(id, 6, 1 + 2 * 3 + 1));
+    check_eq!(ui.form.widget(id).and_then(|w| w.sorted), Some((3, true)));
+    check!(ui.set(id, 6, 1) && ui.form.widget(id).and_then(|w| w.sorted) == Some((0, false)));
+    check!(ui.set(id, 6, 0) && ui.form.widget(id).and_then(|w| w.sorted).is_none());
     // A plain list still loses them.
     let plain = ui.add(9, [0, 0, 100, 100], "a\tb", 0, 0).ok_or("no list")?;
     check_eq!(ui.text(plain).as_str(), "ab");

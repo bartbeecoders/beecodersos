@@ -402,6 +402,14 @@ pub mod ui {
     pub const WIDE: u32 = 4;
     pub const TALL: u32 = 8;
 
+    /// Shows which column a table's rows are in the order of: an arrow
+    /// after that column's name, up for small to large, down (`down`) for
+    /// the other way. `None`: no arrow. (The app sorts the rows itself.)
+    pub fn sorted(table: Id, by: Option<(usize, bool)>) {
+        let mark = by.map_or(0, |(column, down)| 1 + 2 * column as u32 + down as u32);
+        unsafe { sys::ui_set(table.0, 6, mark) };
+    }
+
     /// In a larger window the widget follows the window's right or bottom
     /// edge, or grows wider or taller with it (see `RIGHT`). Without this
     /// it stays where it is.
