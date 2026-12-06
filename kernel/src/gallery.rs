@@ -88,6 +88,7 @@ impl Gallery {
         // edge, the help stays at the bottom.
         let (wide, tall) = (Anchor { wide: true, ..Anchor::default() }, Anchor { wide: true, tall: true, ..Anchor::default() });
         form.set_anchor(tabs, wide);
+        form.set_anchor(accent, Anchor { right: true, ..Anchor::default() });
         form.set_anchor(list, tall);
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });

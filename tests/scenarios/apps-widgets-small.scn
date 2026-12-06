@@ -1,0 +1,20 @@
+# Widgets make room in a small window: at 1024x768 with tiling on, `tasks`
+# gets half the screen, narrower than the 640 pixels it was laid out for.
+@usb kbd mouse
+$ layout us
+$ display mode 1024x768
+~ ^mode: 1024x768
+$ desktop tile on
+~ windows are tiled
+$ tasks
+tasks in a new window (closing the window ends it)
+$ sleep 1
+# The whole "Add" button shows, with the window's background right of it,
+# and the list reaches down to the buttons.
+@screenshot 1024x768 pixels 880,128=3a6ea5 995,140=f4f6fa 700,400=ffffff 700,600=ffffff
+$ threads
+~ app +(waiting|ready)
+@keys esc
+$ sleep 1
+$ threads
+!~ app

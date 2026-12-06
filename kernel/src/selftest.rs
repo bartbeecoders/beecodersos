@@ -2156,10 +2156,21 @@ fn ui_anchors() -> TestResult {
     form.pointer(30, 36 + 3 + 5 * 24 + 5, false);
     check_eq!(click(&mut form, 30, 36 + 3 + 5), None);
     check_eq!(form.value(list), 2); // the first row is line 3
-    // Smaller than it was made for: as in the window it was made for (cut off).
-    let small = Surface::new(120, 60, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    // 40 narrower and 30 lower than it was made for: what is anchored makes room.
+    let small = Surface::new(160, 90, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
     form.draw(&small.canvas());
-    check_eq!((place(&form, corner), place(&form, list)), (Some(Rect::new(150, 90, 40, 20)), Some(Rect::new(10, 36, 120, 78))));
+    check_eq!((place(&form, stays), place(&form, right)), (Some(Rect::new(10, 10, 40, 20)), Some(Rect::new(110, 10, 40, 20))));
+    check_eq!((place(&form, corner), place(&form, list)), (Some(Rect::new(110, 60, 40, 20)), Some(Rect::new(10, 36, 80, 48))));
+    check_eq!(click(&mut form, 120, 70), Some(Event::Clicked(corner)));
+    // Far smaller: as in a window half the size it was made for, cut off
+    // there; nothing shrinks below 32 pixels or leaves at the left or top.
+    let tiny = Surface::new(30, 20, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&tiny.canvas());
+    check_eq!((place(&form, corner), place(&form, list)), (Some(Rect::new(50, 30, 40, 20)), Some(Rect::new(10, 36, 32, 32))));
+    form.set_anchor(stays, Anchor { right: true, bottom: true, ..Anchor::default() });
+    form.draw(&tiny.canvas());
+    check_eq!(place(&form, stays), Some(Rect::new(0, 0, 40, 20)));
+    form.set_anchor(stays, Anchor::default());
     // A widget added later is placed at the next drawing, like the others.
     let late = button(&mut form, 100, 10);
     form.set_anchor(late, Anchor { right: true, ..Anchor::default() });

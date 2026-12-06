@@ -32,9 +32,11 @@
 //! is answered (`Event::Answered`) the pointer and the keys reach nothing else.
 //!
 //! A form is laid out for a window of one size (640 x 400 unless
-//! `set_design` says otherwise). In a larger window each widget stays
-//! where it is, unless its `Anchor` says that it follows the window's right
-//! or bottom edge, or grows with the window's width or height.
+//! `set_design` says otherwise). In a window of another size each widget
+//! stays where it is, unless its `Anchor` says that it follows the window's
+//! right or bottom edge, or grows and shrinks with the window's width or
+//! height (down to half the size the form was laid out for; a smaller
+//! window cuts the form off).
 
 use crate::font::{GLYPH_HEIGHT, GLYPH_WIDTH};
 use crate::gfx::{Canvas, Rect};
@@ -195,6 +197,8 @@ const TICK: [&[u8; 10]; 8] = [
 /// The side of a check box, and the size of a switch.
 const BOX: usize = 18;
 const SWITCH: (usize, usize) = (36, 20);
+/// A widget that shrinks with its window keeps at least this much each way.
+const MIN_SIDE: usize = 32;
 /// The round handle of a slider.
 const KNOB: usize = 16;
 /// Between a text field's edge and its text, and the most characters it holds.
@@ -238,8 +242,8 @@ pub enum Kind {
     Icon,
 }
 
-/// What a widget does with the room a window has more than the form was
-/// laid out for. Nothing set: it stays where it is, as large as it is.
+/// What a widget does with the room a window has more (or less) than the
+/// form was laid out for. Nothing set: it stays where it is, as large as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Anchor {
     /// It keeps its distance to the window's right edge (it moves).
@@ -370,15 +374,16 @@ impl Form {
             return;
         }
         (self.size, self.stale) = ((width, height), false);
-        let (more_w, more_h) = (width.saturating_sub(self.design.0), height.saturating_sub(self.design.1));
+        // How much more room there is, or less: but no less than half the
+        // form's own size, below which it is cut off instead.
+        let more = |now: usize, design: usize| (now as i64 - design as i64).max(-(design as i64 / 2));
+        let (more_w, more_h) = (more(width, self.design.0), more(height, self.design.1));
+        // A widget does not leave the window at the left or top, nor shrink to nothing.
+        let moved = |at: usize, by: i64, anchored: bool| if anchored { (at as i64 + by).max(0) as usize } else { at };
+        let sized = |size: usize, by: i64, anchored: bool| if anchored { (size as i64 + by).max(MIN_SIDE.min(size) as i64) as usize } else { size };
         for widget in &mut self.widgets {
             let (d, a) = (widget.design, widget.anchor);
-            widget.rect = Rect::new(
-                d.x + if a.right { more_w } else { 0 },
-                d.y + if a.bottom { more_h } else { 0 },
-                d.width + if a.wide { more_w } else { 0 },
-                d.height + if a.tall { more_h } else { 0 },
-            );
+            widget.rect = Rect::new(moved(d.x, more_w, a.right), moved(d.y, more_h, a.bottom), sized(d.width, more_w, a.wide), sized(d.height, more_h, a.tall));
             // A list that got taller may show its last lines without scrolling.
             if let Kind::List { chosen, top } = widget.kind {
                 let rows = Self::list_rows(&widget.rect);
