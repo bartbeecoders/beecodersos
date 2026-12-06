@@ -63,6 +63,13 @@ pub extern "C" fn main() {
     ui::set_icon(window.add, Some(Symbol::Plus));
     ui::set_icon(window.done, Some(Symbol::Check));
     ui::set_icon(window.clear, Some(Symbol::Trash));
+    // In a larger window the list takes the room, the rest keeps to its edge.
+    ui::anchor(window.field, ui::WIDE);
+    ui::anchor(window.add, ui::RIGHT);
+    ui::anchor(window.list, ui::WIDE + ui::TALL);
+    for below in [window.done, window.clear, window.count] {
+        ui::anchor(below, ui::BOTTOM);
+    }
     window.show(&tasks, 0);
 
     loop {

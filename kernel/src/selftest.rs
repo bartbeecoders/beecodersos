@@ -60,6 +60,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: tabs, hidden widgets, symbols and buttons with one", ui_tabs_symbols),
     ("widgets: a select's menu and a question lie over the rest", ui_popups),
     ("widgets for apps: numbers in, numbers out, limits on all of it", ui_for_apps),
+    ("widgets: in a larger window they follow its edges or grow, as anchored", ui_anchors),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2110,6 +2111,70 @@ fn ui_for_apps() -> TestResult {
     let tasks = apps::built_in("tasks").ok_or("no tasks app")?;
     check_eq!(apps::check("tasks", tasks), Ok(()));
     check!(apps::wants_window(tasks) && !apps::wants_window(apps::built_in("hello").unwrap_or(&[])));
+    Ok(())
+}
+
+fn ui_anchors() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Anchor, Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let button = |form: &mut Form, x: usize, y: usize| form.add(Rect::new(x, y, 40, 20), "b", Kind::Button { primary: false });
+    let stays = button(&mut form, 10, 10);
+    let right = button(&mut form, 150, 10);
+    let corner = button(&mut form, 150, 90);
+    // Three rows of 24 pixels (and 3 around them) for eight lines.
+    let list = form.add_list(Rect::new(10, 36, 120, 78), &["1", "2", "3", "4", "5", "6", "7", "8"]);
+    form.set_anchor(right, Anchor { right: true, ..Anchor::default() });
+    form.set_anchor(corner, Anchor { right: true, bottom: true, ..Anchor::default() });
+    form.set_anchor(list, Anchor { wide: true, tall: true, ..Anchor::default() });
+    let place = |form: &Form, id: usize| form.widget(id).map(|w| w.rect);
+    let click = |form: &mut Form, x: usize, y: usize| {
+        form.pointer(x, y, true);
+        form.pointer(x, y, false)
+    };
+    // In a window of the size it was made for: where it was put.
+    let exact = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&exact.canvas());
+    check_eq!((place(&form, right), place(&form, list)), (Some(Rect::new(150, 10, 40, 20)), Some(Rect::new(10, 36, 120, 78))));
+    form.set_value(list, 7); // the last line: lines 6 to 8 show
+    check_eq!(form.widget(list).map(|w| w.kind), Some(Kind::List { chosen: 7, top: 5 }));
+    // 100 wider and 72 taller: each as anchored, and clicks land where the widgets are now.
+    let large = Surface::new(300, 192, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&large.canvas());
+    check_eq!(place(&form, stays), Some(Rect::new(10, 10, 40, 20)));
+    check_eq!(place(&form, right), Some(Rect::new(250, 10, 40, 20)));
+    check_eq!(place(&form, corner), Some(Rect::new(250, 162, 40, 20)));
+    check_eq!(place(&form, list), Some(Rect::new(10, 36, 220, 150)));
+    check_eq!(click(&mut form, 260, 170), Some(Event::Clicked(corner)));
+    check_eq!(click(&mut form, 160, 20), None); // where "right" was: nothing now
+    check_eq!(large.canvas().pixel(270, 20), LIGHT.control);
+    // Six rows now: the list shows its last six lines, not three and a gap.
+    check_eq!(form.widget(list).map(|w| w.kind), Some(Kind::List { chosen: 7, top: 2 }));
+    check_eq!(form.pointer(30, 36 + 3 + 5 * 24 + 5, true), None); // the sixth row is line 8, chosen already
+    form.pointer(30, 36 + 3 + 5 * 24 + 5, false);
+    check_eq!(click(&mut form, 30, 36 + 3 + 5), None);
+    check_eq!(form.value(list), 2); // the first row is line 3
+    // Smaller than it was made for: as in the window it was made for (cut off).
+    let small = Surface::new(120, 60, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&small.canvas());
+    check_eq!((place(&form, corner), place(&form, list)), (Some(Rect::new(150, 90, 40, 20)), Some(Rect::new(10, 36, 120, 78))));
+    // A widget added later is placed at the next drawing, like the others.
+    let late = button(&mut form, 100, 10);
+    form.set_anchor(late, Anchor { right: true, ..Anchor::default() });
+    form.draw(&large.canvas());
+    check_eq!(place(&form, late), Some(Rect::new(200, 10, 40, 20)));
+    // For apps: the bits of `ui_set(widget, 5, bits)`; made for 640 x 400.
+    let mut ui = crate::appui::AppUi::new();
+    let id = ui.add(2, [500, 300, 100, 30], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set(id, 5, 1 | 2));
+    let window = Surface::new(700, 450, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    ui.form.draw(&window.canvas());
+    check_eq!(ui.form.widget(id).map(|w| w.rect), Some(Rect::new(560, 350, 100, 30)));
+    check!(ui.set(id, 5, 4 | 8));
+    ui.form.draw(&window.canvas());
+    check_eq!(ui.form.widget(id).map(|w| w.rect), Some(Rect::new(500, 300, 160, 80)));
     Ok(())
 }
 

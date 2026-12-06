@@ -30,6 +30,11 @@
 //! And a form can ask a question (`ask`): a panel in the middle with a
 //! title, a few lines and buttons, the rest of the window dimmed; until it
 //! is answered (`Event::Answered`) the pointer and the keys reach nothing else.
+//!
+//! A form is laid out for a window of one size (640 x 400 unless
+//! `set_design` says otherwise). In a larger window each widget stays
+//! where it is, unless its `Anchor` says that it follows the window's right
+//! or bottom edge, or grows with the window's width or height.
 
 use crate::font::{GLYPH_HEIGHT, GLYPH_WIDTH};
 use crate::gfx::{Canvas, Rect};
@@ -233,8 +238,26 @@ pub enum Kind {
     Icon,
 }
 
+/// What a widget does with the room a window has more than the form was
+/// laid out for. Nothing set: it stays where it is, as large as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Anchor {
+    /// It keeps its distance to the window's right edge (it moves).
+    pub right: bool,
+    /// It keeps its distance to the window's bottom edge.
+    pub bottom: bool,
+    /// It gets wider with the window.
+    pub wide: bool,
+    /// It gets taller with the window.
+    pub tall: bool,
+}
+
 pub struct Widget {
+    /// Where it is now, in the window as it was last drawn.
     pub rect: Rect,
+    /// Where it is in a window of the size the form was laid out for.
+    design: Rect,
+    anchor: Anchor,
     pub text: String,
     pub kind: Kind,
     /// The lines of a list, the names of tabs.
@@ -303,9 +326,12 @@ pub struct Form {
     open: Option<usize>,
     /// The question being asked.
     dialog: Option<Dialog>,
-    /// The size of the picture the form was last drawn on: the question
-    /// lies in its middle.
-    size: core::cell::Cell<(usize, usize)>,
+    /// The size of the picture the form was last drawn on (the question
+    /// lies in its middle), and the size its widgets were placed for.
+    size: (usize, usize),
+    design: (usize, usize),
+    /// A widget was added or anchored since the widgets were last placed.
+    stale: bool,
     /// Was the button down at the last `pointer`?
     down: bool,
     /// Something looks different since the last `take_dirty`.
@@ -314,14 +340,52 @@ pub struct Form {
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, open: None, dialog: None, size: core::cell::Cell::new((640, 400)), down: false, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, dirty: true }
     }
 
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
-        self.widgets.push(Widget { rect, text: String::from(text), kind, items: Vec::new(), icon: None, visible: true, enabled: true });
+        self.stale = true;
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
+    }
+
+    /// The size of the window the widgets' places are meant for.
+    pub fn set_design(&mut self, width: usize, height: usize) {
+        (self.design, self.stale, self.dirty) = ((width, height), true, true);
+    }
+
+    /// What a widget does in a larger window.
+    pub fn set_anchor(&mut self, id: usize, anchor: Anchor) {
+        if let Some(widget) = self.widgets.get_mut(id) {
+            widget.anchor = anchor;
+            (self.stale, self.dirty) = (true, true);
+        }
+    }
+
+    /// Place every widget for a window of this size.
+    pub fn resize(&mut self, width: usize, height: usize) {
+        if !self.stale && self.size == (width, height) {
+            return;
+        }
+        (self.size, self.stale) = ((width, height), false);
+        let (more_w, more_h) = (width.saturating_sub(self.design.0), height.saturating_sub(self.design.1));
+        for widget in &mut self.widgets {
+            let (d, a) = (widget.design, widget.anchor);
+            widget.rect = Rect::new(
+                d.x + if a.right { more_w } else { 0 },
+                d.y + if a.bottom { more_h } else { 0 },
+                d.width + if a.wide { more_w } else { 0 },
+                d.height + if a.tall { more_h } else { 0 },
+            );
+            // A list that got taller may show its last lines without scrolling.
+            if let Kind::List { chosen, top } = widget.kind {
+                let rows = Self::list_rows(&widget.rect);
+                widget.kind = Kind::List { chosen, top: top.min(widget.items.len().saturating_sub(rows)) };
+            }
+        }
+        (self.hover, self.hover_row) = (None, None);
     }
 
     /// A list with these lines, the first one chosen; returns its number.
@@ -629,7 +693,7 @@ impl Form {
     /// Where the question's panel is, and each of its buttons (from the
     /// right: the last one in the corner).
     fn dialog_layout(&self, dialog: &Dialog) -> (Rect, Vec<Rect>) {
-        let (width, height) = self.size.get();
+        let (width, height) = self.size;
         let w = 380.min(width.saturating_sub(16));
         let h = 16 + 24 + 8 + dialog.lines.len() * 20 + 16 + 32 + 16;
         let panel = Rect::new(width.saturating_sub(w) / 2, height.saturating_sub(h) / 2, w, h);
@@ -878,10 +942,11 @@ impl Form {
         event
     }
 
-    /// Draw the whole form: the window's background, then every widget,
-    /// then what lies over them: an open menu, a question.
-    pub fn draw(&self, canvas: &Canvas) {
-        self.size.set((canvas.width(), canvas.height()));
+    /// Draw the whole form: the window's background, then every widget
+    /// (placed for a window of the canvas's size), then what lies over
+    /// them: an open menu, a question.
+    pub fn draw(&mut self, canvas: &Canvas) {
+        self.resize(canvas.width(), canvas.height());
         canvas.fill_rect(canvas.bounds(), self.theme.surface);
         for (id, widget) in self.widgets.iter().enumerate().filter(|(_, widget)| widget.visible) {
             self.draw_widget(canvas, id, widget);

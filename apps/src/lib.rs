@@ -314,6 +314,21 @@ pub mod ui {
         unsafe { sys::ui_set(widget.0, 3, symbol.map_or(0, |symbol| symbol as u32 + 1)) };
     }
 
+    /// For `anchor`: what a widget does when the window is larger than
+    /// 640 x 400. Add them up: `RIGHT + BOTTOM` stays in the bottom right
+    /// corner, `WIDE + TALL` fills the room there is.
+    pub const RIGHT: u32 = 1;
+    pub const BOTTOM: u32 = 2;
+    pub const WIDE: u32 = 4;
+    pub const TALL: u32 = 8;
+
+    /// In a larger window the widget follows the window's right or bottom
+    /// edge, or grows wider or taller with it (see `RIGHT`). Without this
+    /// it stays where it is.
+    pub fn anchor(widget: Id, how: u32) {
+        unsafe { sys::ui_set(widget.0, 5, how) };
+    }
+
     /// The dark theme for the whole window, or the light one.
     pub fn set_dark(dark: bool) {
         unsafe { sys::ui_set(0, 4, dark as u32) };

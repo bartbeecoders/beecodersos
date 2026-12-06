@@ -5,7 +5,7 @@
 
 use crate::gfx::Rect;
 use crate::input::{self, Key};
-use crate::ui::{Event, Form, Kind, Theme, DARK, LIGHT};
+use crate::ui::{Anchor, Event, Form, Kind, Theme, DARK, LIGHT};
 use crate::{console, session};
 use alloc::format;
 use alloc::string::String;
@@ -45,7 +45,7 @@ impl Gallery {
         let mut form = Form::new(LIGHT);
         form.add(Rect::new(24, 12, 400, 32), "Widgets", Kind::Heading);
         let tabs = form.add_tabs(Rect::new(24, 52, 592, 30), &["Controls", "Text and lists", "Icons"]);
-        form.add(Rect::new(24, 368, 592, 20), "Click and drag, or use Tab, Space and the arrow keys. Esc leaves.", Kind::Label);
+        let help = form.add(Rect::new(24, 368, 592, 20), "Click and drag, or use Tab, Space and the arrow keys. Esc leaves.", Kind::Label);
         let mut pages = [Vec::new(), Vec::new(), Vec::new()];
 
         // The first page: what is clicked, switched and dragged.
@@ -84,6 +84,13 @@ impl Gallery {
             pages[2].push(button);
         }
 
+        // In a larger window: the tabs' line and the list reach to the right
+        // edge, the help stays at the bottom.
+        let (wide, tall) = (Anchor { wide: true, ..Anchor::default() }, Anchor { wide: true, tall: true, ..Anchor::default() });
+        form.set_anchor(tabs, wide);
+        form.set_anchor(list, tall);
+        form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
+        form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
         let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, list, chosen, tabs, accent, pages };
         gallery.show_page(0);
         gallery

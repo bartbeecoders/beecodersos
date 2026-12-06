@@ -204,7 +204,7 @@ impl Os<'_> {
                 return CLOSED;
             }
             if self.ui.form.take_dirty() {
-                let form = &self.ui.form;
+                let form = &mut self.ui.form;
                 if !console::pane_draw(window, |canvas| form.draw(canvas)) {
                     return CLOSED;
                 }

@@ -10,14 +10,16 @@
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`)
 //!   set:   0 value, 1 enabled, 2 visible, 3 symbol (its place + 1; 0: none),
-//!          4 the dark theme (for the whole form)
+//!          4 the dark theme (for the whole form), 5 what it does in a
+//!          larger window: 1 follow the right edge + 2 the bottom edge
+//!          + 4 grow wider + 8 grow taller
 //!   event: kind << 48 | widget << 32 | value, with kind 1 clicked,
 //!          2 toggled, 3 changed, 4 edited, 5 submitted, 6 chosen,
 //!          7 answered (value: the button), 8 a key the form has no use for
 
 use crate::gfx::Rect;
 use crate::symbols;
-use crate::ui::{Event, Form, Kind, DARK, LIGHT};
+use crate::ui::{Anchor, Event, Form, Kind, DARK, LIGHT};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -100,6 +102,7 @@ impl AppUi {
                     None => return false,
                 },
             },
+            5 => self.form.set_anchor(id, Anchor { right: value & 1 != 0, bottom: value & 2 != 0, wide: value & 4 != 0, tall: value & 8 != 0 }),
             _ => return false,
         }
         true

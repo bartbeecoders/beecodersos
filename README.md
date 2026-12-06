@@ -1355,7 +1355,9 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   4096 pixels. In Rust it is the module `bee::ui` of `apps/src/lib.rs`
   (`ui::button(...)`, `ui::event(...)`). `tasks` is the first: a text
   field, an "Add" button, a list, "Done" and "Clear all" (which asks
-  first), kept in its own file `tasks.txt`. Tests: a self-test of the
+  first), kept in its own file `tasks.txt`; `ui::anchor` (`ui_set` 5)
+  makes its list fill a larger window, which `apps-widgets-large.scn`
+  looks at in a tiled one. Tests: a self-test of the
   numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
   with a USB mouse and keyboard and reads the file. Not there yet: telling
   the AI of `apps make` about these functions (beehive's prompt is a
@@ -1985,7 +1987,14 @@ desktop.
   `desktop-widgets.scn` hovers, drags the slider, flips the theme, opens
   the menu, answers the question, changes tabs, chooses in the list and
   types in the field with a USB mouse and keyboard. Not there yet: menu
-  bars, pictures, tooltips, and a form that follows its window's size.
+  bars, pictures, tooltips. A form is laid out for a window of 640 x 400
+  (`set_design` for another size); in a larger window (tiled, or resized)
+  a widget stays where it is unless its `Anchor` says otherwise
+  (`set_anchor`): `right` and `bottom` keep its distance to that edge of
+  the window, `wide` and `tall` let it grow with the window. The widgets
+  are placed again whenever the form is drawn on a picture of another
+  size; in a smaller window the form is cut off. The gallery's list and
+  the line under its tabs grow, its help stays at the bottom.
 - `sleep SECONDS` waits (used by the tests while another window works).
 - The boot flags `desktop=off` and `desktop=on` decide for one boot, whatever
   was saved. The screen is set up before the disk is read, so a machine with
