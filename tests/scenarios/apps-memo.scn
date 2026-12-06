@@ -1,0 +1,53 @@
+# A text area: `memo`, an app with a page of many lines, kept in its file.
+# Its window's content is at 38,62; the page is at 62..654, 118..398.
+@disk
+@usb kbd mouse
+$ layout us
+$ apps
+~ ^memo +a page of notes in a window, kept in a file
+$ memo
+memo in a new window (closing the window ends it)
+$ sleep 1
+# A click in the page (the pointer starts at 960,540), then two lines.
+@mouse -760 -340
+@button left down
+@button left up
+@keys h o n e y ret b e e s
+$ sleep 1
+# "Save" is at 62..178, 414..446.
+@mouse -100 230
+@button left down
+@button left up
+$ sleep 1
+$ cat /apps/data/memo/memo.txt
+honey
+bees
+$ threads
+~ app +(waiting|ready)
+# Saved: Esc leaves at once.
+@keys esc
+$ sleep 1
+$ threads
+!~ app
+# Started again it shows what was kept; one more letter goes in at the
+# start (where the cursor is after a click there), and now Esc asks:
+# its last button, which Enter presses, saves and leaves.
+$ memo
+memo in a new window (closing the window ends it)
+$ sleep 1
+@mouse -28 -300
+@button left down
+@button left up
+@keys shift+a
+$ sleep 1
+@keys esc
+$ sleep 1
+$ threads
+~ app +(waiting|ready)
+@keys ret
+$ sleep 1
+$ threads
+!~ app
+$ cat /apps/data/memo/memo.txt
+Ahoney
+bees

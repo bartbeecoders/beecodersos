@@ -275,6 +275,13 @@ pub mod ui {
         add(8, (x, y, w, h), text, 0, 0)
     }
 
+    /// Many lines of text to type in: Enter starts a new line, a long line
+    /// goes on in the next row. `text` gives what is in it (4000
+    /// characters at most), `Event::Edited` says it changed.
+    pub fn area(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(14, (x, y, w, h), text, 0, 0)
+    }
+
     /// Lines to choose one from, in rows of 24 pixels.
     pub fn list(x: u32, y: u32, w: u32, h: u32, lines: &[&str]) -> Id {
         add(9, (x, y, w, h), &lines.join("\n"), 0, 0)
@@ -366,9 +373,10 @@ pub mod ui {
         set_text(widget, &text);
     }
 
-    /// A widget's text: what was typed in a field, the chosen line of a list.
+    /// A widget's text: what was typed in a field or a text area, the
+    /// chosen line of a list.
     pub fn text(widget: Id) -> String {
-        let mut buffer = [0u8; 1024];
+        let mut buffer = alloc::vec![0u8; 16 * 1024];
         let n = unsafe { sys::ui_read(widget.0, buffer.as_mut_ptr(), buffer.len()) };
         let n = usize::try_from(n).unwrap_or(0).min(buffer.len());
         String::from_utf8_lossy(&buffer[..n]).into_owned()

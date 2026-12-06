@@ -15,7 +15,10 @@
 //!
 //! A text field holds one line: a click puts the cursor between two
 //! characters, typing goes in there, Enter says the line is done; a longer
-//! line moves along so the cursor stays in view. A list shows its lines in
+//! line moves along so the cursor stays in view. A text area holds many
+//! lines: Enter starts a new one, a line longer than the area goes on in
+//! the next row, the arrows go through the rows (cut between words), and the rows move so the
+//! cursor stays in view. A list shows its lines in
 //! rows: a click or the arrow keys choose one, and with more lines than rows
 //! it has a bar at its right to drag.
 //!
@@ -209,6 +212,11 @@ const KNOB: usize = 16;
 /// Between a text field's edge and its text, and the most characters it holds.
 const FIELD_PAD: usize = 8;
 pub const MAX_FIELD: usize = 256;
+/// A text area: the height of a row, the room above and under its rows,
+/// and the most characters it holds.
+const AREA_ROW: usize = GLYPH_HEIGHT + 2;
+const AREA_PAD: usize = 6;
+pub const MAX_AREA: usize = 4000;
 /// The height of a row of a list, the room around its rows, and the width
 /// of the strip at its right where the bar is.
 const ROW: usize = 24;
@@ -235,6 +243,10 @@ pub enum Kind {
     /// One line of text to type in (the widget's `text`); the cursor is
     /// before the character with this number.
     Field { cursor: usize },
+    /// Lines of text to type in (the widget's `text`, '\n' between the
+    /// lines); the cursor is before the character with this number, and
+    /// `top` is the first row shown (the cursor's row is shown whatever it says).
+    Area { cursor: usize, top: usize },
     /// The widget's `items` in rows: the chosen one, and the first shown.
     List { chosen: usize, top: usize },
     /// The widget's `items` as names in a row, one of them chosen.
@@ -560,7 +572,7 @@ impl Form {
 
     /// Is a text field getting the keys? (Then a letter is no shortcut.)
     pub fn typing(&self) -> bool {
-        self.focus.is_some_and(|id| matches!(self.widgets[id].kind, Kind::Field { .. }))
+        self.focus.is_some_and(|id| matches!(self.widgets[id].kind, Kind::Field { .. } | Kind::Area { .. }))
     }
 
     /// A slider's or progress bar's value; 1 for a box or switch that is on.
@@ -597,8 +609,10 @@ impl Form {
     pub fn set_text(&mut self, id: usize, text: &str) {
         if let Some(widget) = self.widgets.get_mut(id).filter(|w| w.text != text) {
             widget.text = String::from(text);
-            if let Kind::Field { cursor } = &mut widget.kind {
-                *cursor = text.chars().count();
+            match &mut widget.kind {
+                Kind::Field { cursor } => *cursor = text.chars().count(),
+                Kind::Area { cursor, top } => (*cursor, *top) = (0, 0),
+                _ => {}
             }
             self.dirty = true;
         }
@@ -663,6 +677,61 @@ impl Form {
     fn field_view(rect: &Rect, cursor: usize) -> (usize, usize) {
         let fits = (rect.width.saturating_sub(2 * FIELD_PAD) / GLYPH_WIDTH).max(1);
         ((cursor + 1).saturating_sub(fits), fits)
+    }
+
+    /// How many characters fit in a row of a text area, and how many rows it shows.
+    fn area_room(rect: &Rect) -> (usize, usize) {
+        ((rect.width.saturating_sub(2 * FIELD_PAD + LIST_BAR) / GLYPH_WIDTH).max(1), (rect.height.saturating_sub(2 * AREA_PAD) / AREA_ROW).max(1))
+    }
+
+    /// The rows of a text in an area that wide: for each its first
+    /// character and how many it has. A line longer than the area goes on
+    /// in the next row, after the last space that fits (the space stays
+    /// at the end of its row), or cut in a word that is longer than a row;
+    /// there is always one row.
+    fn area_rows(chars: &[char], columns: usize) -> Vec<(usize, usize)> {
+        let mut rows = Vec::new();
+        let mut start = 0;
+        loop {
+            let end = chars[start..].iter().position(|c| *c == '\n').map_or(chars.len(), |n| start + n);
+            let mut at = start;
+            loop {
+                let mut count = (end - at).min(columns);
+                if at + count < end {
+                    count = chars[at..at + count].iter().rposition(|c| *c == ' ').map_or(count, |space| space + 1);
+                }
+                rows.push((at, count));
+                at += count;
+                if at >= end {
+                    break;
+                }
+            }
+            if end >= chars.len() {
+                return rows;
+            }
+            start = end + 1;
+        }
+    }
+
+    /// The row the cursor is in: the last one that starts at or before it.
+    fn area_row(rows: &[(usize, usize)], cursor: usize) -> usize {
+        rows.iter().rposition(|(start, _)| *start <= cursor).unwrap_or(0)
+    }
+
+    /// The last place for the cursor in a row: after its last character,
+    /// or before it when the line goes on in the next row (after it is
+    /// that row's first place).
+    fn area_row_end(rows: &[(usize, usize)], row: usize) -> usize {
+        let (start, count) = rows[row];
+        let goes_on = rows.get(row + 1).is_some_and(|next| next.0 == start + count);
+        start + if goes_on { count.saturating_sub(1) } else { count }
+    }
+
+    /// The first row to show: as it was, unless the cursor's row would be
+    /// out of view, or there would be empty rows under the last one.
+    fn area_top(top: usize, row: usize, shown: usize, rows: usize) -> usize {
+        let top = top.min(rows.saturating_sub(shown));
+        if row < top { row } else if row >= top + shown { row + 1 - shown } else { top }
     }
 
     /// How many rows a list of this size shows.
@@ -847,6 +916,53 @@ impl Form {
         changed.then_some(Event::Edited(id))
     }
 
+    /// A key for the text area that has the focus.
+    fn edit_area(&mut self, id: usize, cursor: usize, top: usize, key: Key) -> Option<Event> {
+        let w = &mut self.widgets[id];
+        let mut chars: Vec<char> = w.text.chars().collect();
+        let cursor = cursor.min(chars.len());
+        let (columns, shown) = Self::area_room(&w.rect);
+        let rows = Self::area_rows(&chars, columns);
+        let row = Self::area_row(&rows, cursor);
+        // The same place along another row, or that row's end.
+        let in_row = |to: usize| (rows[to].0 + (cursor - rows[row].0)).min(Self::area_row_end(&rows, to));
+        let (to, changed) = match key {
+            Key::Char(c) if !c.is_control() && chars.len() < MAX_AREA => {
+                chars.insert(cursor, c);
+                (cursor + 1, true)
+            }
+            Key::Enter if chars.len() < MAX_AREA => {
+                chars.insert(cursor, '\n');
+                (cursor + 1, true)
+            }
+            Key::Backspace if cursor > 0 => {
+                chars.remove(cursor - 1);
+                (cursor - 1, true)
+            }
+            Key::Delete if cursor < chars.len() => {
+                chars.remove(cursor);
+                (cursor, true)
+            }
+            Key::Left => (cursor.saturating_sub(1), false),
+            Key::Right => ((cursor + 1).min(chars.len()), false),
+            Key::Up if row > 0 => (in_row(row - 1), false),
+            Key::Down if row + 1 < rows.len() => (in_row(row + 1), false),
+            Key::PageUp => (in_row(row.saturating_sub(shown)), false),
+            Key::PageDown => (in_row((row + shown).min(rows.len() - 1)), false),
+            Key::Home => (rows[row].0, false),
+            Key::End => (Self::area_row_end(&rows, row), false),
+            _ => return None,
+        };
+        let rows = if changed { Self::area_rows(&chars, columns) } else { rows };
+        let new_top = Self::area_top(top, Self::area_row(&rows, to), shown, rows.len());
+        if changed {
+            w.text = chars.into_iter().collect();
+        }
+        w.kind = Kind::Area { cursor: to, top: new_top };
+        self.dirty |= changed || (to, new_top) != (cursor, top);
+        changed.then_some(Event::Edited(id))
+    }
+
     /// A key for the list that has the focus.
     fn list_key(&mut self, id: usize, chosen: usize, key: Key) -> Option<Event> {
         let page = Self::list_rows(&self.widgets[id].rect);
@@ -872,6 +988,19 @@ impl Form {
                 let (start, _) = Self::field_view(&w.rect, cursor);
                 let along = (x + GLYPH_WIDTH / 2).saturating_sub(w.rect.x + FIELD_PAD) / GLYPH_WIDTH;
                 w.kind = Kind::Field { cursor: (start + along).min(w.text.chars().count()) };
+                self.dirty = true;
+                None
+            }
+            Kind::Area { cursor, top } if first => {
+                // The cursor goes to the row under the pointer (or the
+                // last one), to the nearest gap between two characters.
+                let chars: Vec<char> = w.text.chars().collect();
+                let (columns, shown) = Self::area_room(&w.rect);
+                let rows = Self::area_rows(&chars, columns);
+                let top = Self::area_top(top, Self::area_row(&rows, cursor.min(chars.len())), shown, rows.len());
+                let row = (top + y.saturating_sub(w.rect.y + AREA_PAD) / AREA_ROW).min(rows.len() - 1);
+                let along = (x + GLYPH_WIDTH / 2).saturating_sub(w.rect.x + FIELD_PAD) / GLYPH_WIDTH;
+                w.kind = Kind::Area { cursor: (rows[row].0 + along).min(Self::area_row_end(&rows, row)), top };
                 self.dirty = true;
                 None
             }
@@ -993,6 +1122,7 @@ impl Form {
         let id = self.focus.filter(|id| self.widgets[*id].active())?;
         let event = match (key, self.widgets[id].kind) {
             (_, Kind::Field { cursor }) => self.edit(id, cursor, key),
+            (_, Kind::Area { cursor, top }) => self.edit_area(id, cursor, top, key),
             (_, Kind::List { chosen, .. }) => self.list_key(id, chosen, key),
             (Key::Enter | Key::Char(' '), Kind::Select { .. }) => {
                 self.open = if self.open == Some(id) { None } else { Some(id) };
@@ -1107,7 +1237,7 @@ impl Form {
         let middle = |height: usize| r.y + r.height.saturating_sub(height) / 2;
         let focused = self.focus == Some(id) && w.active();
         // A field and a list show it in their own border.
-        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::List { .. } | Kind::Tabs { .. }) {
+        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::Area { .. } | Kind::List { .. } | Kind::Tabs { .. }) {
             // The keys go here: a line around it.
             round_box(canvas, Rect::new(r.x.saturating_sub(3), r.y.saturating_sub(3), r.width + 6, r.height + 6), 8, t.surface, t.accent, t.surface);
         }
@@ -1219,6 +1349,31 @@ impl Form {
                 text_in(canvas, room, &shown, tone(t.text), fill, Align::Left, 1);
                 if focused {
                     canvas.fill_rect(Rect::new(room.x + (cursor - start) * GLYPH_WIDTH, middle(GLYPH_HEIGHT + 2), 2, GLYPH_HEIGHT + 2), t.accent);
+                }
+            }
+            Kind::Area { cursor, top } => {
+                let fill = tone(t.control);
+                round_box(canvas, r, 6, fill, tone(if focused { t.accent } else if hover { t.muted } else { t.border }), t.surface);
+                let chars: Vec<char> = w.text.chars().collect();
+                let cursor = cursor.min(chars.len());
+                let (columns, shown) = Self::area_room(&r);
+                let rows = Self::area_rows(&chars, columns);
+                let at = Self::area_row(&rows, cursor);
+                let top = Self::area_top(top, at, shown, rows.len());
+                for (line, (start, count)) in rows.iter().enumerate().skip(top).take(shown) {
+                    let place = Rect::new(r.x + FIELD_PAD, r.y + AREA_PAD + (line - top) * AREA_ROW, columns * GLYPH_WIDTH, AREA_ROW);
+                    let text: String = chars[*start..start + count].iter().collect();
+                    text_in(canvas, place, &text, tone(t.text), fill, Align::Left, 1);
+                    if focused && line == at {
+                        canvas.fill_rect(Rect::new(place.x + (cursor - start) * GLYPH_WIDTH, place.y, 2, AREA_ROW), t.accent);
+                    }
+                }
+                if rows.len() > shown {
+                    // A bar that shows where in the text the rows are.
+                    let room = r.height.saturating_sub(2 * LIST_PAD + 4);
+                    let height = (room * shown / rows.len()).max(16).min(room);
+                    let y = r.y + LIST_PAD + 2 + (room - height) * top / (rows.len() - shown);
+                    round_rect(canvas, Rect::new(r.x + r.width - LIST_PAD - 7, y, 6, height), 3, tone(t.border), fill);
                 }
             }
             Kind::List { chosen, top } => {

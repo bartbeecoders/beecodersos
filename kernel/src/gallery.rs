@@ -24,6 +24,7 @@ pub struct Gallery {
     pub percent: usize,
     pub progress: usize,
     pub field: usize,
+    pub area: usize,
     pub list: usize,
     pub chosen: usize,
     pub tabs: usize,
@@ -37,6 +38,8 @@ pub const PARTS: [&str; 8] = ["Buttons", "Check boxes", "Switches", "Sliders", "
 /// The colors to choose from for what is chosen or switched on: its name,
 /// and the color in the light and in the dark theme.
 pub const ACCENTS: [(&str, u32, u32); 4] = [("Blue accent", LIGHT.accent, DARK.accent), ("Green accent", 0x2E8B57, 0x5CC98A), ("Honey accent", 0xB87A00, 0xF2C14E), ("Rose accent", 0xC2456B, 0xF08BA8)];
+/// What the text area holds at first.
+pub const AREA_TEXT: &str = "A text area holds many lines.\nA long line goes on in the next row, and Enter starts a new one.";
 /// The list takes no more lines than this.
 const MAX_LINES: usize = 50;
 
@@ -69,7 +72,8 @@ impl Gallery {
         let field = form.add(Rect::new(24, 128, 280, 32), "", Kind::Field { cursor: 0 });
         let list = form.add_list(Rect::new(336, 100, 280, 150), &PARTS);
         let chosen = form.add(Rect::new(336, 260, 280, 20), "Chosen: Buttons", Kind::Label);
-        pages[1].extend([hint, field, list, chosen]);
+        let area = form.add(Rect::new(24, 176, 280, 176), AREA_TEXT, Kind::Area { cursor: 0, top: 0 });
+        pages[1].extend([hint, field, area, list, chosen]);
 
         // The third: every symbol with its name, seven in a row, and buttons with one.
         for (i, (symbol, name)) in symbols::ALL.iter().enumerate() {
@@ -90,9 +94,10 @@ impl Gallery {
         form.set_anchor(tabs, wide);
         form.set_anchor(accent, Anchor { right: true, ..Anchor::default() });
         form.set_anchor(list, tall);
+        form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, list, chosen, tabs, accent, pages };
+        let mut gallery = Gallery { form, clicks: 0, count, click, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages };
         gallery.show_page(0);
         gallery
     }
@@ -147,6 +152,7 @@ impl Gallery {
                 self.show_level(50);
                 self.form.set_items(self.list, PARTS.iter().map(|part| String::from(*part)).collect());
                 self.form.set_text(self.field, "");
+                self.form.set_text(self.area, AREA_TEXT);
                 self.show_chosen();
                 self.form.set_value(self.accent, 0);
                 self.form.set_value(self.dark, 0);

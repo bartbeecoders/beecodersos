@@ -62,6 +62,7 @@ pub const BUILT_IN: &[(&str, &str, &[u8])] = &[
     ("life", "cells that live and die, in a window", include_bytes!("apps/life.wasm")),
     ("tasks", "a list of tasks in a window, made of widgets", include_bytes!("apps/tasks.wasm")),
     ("paint", "draw with the mouse, in a window", include_bytes!("apps/paint.wasm")),
+    ("memo", "a page of notes in a window, kept in a file", include_bytes!("apps/memo.wasm")),
 ];
 
 /// The folder whose `NAME.wasm` files are commands.

@@ -1276,6 +1276,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
     life         cells that live and die, in a window (comes with the OS)
     tasks        a list of tasks in a window, made of widgets (comes with the OS)
     paint        draw with the mouse, in a window (comes with the OS)
+    memo         a page of notes in a window, kept in a file (comes with the OS)
     todo         a list of things to do, kept on the disk (comes with the OS)
     bee:/$ primes 1000000
     78498 prime numbers up to 1000000 (520 ms)
@@ -1367,7 +1368,10 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   (event 9; `Event::Pointed` in `ui.rs`). `paint` is made of one: a paper
   of 288 x 160 pixels, a select for the color, a slider for the brush and
   "Clear"; `apps-paint.scn` draws two lines with a USB mouse and looks at
-  their pixels. Tests: a self-test of the
+  their pixels. A text area is kind 14 (`ui::area`; `ui_read` gives its
+  text, lines and all); `memo` is a page of notes made of one, kept in
+  `memo.txt`: "Save" keeps it, and Esc with something unsaved asks first
+  (`apps-memo.scn` types, saves, and reads the file). Tests: a self-test of the
   numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
   with a USB mouse and keyboard and reads the file. Not there yet: telling
   the AI of `apps make` about these functions (beehive's prompt is a
@@ -1965,6 +1969,12 @@ desktop.
   256 characters): a click puts the cursor in the nearest gap between two
   characters, typing, Backspace and Delete work there, Enter says the line
   is done, and a line longer than the field moves along with the cursor. A
+  text area (`Kind::Area`) holds many lines (4000 characters at most):
+  Enter starts a new line, a line longer than the area goes on in the next
+  row after the last space that fits, the arrows, Page Up and Down, Home
+  and End go through the rows, a click puts the cursor in the row under
+  the pointer, and the rows move so that the cursor stays in view (a bar
+  at the right shows where). A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
   lines than rows it has a bar at the right to drag. Tabs are a row of

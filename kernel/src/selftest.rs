@@ -62,6 +62,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets for apps: numbers in, numbers out, limits on all of it", ui_for_apps),
     ("widgets: in a larger window they follow its edges or grow, as anchored", ui_anchors),
     ("widgets: a picture of the program's pixels, and the pointer on it", ui_picture),
+    ("widgets: a text area of many lines, its rows and its cursor", ui_area),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2070,7 +2071,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(14, at, "", 0, 0), None);
+    check_eq!(ui.add(15, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2249,6 +2250,152 @@ fn ui_picture() -> TestResult {
     check_eq!(AppUi::code(Event::Pointed(2, 287, 159, true)), 9 << 48 | 2 << 32 | 1 << 24 | 287 << 12 | 159);
     let paint = crate::apps::built_in("paint").ok_or("no paint app")?;
     check!(crate::apps::check("paint", paint).is_ok() && crate::apps::wants_window(paint));
+    Ok(())
+}
+
+fn ui_area() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_AREA};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    // Ten characters in a row (8 pixels at the left, 18 at the right),
+    // three rows of 18 pixels (6 above and under them).
+    let area = form.add(Rect::new(10, 10, 106, 66), "", Kind::Area { cursor: 0, top: 0 });
+    let button = form.add(Rect::new(10, 90, 60, 24), "b", Kind::Button { primary: false });
+    let text = |form: &Form| form.widget(area).map(|w| w.text.clone()).unwrap_or_default();
+    let at = |form: &Form| match form.widget(area).map(|w| w.kind) {
+        Some(Kind::Area { cursor, top }) => (cursor, top),
+        _ => (usize::MAX, usize::MAX),
+    };
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas); // nothing in it: one row, no trouble
+    check_eq!(form.key(Key::Char('x')), None);
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    check!(form.typing() && form.focus() == Some(area));
+    check_eq!((form.key(Key::Up), form.key(Key::Down), form.key(Key::Backspace), form.key(Key::Delete)), (None, None, None, None));
+    // Enter starts a new line (and says nothing is done, as a field would).
+    for c in "hello".chars() {
+        check_eq!(form.key(Key::Char(c)), Some(Event::Edited(area)));
+    }
+    check_eq!(form.key(Key::Enter), Some(Event::Edited(area)));
+    for c in "world".chars() {
+        form.key(Key::Char(c));
+    }
+    check_eq!((text(&form).as_str(), at(&form)), ("hello\nworld", (11, 0)));
+    // Up and down stay as far along the row; Home and End are the row's.
+    form.key(Key::Up);
+    check_eq!(at(&form).0, 5);
+    form.key(Key::Home);
+    check_eq!(at(&form).0, 0);
+    form.key(Key::Down);
+    check_eq!(at(&form).0, 6);
+    form.key(Key::End);
+    check_eq!(at(&form).0, 11);
+    form.key(Key::Left);
+    form.key(Key::Left);
+    check_eq!(form.key(Key::Backspace), Some(Event::Edited(area)));
+    check_eq!(form.key(Key::Delete), Some(Event::Edited(area)));
+    check_eq!((text(&form).as_str(), at(&form).0), ("hello\nwod", 8));
+    // Backspace at the start of a line joins it to the one before.
+    form.key(Key::Home);
+    check_eq!(form.key(Key::Backspace), Some(Event::Edited(area)));
+    check_eq!((text(&form).as_str(), at(&form).0), ("hellowod", 5));
+
+    // A line of 15 characters takes two rows: 10 and 5. Other text: the cursor at the start.
+    form.set_text(area, "abcdefghijklmno\nxy");
+    check_eq!(at(&form), (0, 0));
+    form.key(Key::Down);
+    check_eq!(at(&form).0, 10);
+    form.key(Key::End);
+    check_eq!(at(&form).0, 15);
+    form.key(Key::Up);
+    check_eq!(at(&form).0, 5);
+    // The end of a row that goes on: before its last character (after it
+    // is the next row's start, where Right goes).
+    form.key(Key::End);
+    check_eq!(at(&form).0, 9);
+    form.key(Key::Right);
+    form.key(Key::Home);
+    check_eq!(at(&form).0, 10);
+    // Words stay whole: a row ends after the last space that fits.
+    form.set_text(area, "aaa bbb ccc ddd");
+    form.key(Key::Down);
+    check_eq!(at(&form).0, 8);
+    form.key(Key::Up);
+    form.key(Key::End);
+    check_eq!(at(&form).0, 7);
+    form.set_text(area, "abcdefghijklmno\nxy");
+    // A click: the row under the pointer, the nearest gap, at most the row's end.
+    let click = |form: &mut Form, x: usize, y: usize| {
+        form.pointer(x, y, true);
+        form.pointer(x, y, false);
+    };
+    click(&mut form, 100, 57);
+    check_eq!(at(&form).0, 18);
+    click(&mut form, 37, 20); // between c and d: nearer to the gap after c
+    check_eq!(at(&form).0, 2);
+    click(&mut form, 39, 38);
+    check_eq!(at(&form).0, 13);
+
+    // More rows than fit: the rows move so that the cursor's is shown.
+    click(&mut form, 100, 57);
+    for _ in 0..3 {
+        form.key(Key::Enter);
+    }
+    check_eq!((text(&form).as_str(), at(&form)), ("abcdefghijklmno\nxy\n\n\n", (21, 3)));
+    form.key(Key::PageUp);
+    check_eq!(at(&form), (16, 2));
+    // Drawn: the cursor in the first row shown, at its start; white under it.
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(18, 20), canvas.pixel(18, 40), canvas.pixel(30, 60)), (LIGHT.accent, LIGHT.control, LIGHT.control));
+    // A click in the third row shown is in the text's fifth.
+    click(&mut form, 20, 57);
+    check_eq!(at(&form), (20, 2));
+    form.key(Key::PageDown);
+    check_eq!(at(&form), (21, 3));
+    form.key(Key::PageUp);
+    form.key(Key::PageUp);
+    check_eq!(at(&form), (0, 0));
+    // Tab goes on to the next widget; it is no character.
+    check_eq!(form.key(Key::Tab), None);
+    check_eq!((form.focus(), text(&form).len()), (Some(button), 21));
+
+    // Full: no more goes in, by a letter or by Enter.
+    let full: String = core::iter::repeat_n('a', MAX_AREA).collect();
+    form.set_text(area, &full);
+    click(&mut form, 20, 20);
+    check_eq!((form.key(Key::Char('b')), form.key(Key::Enter)), (None, None));
+    check_eq!(form.key(Key::Delete), Some(Event::Edited(area)));
+    check_eq!(form.key(Key::Enter), Some(Event::Edited(area)));
+    form.key(Key::PageDown);
+    form.draw(&canvas);
+    // Far too small for a character: still one in a row, and no trouble.
+    let mut small = Form::new(LIGHT);
+    let tiny = small.add(Rect::new(0, 0, 4, 4), "abc\nd", Kind::Area { cursor: 99, top: 99 });
+    small.draw(&canvas);
+    small.pointer(1, 1, true);
+    small.pointer(1, 1, false);
+    // The row in view was the last (the cursor was beyond the end): the click is in it.
+    check_eq!(small.widget(tiny).map(|w| w.kind), Some(Kind::Area { cursor: 4, top: 3 }));
+    small.key(Key::Down);
+    small.key(Key::End);
+    check_eq!(small.widget(tiny).map(|w| w.kind), Some(Kind::Area { cursor: 5, top: 3 }));
+    small.key(Key::PageUp);
+    check_eq!(small.widget(tiny).map(|w| w.kind), Some(Kind::Area { cursor: 3, top: 2 }));
+
+    // For apps: kind 14; lines stay, other control characters go, and so does what is too much.
+    let mut ui = AppUi::new();
+    let id = ui.add(14, [0, 0, 200, 100], "a\tb\r\nc", 0, 0).ok_or("no text area")?;
+    check_eq!(ui.text(id).as_str(), "ab\nc");
+    let long: String = core::iter::repeat_n('z', MAX_AREA + 50).collect();
+    check!(ui.set_text(id, &long));
+    check_eq!(ui.text(id).chars().count(), MAX_AREA);
+    let memo = crate::apps::built_in("memo").ok_or("no memo app")?;
+    check!(crate::apps::check("memo", memo).is_ok() && crate::apps::wants_window(memo));
     Ok(())
 }
 

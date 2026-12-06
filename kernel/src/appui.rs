@@ -9,7 +9,7 @@
 //!          b: the most), 7 progress bar (a, b), 8 text field, 9 list,
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
-//!          (its pixels come with `ui_picture`)
+//!          (its pixels come with `ui_picture`), 14 text area (many lines)
 //!   set:   0 value, 1 enabled, 2 visible, 3 symbol (its place + 1; 0: none),
 //!          4 the dark theme (for the whole form), 5 what it does in a
 //!          larger window: 1 follow the right edge + 2 the bottom edge
@@ -22,7 +22,7 @@
 
 use crate::gfx::Rect;
 use crate::symbols;
-use crate::ui::{Anchor, Event, Form, Kind, DARK, LIGHT};
+use crate::ui::{Anchor, Event, Form, Kind, DARK, LIGHT, MAX_AREA};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -49,6 +49,11 @@ pub struct AppUi {
 /// The lines of a text, each and all within the limits.
 fn lines(text: &str) -> Vec<String> {
     text.lines().take(MAX_ITEMS).map(short).collect()
+}
+
+/// Text for a text area: lines, without other control characters.
+fn long(text: &str) -> String {
+    text.chars().filter(|c| *c == '\n' || !c.is_control()).take(MAX_AREA).collect()
 }
 
 fn short(text: &str) -> String {
@@ -87,6 +92,7 @@ impl AppUi {
                 self.pictures += 1;
                 self.form.add_picture(rect)
             }
+            14 => self.form.add(rect, &long(text), Kind::Area { cursor: 0, top: 0 }),
             _ => return None,
         };
         self.count += 1;
@@ -137,6 +143,7 @@ impl AppUi {
     pub fn set_text(&mut self, id: usize, text: &str) -> bool {
         match self.form.widget(id).map(|w| w.kind) {
             Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. }) => self.form.set_items(id, lines(text)),
+            Some(Kind::Area { .. }) => self.form.set_text(id, &long(text)),
             Some(_) => self.form.set_text(id, &short(text)),
             None => return false,
         }
