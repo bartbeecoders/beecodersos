@@ -102,12 +102,16 @@ impl Gallery {
             form.set_tip(bee, name);
             bee
         }).collect::<Vec<_>>();
+        // The keys of the gallery, as caps.
+        let caps = form.add(Rect::new(264, 328, 168, 28), "Tab Space Esc", Kind::Keys);
+        form.set_tip(caps, "Keys: the next widget, press it, leave");
         // How the level went: a line that grows with every change of the slider.
         let trend = form.add(Rect::new(448, 230, 168, 40), "", Kind::Trend);
         form.set_items(trend, alloc::vec![String::from("50")]);
         let accent = form.add_select(Rect::new(448, 92, 168, 32), &ACCENTS.map(|(name, ..)| name));
         pages[0].extend([click, reset, count, enable, dark, level, slider, percent, shown, progress, off, about, levels, busy, waiting, trend, crumbs, accent]);
         pages[0].extend(bees);
+        pages[0].push(caps);
 
         // The second: a line typed in the field goes into the list.
         let hint = form.add(Rect::new(24, 100, 280, 20), "Type a line and press Enter:", Kind::Label);

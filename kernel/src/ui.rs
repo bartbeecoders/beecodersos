@@ -51,6 +51,10 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! Keys (`Kind::Keys`) show which keys to press, each as a small cap:
+//! "Ctrl+S" is two caps with a plus between them, "Tab Esc" two caps
+//! side by side.
+//!
 //! A meter (`Kind::Meter`) tells how full something is, a disk or a
 //! battery: a bar like a progress bar, but one that warns when three
 //! quarters are full and turns red at nine tenths.
@@ -222,6 +226,21 @@ pub fn corner_cover(radius: usize, x: usize, y: usize) -> u32 {
         }
     }
     inside
+}
+
+/// The keys a text names, and for each whether it is pressed together with
+/// the one before it: a plus joins keys ("Ctrl+S"), a space parts them
+/// ("Tab Esc"). A plus alone is the key with the plus.
+pub fn key_names(text: &str) -> Vec<(&str, bool)> {
+    let mut keys = Vec::new();
+    for group in text.split_whitespace() {
+        let before = keys.len();
+        keys.extend(group.split('+').filter(|name| !name.is_empty()).enumerate().map(|(place, name)| (name, place > 0)));
+        if keys.len() == before {
+            keys.push(("+", false));
+        }
+    }
+    keys
 }
 
 /// The color of a meter that is three quarters full: it warns (at nine
@@ -422,6 +441,8 @@ pub enum Kind {
     /// The widget's `text` in as many rows as it needs and its place has:
     /// a row ends after the last word that fits, and at a new line.
     Paragraph,
+    /// The keys named in the widget's text, each as a cap. Nothing to click.
+    Keys,
     /// How full something is: a bar that warns as it fills. Nothing to click.
     Meter { value: u32, max: u32 },
     /// A disc with the first letters of the widget's text, a name.
@@ -533,7 +554,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend | Kind::Avatar | Kind::Meter { .. })
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend | Kind::Avatar | Kind::Meter { .. } | Kind::Keys)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -2319,6 +2340,29 @@ impl Form {
                 let filled = (r.width as u64 * value.min(max) as u64 / max.max(1) as u64) as usize;
                 if filled > 0 {
                     round_rect(canvas, Rect::new(bar.x, bar.y, filled.max(8).min(r.width), 8), 4, tone(t.accent), tone(t.track));
+                }
+            }
+            Kind::Keys => {
+                let high = r.height.min(GLYPH_HEIGHT + 8);
+                if high < GLYPH_HEIGHT + 2 {
+                    return;
+                }
+                let (mut x, end, top) = (r.x, r.x + r.width, middle(high));
+                for (place, (name, joined)) in key_names(&w.text).into_iter().enumerate() {
+                    // A plus before a key pressed with the last one, a little room before any other.
+                    let (gap, wide) = (if place == 0 { 0 } else if joined { 2 * GLYPH_WIDTH } else { GLYPH_WIDTH }, name.chars().count() * GLYPH_WIDTH + 12);
+                    if x + gap + wide > end {
+                        break;
+                    }
+                    if joined {
+                        text_in(canvas, Rect::new(x, top, gap, high), "+", tone(t.muted), t.surface, Align::Center, 1);
+                    }
+                    // The cap: a box with a thicker edge under it.
+                    let cap = Rect::new(x + gap, top, wide, high);
+                    round_box(canvas, cap, 4, tone(t.control), tone(t.border), t.surface);
+                    canvas.fill_rect(Rect::new(cap.x + 3, cap.y + high - 2, wide - 6, 1), tone(t.border));
+                    text_in(canvas, Rect::new(cap.x, cap.y, wide, high - 1), name, tone(t.text), tone(t.control), Align::Center, 1);
+                    x += gap + wide;
                 }
             }
             Kind::Meter { value, max } => {

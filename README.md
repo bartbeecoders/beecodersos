@@ -2073,7 +2073,10 @@ desktop.
   color that goes with the name. A meter (`Kind::Meter`; for apps
   kind 33, `ui::meter`) tells how full something is: a bar that warns
   (amber) when three quarters are full and is red from nine tenths on
-  (`desktop-widgets-meter.scn`). A badge (`Kind::Badge`) is a number or a
+  (`desktop-widgets-meter.scn`). Keys (`Kind::Keys`; for apps kind 34,
+  `ui::keys`) show which keys to press, each as a small cap: "Ctrl+S"
+  is two caps with a plus between them, "Tab Esc" two side by side.
+  A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

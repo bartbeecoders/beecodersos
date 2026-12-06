@@ -89,6 +89,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: crumbs, the way back", ui_crumbs),
     ("widgets: an avatar, a disc with letters", ui_avatar),
     ("widgets: a meter, how full", ui_meter),
+    ("widgets: keys, each a cap", ui_keys),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2097,7 +2098,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(34, at, "", 0, 0), None);
+    check_eq!(ui.add(35, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -4050,6 +4051,72 @@ fn ui_meter() -> TestResult {
     check_eq!(gallery.form.value(gallery.shelf), 11);
     gallery.event(Event::Answered(1));
     check_eq!(gallery.form.value(gallery.shelf), 3);
+    Ok(())
+}
+
+fn ui_keys() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::font::GLYPH_WIDTH;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{key_names, Form, Kind, LIGHT};
+    // The keys of a text: a plus joins keys pressed together, a space parts keys pressed one by one.
+    let names = |text: &str| key_names(text).iter().map(|(name, joined)| format!("{}{name}", if *joined { "+" } else { " " })).collect::<String>();
+    check_eq!((names("Ctrl+S").as_str(), names("Tab Space Esc").as_str(), names("Ctrl+Alt+Del  F1").as_str()), (" Ctrl+S", " Tab Space Esc", " Ctrl+Alt+Del F1"));
+    // Nothing: no keys. A plus alone is the key with the plus; pluses with nothing between them are passed by.
+    check_eq!((names("").as_str(), names("  ").as_str(), names("+").as_str(), names("Ctrl++").as_str(), names("+A++B+").as_str()), ("", "", " +", " Ctrl", " A+B"));
+    let surface = Surface::new(240, 60, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(240, 60);
+    let keys = form.add(Rect::new(10, 10, 220, 30), "Ctrl+S Esc", Kind::Keys);
+    form.draw(&canvas);
+    // Each key is a cap: 12 pixels wider than its letters, 24 high in the middle (13..37), with a line around it.
+    let g = GLYPH_WIDTH;
+    let (ctrl, plus, s, esc) = (10, 10 + 4 * g + 12, 10 + 4 * g + 12 + 16, 10 + 4 * g + 12 + 16 + g + 12 + 8);
+    check_eq!((canvas.pixel(ctrl + 20, 13), canvas.pixel(ctrl + 3, 20), canvas.pixel(ctrl, 25)), (LIGHT.border, LIGHT.control, LIGHT.border));
+    check_eq!((canvas.pixel(s + 3, 20), canvas.pixel(s + g + 11, 25), canvas.pixel(esc + 3, 20)), (LIGHT.control, LIGHT.border, LIGHT.control));
+    // Round corners; under the cap a thicker edge, so it looks like a key.
+    check_eq!((canvas.pixel(ctrl, 13), canvas.pixel(ctrl + 20, 36), canvas.pixel(ctrl + 20, 35), canvas.pixel(ctrl + 20, 34)), (LIGHT.surface, LIGHT.border, LIGHT.border, LIGHT.control));
+    // Between two keys pressed together a plus, pale; between two pressed one by one only room.
+    let inks = |from: usize, wide: usize| {
+        let mut found: Vec<u32> = (13..37).flat_map(|y| (from..from + wide).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).filter(|color| *color != LIGHT.surface).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    };
+    check_eq!((inks(plus, 16), inks(s + g + 12, 8), inks(esc + 3 * g + 12, 60)), (vec![LIGHT.muted], vec![], vec![]));
+    // The letters on a cap are plain text.
+    check!(inks(ctrl + 6, 4 * g).contains(&LIGHT.text));
+    // Nothing to click, Tab passes it by; other keys with `set_text`.
+    let pressed = form.pointer(20, 25, true);
+    check_eq!((pressed, form.pointer(20, 25, false), form.focus()), (None, None, None));
+    form.take_dirty();
+    form.set_text(keys, "F1");
+    check!(form.take_dirty());
+    canvas.fill_rect(Rect::new(0, 0, 240, 60), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(13, 20), inks(10 + 2 * g + 12, 100)), (LIGHT.control, vec![]));
+    // More keys than fit: the ones that do, whole. No keys, no room: no trouble.
+    let narrow = form.add(Rect::new(10, 30, 60, 26), "Ctrl+Alt+Del", Kind::Keys);
+    form.set_text(keys, "");
+    form.add(Rect::new(100, 44, 4, 3), "Esc", Kind::Keys);
+    canvas.fill_rect(Rect::new(0, 0, 240, 60), LIGHT.surface);
+    form.draw(&canvas);
+    check!((30..56).all(|y| (55..240).all(|x| canvas.pixel(x, y) == LIGHT.surface)) && canvas.pixel(13, 40) == LIGHT.control);
+    // Not high enough for letters: nothing.
+    form.add(Rect::new(120, 2, 100, 8), "Esc", Kind::Keys);
+    form.draw(&canvas);
+    check!((0..12).all(|y| (120..220).all(|x| canvas.pixel(x, y) == LIGHT.surface)));
+    let _ = narrow;
+    // For apps: kind 34, its text the keys.
+    let mut ui = AppUi::new();
+    let save = ui.add(34, [0, 0, 100, 24], "Ctrl+S", 0, 0).ok_or("no keys")?;
+    check_eq!((ui.form.widget(save).map(|w| w.kind), ui.text(save).as_str()), (Some(Kind::Keys), "Ctrl+S"));
+    // The gallery shows its own keys.
+    let gallery = Gallery::new();
+    check!((0..200).filter_map(|id| gallery.form.widget(id)).any(|w| w.kind == Kind::Keys && w.text == "Tab Space Esc"));
     Ok(())
 }
 

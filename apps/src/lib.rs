@@ -377,6 +377,12 @@ pub mod ui {
         add(6, (x, y, w, h), "", value, max)
     }
 
+    /// Which keys to press, each as a small cap: "Ctrl+S" is two caps
+    /// with a plus between them, "Tab Esc" two caps side by side.
+    pub fn keys(x: u32, y: u32, w: u32, h: u32, keys: &str) -> Id {
+        add(34, (x, y, w, h), keys, 0, 0)
+    }
+
     /// How full something is, a disk or a battery: a bar that warns when
     /// three quarters are full and is red from nine tenths on.
     /// `set_value` changes it.

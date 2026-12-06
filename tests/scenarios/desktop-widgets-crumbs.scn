@@ -11,6 +11,10 @@ $ sleep 1
 # Beside them three avatars, discs of 32 pixels (from 486, 526 and 566 on,
 # 388..420), each in the color of its name: round, so not in their corners.
 @screenshot 1920x1080 pixels 488,404=c0392b 528,404=2e8b57 568,404=16808a 487,389=f4f6fa 522,404=f4f6fa
+# Between the two the keys of the gallery, each a cap: "Tab" is at
+# 302..338, 392..416, white in a grey line that is thicker at the bottom,
+# and there is room between it and "Space".
+@screenshot 1920x1080 pixels 320,392=b4bfcd 304,404=ffffff 320,414=b4bfcd 320,415=b4bfcd 342,404=f4f6fa 350,404=ffffff
 # The pointer (it starts at 960,540) on "Cell": a line under it.
 @mouse -770 -136
 $ sleep 1
