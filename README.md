@@ -1367,7 +1367,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   as fits its place with its shape kept; the mouse button down on it gives
   the pixel under the pointer, and each new pixel while it is dragged
   (event 9; `Event::Pointed` in `ui.rs`). `paint` is made of one: a paper
-  of 288 x 160 pixels, a select for the color, a slider for the brush and
+  of 288 x 160 pixels, swatches for the color, a slider for the brush and
   "Clear"; `apps-paint.scn` draws two lines with a USB mouse and looks at
   their pixels. A text area is kind 14 (`ui::area`; `ui_read` gives its
   text, lines and all); `memo` is a page of notes made of one, kept in
@@ -1380,7 +1380,8 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   line for each entry; 8 menus of 16 entries at most; event 10): `memo`
   has File, Page and Help along its top, and `apps-memo.scn` clears,
   saves and leaves through them. A radio button is kind 16 (`ui::radio`,
-  with its group), a stepper kind 17 (`ui::stepper`), a table kind 18
+  with its group), a stepper kind 17 (`ui::stepper`), swatches kind 19 (`ui::swatches`;
+  a line of six hex digits for each color, 16 at most), a table kind 18
   (`ui::table`; the first line of its text has the columns, event 11).
   `planets` shows the eight planets in one: a click on a column's name
   sorts by it, once more turns the order around, and an arrow after the
@@ -2010,7 +2011,9 @@ desktop.
   lines have a tab between their cells, each drawn under its column's
   name, and a click on a name gives `Header(widget, column)`, for the
   program to sort by; `set_sorted` puts an arrow after the name of the
-  column the lines are in the order of, up or down. A
+  column the lines are in the order of, up or down. Swatches
+  (`add_swatches`) are colors in a row of squares to choose one from: a
+  click, or Left and Right (`Chosen`); the chosen one has a ring. A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
   lines than rows it has a bar at the right to drag. Tabs are a row of

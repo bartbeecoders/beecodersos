@@ -37,10 +37,10 @@ fn stroke(pixels: &mut [u32], from: (i32, i32), to: (i32, i32), brush: i32, colo
 
 #[no_mangle]
 pub extern "C" fn main() {
-    let names: Vec<&str> = COLORS.iter().map(|(name, _)| *name).collect();
-    let color = ui::select(24, 12, 150, 32, &names);
-    ui::label(190, 12, 48, 32, "Brush");
-    let brush = ui::slider(240, 12, 160, 32, 2, 12);
+    let colors: Vec<u32> = COLORS.iter().map(|(_, color)| *color).collect();
+    let color = ui::swatches(24, 12, 222, 32, &colors, 0);
+    ui::label(270, 12, 48, 32, "Brush");
+    let brush = ui::slider(320, 12, 160, 32, 2, 12);
     let clear = ui::button(516, 12, 100, 32, "Clear");
     ui::set_icon(clear, Some(ui::Symbol::Trash));
     ui::anchor(clear, ui::RIGHT);

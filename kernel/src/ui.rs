@@ -44,6 +44,9 @@
 //! names at the top; a click on a name says so (`Event::Header`), for the
 //! program to put the lines in that order.
 //!
+//! Swatches are a row of colors to choose one from: a click, or Left and
+//! Right, chooses (`Event::Chosen`); the chosen one has a ring around it.
+//!
 //! A menu bar is a row of titles, each with a menu of entries that opens
 //! under it: a click on a title opens its menu, the pointer on another
 //! title shows that one's instead, a click on an entry picks it
@@ -230,6 +233,8 @@ const KNOB: usize = 16;
 /// Between a text field's edge and its text, and the most characters it holds.
 const FIELD_PAD: usize = 8;
 pub const MAX_FIELD: usize = 256;
+/// Between two swatches.
+const SWATCH_GAP: usize = 6;
 /// The width of the minus and of the plus of a stepper.
 const STEP: usize = 30;
 /// How long the pointer rests on a widget before its tip shows
@@ -285,6 +290,8 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// The widget's `colors` as squares in a row, one of them chosen.
+    Swatches { chosen: usize },
     /// A menu bar: the widget's `items` are its titles, `menus` the
     /// entries of each; `shown` is the title whose menu is open (while
     /// the form has this widget open), or the one the keys are at.
@@ -340,6 +347,8 @@ pub struct Widget {
     /// Of a table: the column its lines are in the order of, and whether
     /// that is from large to small (`set_sorted`): an arrow after its name.
     pub sorted: Option<(usize, bool)>,
+    /// Of swatches: the colors (0xRRGGBB).
+    pub colors: Vec<u32>,
     /// Of a menu bar: the entries under each title.
     pub menus: Vec<Vec<String>>,
     /// Hidden widgets are not drawn and take no clicks or keys (the pages
@@ -460,7 +469,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), columns: Vec::new(), sorted: None, menus: Vec::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -531,6 +540,37 @@ impl Form {
         let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::List { .. })) else { return };
         widget.columns = columns.iter().map(|(name, width)| (String::from(*name), *width)).collect();
         (self.stale, self.dirty) = (true, true);
+    }
+
+    /// Colors to choose one from (0xRRGGBB), the first one chosen; returns
+    /// the widget's number. Each is a square as high as the rectangle.
+    pub fn add_swatches(&mut self, rect: Rect, colors: &[u32]) -> usize {
+        let id = self.add(rect, "", Kind::Swatches { chosen: 0 });
+        self.widgets[id].colors = colors.to_vec();
+        id
+    }
+
+    /// The color that is chosen of swatches (none: not swatches, or without colors).
+    pub fn color(&self, id: usize) -> Option<u32> {
+        let widget = self.widgets.get(id)?;
+        let Kind::Swatches { chosen } = widget.kind else { return None };
+        widget.colors.get(chosen).copied()
+    }
+
+    /// Where each swatch is: squares side by side, 6 pixels between them.
+    fn swatch_rects(w: &Widget) -> Vec<Rect> {
+        let side = w.rect.height;
+        (0..w.colors.len()).map(|i| Rect::new(w.rect.x + i * (side + SWATCH_GAP), w.rect.y, side, side)).collect()
+    }
+
+    /// Choose a swatch (the last one, for a number too large).
+    fn choose_swatch(&mut self, id: usize, swatch: usize) -> Option<Event> {
+        let w = self.widgets.get_mut(id)?;
+        let Kind::Swatches { chosen } = w.kind else { return None };
+        let swatch = swatch.min(w.colors.len().checked_sub(1)?);
+        w.kind = Kind::Swatches { chosen: swatch };
+        self.dirty |= swatch != chosen;
+        (swatch != chosen).then_some(Event::Chosen(id, swatch))
     }
 
     /// Says which column a table's lines are in the order of (true: from
@@ -714,7 +754,7 @@ impl Form {
         match self.widgets.get(id).map(|w| w.kind) {
             Some(Kind::Slider { value, .. } | Kind::Progress { value, .. } | Kind::Stepper { value, .. }) => value,
             Some(Kind::Checkbox { on } | Kind::Switch { on } | Kind::Radio { on, .. }) => on as u32,
-            Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen }) => chosen as u32,
+            Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Swatches { chosen }) => chosen as u32,
             _ => 0,
         }
     }
@@ -728,6 +768,10 @@ impl Form {
         }
         if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Tabs { .. } | Kind::Select { .. })) {
             self.choose_tab(id, new as usize);
+            return;
+        }
+        if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Swatches { .. })) {
+            self.choose_swatch(id, new as usize);
             return;
         }
         if let Some(Kind::Radio { on, group }) = self.widgets.get(id).map(|w| w.kind) {
@@ -1285,6 +1329,10 @@ impl Form {
                 None
             }
             Kind::Tabs { .. } if first => Self::tab_at(w, x).and_then(|tab| self.choose_tab(id, tab)),
+            Kind::Swatches { .. } if first => {
+                let swatch = Self::swatch_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)?;
+                self.choose_swatch(id, swatch)
+            }
             Kind::Picture => {
                 let (place, picture) = (w.picture_place()?, w.picture.as_ref()?);
                 let along = |at: usize, start: usize, shown: usize, pixels: usize| (at.clamp(start, start + shown - 1) - start) * pixels / shown;
@@ -1463,6 +1511,8 @@ impl Form {
             }
             (Key::Up, Kind::Select { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
             (Key::Down, Kind::Select { chosen }) => self.choose_tab(id, chosen + 1),
+            (Key::Left, Kind::Swatches { chosen }) => self.choose_swatch(id, chosen.saturating_sub(1)),
+            (Key::Right, Kind::Swatches { chosen }) => self.choose_swatch(id, chosen + 1),
             (Key::Left, Kind::Tabs { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
             (Key::Right, Kind::Tabs { chosen }) => self.choose_tab(id, chosen + 1),
             (Key::Enter | Key::Char(' '), _) => self.press(id),
@@ -1599,7 +1649,7 @@ impl Form {
         let middle = |height: usize| r.y + r.height.saturating_sub(height) / 2;
         let focused = self.focus == Some(id) && w.active();
         // A field and a list show it in their own border.
-        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::Area { .. } | Kind::List { .. } | Kind::Tabs { .. } | Kind::Menus { .. }) {
+        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::Area { .. } | Kind::List { .. } | Kind::Tabs { .. } | Kind::Menus { .. } | Kind::Swatches { .. }) {
             // The keys go here: a line around it.
             round_box(canvas, Rect::new(r.x.saturating_sub(3), r.y.saturating_sub(3), r.width + 6, r.height + 6), 8, t.surface, t.accent, t.surface);
         }
@@ -1698,6 +1748,24 @@ impl Form {
                 }
                 let room = Rect::new(r.x + side, r.y + 2, r.width.saturating_sub(2 * side), r.height.saturating_sub(4));
                 text_in(canvas, room, &alloc::format!("{value}"), tone(t.text), fill, Align::Center, 1);
+            }
+            Kind::Swatches { chosen } => {
+                let at = self.pointer_at.0;
+                for (swatch, place) in Self::swatch_rects(w).into_iter().enumerate() {
+                    let color = tone(w.colors[swatch]);
+                    let inset = |by: usize| Rect::new(place.x + by, place.y + by, place.width.saturating_sub(2 * by), place.height.saturating_sub(2 * by));
+                    if swatch == chosen {
+                        // A ring around it, a little apart; thicker when the keys are here.
+                        round_rect(canvas, place, 8, tone(t.accent), t.surface);
+                        round_rect(canvas, inset(if focused { 3 } else { 2 }), 6, t.surface, tone(t.accent));
+                    } else if hover && at >= place.x && at < place.x + place.width {
+                        round_rect(canvas, inset(2), 6, tone(t.muted), t.surface);
+                        round_rect(canvas, inset(3), 5, t.surface, tone(t.muted));
+                    }
+                    // A thin darker edge, so that a color like the window's shows.
+                    round_rect(canvas, inset(5), 4, mix(color, 0x000000, 50), t.surface);
+                    round_rect(canvas, inset(6), 3, color, mix(color, 0x000000, 50));
+                }
             }
             Kind::Radio { on, .. } => {
                 let round = Rect::new(r.x, middle(BOX), BOX, BOX);

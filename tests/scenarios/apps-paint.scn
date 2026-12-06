@@ -17,20 +17,19 @@ $ sleep 1
 @button left up
 $ sleep 1
 @screenshot 1920x1080 pixels 250,200=000000 250,203=000000 250,215=ffffff 250,300=ffffff
-# The select at 62..212, 74..106: its second choice (135..159) is red.
-@mouse -200 -110
-@button left down
-@button left up
-@mouse 0 57
+# The colors are swatches of 32 pixels, 6 apart, from 62: the second
+# (100..132, 74..106) is red.
+@mouse -184 -110
 @button left down
 @button left up
 # A red line lower down; the black one stays.
-@mouse 100 153
+@mouse 84 210
 @button left down
 @mouse 100 0
 @button left up
 $ sleep 1
-@screenshot 1920x1080 pixels 250,300=d63b3b 250,200=000000
+# The ring is around the red swatch now, not around the black one (62..94).
+@screenshot 1920x1080 pixels 250,300=d63b3b 250,200=000000 116,74=3a6ea5 78,74=f4f6fa 116,90=d63b3b
 # "Clear" at 554..654, 74..106: white paper again.
 @mouse 300 -210
 @button left down

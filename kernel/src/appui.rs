@@ -10,6 +10,8 @@
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
 //!          (its pixels come with `ui_picture`), 14 text area (many lines),
+//!          19 swatches (colors to choose one from; text: a line for each,
+//!          six hex digits RRGGBB; a: the chosen one; 16 at most),
 //!          18 table (a list with columns; the first line of its text has
 //!          the columns, a tab between them, each "Name:width in pixels";
 //!          the other lines are its rows, a tab between their cells),
@@ -137,6 +139,12 @@ impl AppUi {
                 let id = self.form.add_list(rect, &[]);
                 self.form.set_columns(id, &columns);
                 self.form.set_items(id, rows(body));
+                id
+            }
+            19 => {
+                let colors: Vec<u32> = text.lines().take(16).filter_map(|line| u32::from_str_radix(line.trim(), 16).ok().filter(|color| *color <= 0xFFFFFF)).collect();
+                let id = self.form.add_swatches(rect, &colors);
+                self.form.set_value(id, a);
                 id
             }
             17 => self.form.add(rect, "", Kind::Stepper { value: a.min(b), max: b }),

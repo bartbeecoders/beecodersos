@@ -352,6 +352,17 @@ pub mod ui {
         add(11, (x, y, w, h), &choices.join("\n"), 0, 0)
     }
 
+    /// Colors (0xRRGGBB, 16 at most) to choose one from: squares in a row,
+    /// each as large as `h`, 6 pixels apart. `value` is the chosen one's
+    /// place; a click gives `Event::Chosen`.
+    pub fn swatches(x: u32, y: u32, w: u32, h: u32, colors: &[u32], chosen: u32) -> Id {
+        let mut text = String::new();
+        for color in colors {
+            text.push_str(&alloc::format!("{color:06X}\n"));
+        }
+        add(19, (x, y, w, h), &text, chosen, 0)
+    }
+
     pub fn icon(x: u32, y: u32, w: u32, h: u32, symbol: Symbol) -> Id {
         add(12, (x, y, w, h), "", symbol as u32, 0)
     }

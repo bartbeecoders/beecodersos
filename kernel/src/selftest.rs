@@ -68,6 +68,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: radio buttons, one of a group on; the gallery's last page", ui_radio),
     ("widgets: a stepper, one less and one more", ui_stepper),
     ("widgets: a table is a list with columns, whose names can be clicked", ui_table),
+    ("widgets: swatches, colors to choose one from", ui_swatches),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2076,7 +2077,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(19, at, "", 0, 0), None);
+    check_eq!(ui.add(20, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2838,6 +2839,56 @@ fn ui_table() -> TestResult {
     check_eq!(AppUi::code(Event::Header(4, 3)), 11 << 48 | 4 << 32 | 3);
     let planets = crate::apps::built_in("planets").ok_or("no planets app")?;
     check!(crate::apps::check("planets", planets).is_ok() && crate::apps::wants_window(planets));
+    Ok(())
+}
+
+fn ui_swatches() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    // Squares of 32 pixels, 6 apart: at 10, 48 and 86.
+    let colors = form.add_swatches(Rect::new(10, 10, 150, 32), &[0xFF0000, 0x00FF00, 0x0000FF]);
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    check_eq!((form.value(colors), form.color(colors)), (0, Some(0xFF0000)));
+    check_eq!(click(&mut form, 60, 20), Some(Event::Chosen(colors, 1)));
+    check_eq!(form.color(colors), Some(0x00FF00));
+    // The chosen one again, between two, or beyond the last: nothing.
+    check_eq!((click(&mut form, 60, 20), click(&mut form, 44, 20), click(&mut form, 82, 20), click(&mut form, 130, 20)), (None, None, None, None));
+    check_eq!(click(&mut form, 117, 41), Some(Event::Chosen(colors, 2)));
+    // Left and Right, up to the ends.
+    check_eq!(form.focus(), Some(colors));
+    check_eq!((form.key(Key::Right), form.key(Key::Left)), (None, Some(Event::Chosen(colors, 1))));
+    check_eq!((form.key(Key::Left), form.key(Key::Left)), (Some(Event::Chosen(colors, 0)), None));
+    // Set by the program: the last one, for a number too large.
+    form.set_value(colors, 9);
+    check_eq!((form.value(colors), form.color(colors)), (2, Some(0x0000FF)));
+    // Drawn: each color in the middle of its square, a ring in the accent color around the chosen one.
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(26, 26), canvas.pixel(64, 26), canvas.pixel(102, 26)), (0xFF0000, 0x00FF00, 0x0000FF));
+    check_eq!((canvas.pixel(102, 10), canvas.pixel(64, 10), canvas.pixel(45, 26)), (LIGHT.accent, LIGHT.surface, LIGHT.surface));
+    // None: nothing to choose, and no trouble; a button has no color.
+    let none = form.add_swatches(Rect::new(10, 60, 150, 32), &[]);
+    let button = form.add(Rect::new(10, 96, 60, 20), "b", Kind::Button { primary: false });
+    check_eq!((click(&mut form, 20, 70), form.color(none), form.color(button), form.color(99)), (None, None, None, None));
+    form.set_value(none, 3);
+    form.draw(&canvas);
+
+    // For apps: kind 19; a line of six hex digits for each color, 16 at most; what is none is left out.
+    let mut ui = AppUi::new();
+    let id = ui.add(19, [0, 0, 300, 32], "000000\nD63B3B\nnot a color\n1234567\n ffffff \n", 2, 0).ok_or("no swatches")?;
+    check_eq!(ui.form.widget(id).map(|w| w.colors.clone()), Some(vec![0x000000, 0xD63B3B, 0xFFFFFF]));
+    check_eq!(ui.form.value(id), 2);
+    let many = "112233\n".repeat(40);
+    let id = ui.add(19, [0, 40, 300, 32], &many, 0, 0).ok_or("no swatches")?;
+    check_eq!(ui.form.widget(id).map(|w| w.colors.len()), Some(16));
     Ok(())
 }
 
