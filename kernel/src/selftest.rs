@@ -70,6 +70,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a table is a list with columns, whose names can be clicked", ui_table),
     ("widgets: swatches, colors to choose one from", ui_swatches),
     ("widgets: a panel around others and a line between them take no clicks", ui_panel),
+    ("widgets: a notice shows for a moment and goes by itself", ui_notice),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2937,6 +2938,64 @@ fn ui_panel() -> TestResult {
     let line = ui.add(21, [0, 70, 100, 3], "", 0, 0).ok_or("no line")?;
     check_eq!((ui.form.widget(frame).map(|w| w.kind), ui.form.widget(line).map(|w| w.kind)), (Some(Kind::Panel), Some(Kind::Line)));
     check_eq!(ui.text(frame).as_str(), "Frame");
+    Ok(())
+}
+
+fn ui_notice() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, MAX_TIP, NOTICE_TIME, TIP_DELAY};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let button = form.add(Rect::new(10, 10, 60, 24), "b", Kind::Button { primary: false });
+    form.set_tip(button, "Tip");
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    form.take_dirty();
+    check_eq!((form.tick(100), form.noticed()), (None, None));
+    // It shows at once, and its time counts from the next tick.
+    form.notice("Saved");
+    check!(form.take_dirty() && form.noticed() == Some("Saved"));
+    check_eq!(form.tick(5000), Some(5000 + NOTICE_TIME));
+    check_eq!((form.tick(5000 + NOTICE_TIME - 1), form.noticed()), (Some(5000 + NOTICE_TIME), Some("Saved")));
+    // Drawn in the bottom right corner (72 x 32 at 112, 72: 16 from the edges), in the color of text.
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(150, 75), canvas.pixel(118, 100), canvas.pixel(110, 88), canvas.pixel(150, 70), canvas.pixel(186, 88)), (LIGHT.text, LIGHT.text, LIGHT.surface, LIGHT.surface, LIGHT.surface));
+    // Clicks and keys go on under it.
+    form.pointer(20, 20, true);
+    check_eq!((form.pointer(20, 20, false), form.noticed()), (Some(Event::Clicked(button)), Some("Saved")));
+    form.take_dirty();
+    // Its time is up: gone, and the window is to be drawn again.
+    check_eq!((form.tick(5000 + NOTICE_TIME), form.noticed()), (None, None));
+    check!(form.take_dirty());
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(150, 75), LIGHT.surface);
+    // Another one takes the first one's place, with its own time.
+    form.notice("One");
+    form.tick(10_000);
+    form.notice("Two");
+    check_eq!((form.tick(11_000), form.noticed()), (Some(11_000 + NOTICE_TIME), Some("Two")));
+    check_eq!((form.tick(10_000 + NOTICE_TIME), form.noticed()), (Some(11_000 + NOTICE_TIME), Some("Two")));
+    // With a tip waiting too: the one that is due first.
+    form.pointer(80, 60, false);
+    form.pointer(20, 20, false);
+    check_eq!(form.tick(11_100), Some(11_100 + TIP_DELAY));
+    check_eq!((form.tick(11_100 + TIP_DELAY), form.tip()), (Some(11_000 + NOTICE_TIME), Some(button)));
+    // No words: none any more. Too many: 60 of them; wider than the window: no trouble.
+    form.notice("");
+    check_eq!((form.tick(12_000), form.noticed()), (None, None));
+    let long: String = core::iter::repeat_n('x', MAX_TIP + 30).collect();
+    form.notice(&long);
+    check_eq!(form.noticed().map(|words| words.len()), Some(MAX_TIP));
+    form.draw(&canvas);
+    form.notice("a\nb");
+    check_eq!(form.noticed(), Some("ab"));
+    // The gallery says so when it was reset.
+    let mut gallery = Gallery::new();
+    gallery.event(Event::Answered(1));
+    check_eq!(gallery.form.noticed(), Some("The gallery is as it was"));
     Ok(())
 }
 

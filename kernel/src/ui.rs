@@ -44,6 +44,9 @@
 //! names at the top; a click on a name says so (`Event::Header`), for the
 //! program to put the lines in that order.
 //!
+//! A notice (`notice`) is a line of words in the bottom right corner of the window that
+//! goes by itself after a few seconds: "Saved", and nothing to click.
+//!
 //! A panel is a frame with a name in its top edge, around widgets that
 //! belong together (add it before them: widgets are drawn in the order
 //! they were added); a line parts what does not. Neither takes clicks or keys.
@@ -245,6 +248,8 @@ const STEP: usize = 30;
 /// (milliseconds), and the most characters of a tip.
 pub const TIP_DELAY: u64 = 600;
 pub const MAX_TIP: usize = 60;
+/// How long a notice shows (milliseconds).
+pub const NOTICE_TIME: u64 = 2500;
 /// A text area: the height of a row, the room above and under its rows,
 /// and the most characters it holds.
 const AREA_ROW: usize = GLYPH_HEIGHT + 2;
@@ -467,13 +472,15 @@ pub struct Form {
     /// pointer has left it (it was pressed, or a key was).
     tip: Option<usize>,
     quiet: Option<usize>,
+    /// The notice that shows, and until when (`None`: from the next `tick` on).
+    notice: Option<(String, Option<u64>)>,
     /// Something looks different since the last `take_dirty`.
     dirty: bool,
 }
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, notice: None, dirty: true }
     }
 
     /// One more widget; returns its number.
@@ -678,11 +685,41 @@ impl Form {
         self.tip
     }
 
+    /// A few words in the bottom right corner of the window (60 characters
+    /// at most) that go by themselves after `NOTICE_TIME`, counted from the next
+    /// `tick`; another notice takes its place. "": none any more.
+    pub fn notice(&mut self, words: &str) {
+        let words: String = words.chars().filter(|c| !c.is_control()).take(MAX_TIP).collect();
+        self.notice = (!words.is_empty()).then_some((words, None));
+        self.dirty = true;
+    }
+
+    /// The notice that shows now.
+    pub fn noticed(&self) -> Option<&str> {
+        self.notice.as_ref().map(|(words, _)| words.as_str())
+    }
+
     /// What time it is (milliseconds, from any start): shows the tip of
-    /// the widget the pointer has rested on for `TIP_DELAY`. Gives the
-    /// time at which it wants to be told again; `None`: not before the
-    /// next `pointer` or `key`.
+    /// the widget the pointer has rested on for `TIP_DELAY`, and takes
+    /// away a notice whose time is up. Gives the time at which it wants to
+    /// be told again; `None`: not before the next `pointer` or `key`.
     pub fn tick(&mut self, now: u64) -> Option<u64> {
+        let notice_due = match &mut self.notice {
+            Some((_, until)) if until.is_some_and(|until| now >= until) => {
+                (self.notice, self.dirty) = (None, true);
+                None
+            }
+            Some((_, until)) => Some(*until.get_or_insert(now.saturating_add(NOTICE_TIME))),
+            None => None,
+        };
+        let tip_due = self.tick_tip(now);
+        match (notice_due, tip_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    fn tick_tip(&mut self, now: u64) -> Option<u64> {
         if self.moved {
             (self.moved, self.rested) = (false, now);
         }
@@ -1565,6 +1602,13 @@ impl Form {
         }
         if let Some(dialog) = &self.dialog {
             self.draw_dialog(canvas, dialog);
+        }
+        if let Some((words, _)) = &self.notice {
+            // In the bottom right corner, over everything; like a tip, but larger.
+            let (width, height) = ((words.chars().count() * GLYPH_WIDTH + 32).min(canvas.width()), GLYPH_HEIGHT + 16);
+            let place = Rect::new((canvas.width() - width).saturating_sub(16), canvas.height().saturating_sub(height + 16), width, height);
+            round_rect(canvas, place, 8, self.theme.text, self.theme.surface);
+            text_in(canvas, place, words, self.theme.surface, self.theme.text, Align::Center, 1);
         }
     }
 

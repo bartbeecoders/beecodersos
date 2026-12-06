@@ -45,6 +45,7 @@ mod sys {
         pub fn ui_get(widget: u32) -> i32;
         pub fn ui_text(widget: u32, text: *const u8, len: usize) -> i32;
         pub fn ui_read(widget: u32, buffer: *mut u8, size: usize) -> i32;
+        pub fn ui_notice(text: *const u8, len: usize) -> i32;
         pub fn ui_tip(widget: u32, text: *const u8, len: usize) -> i32;
         pub fn ui_picture(widget: u32, pixels: *const u32, width: usize, height: usize) -> i32;
         pub fn ui_ask(title: *const u8, title_len: usize, text: *const u8, text_len: usize, buttons: *const u8, buttons_len: usize) -> i32;
@@ -473,6 +474,13 @@ pub mod ui {
         let n = unsafe { sys::ui_read(widget.0, buffer.as_mut_ptr(), buffer.len()) };
         let n = usize::try_from(n).unwrap_or(0).min(buffer.len());
         String::from_utf8_lossy(&buffer[..n]).into_owned()
+    }
+
+    /// A few words in the bottom right corner of the window (60 characters
+    /// at most) that go by themselves after a few seconds: "Saved". Nothing to
+    /// click, and the app goes on meanwhile.
+    pub fn notice(text: &str) {
+        unsafe { sys::ui_notice(text.as_ptr(), text.len()) };
     }
 
     /// Ask a question over the window: a title, a few lines of text and

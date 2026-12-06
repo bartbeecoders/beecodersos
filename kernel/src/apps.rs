@@ -22,6 +22,7 @@
 //!   bee.ui_get(widget)                              its value
 //!   bee.ui_text(widget, text, len)                  other text (a list: other lines)
 //!   bee.ui_read(widget, buffer, size)               its text (a list: the chosen line): how long
+//!   bee.ui_notice(text, len)                        a few words in a corner of the window, for a moment
 //!   bee.ui_tip(widget, text, len)                   a few words shown when the pointer rests on it
 //!   bee.ui_picture(widget, pixels, width, height)   the pixels a picture widget shows
 //!   bee.ui_ask(title, len, text, len, buttons, len) a question over the form
@@ -272,6 +273,11 @@ impl Os<'_> {
                 let raw = bytes(memory, arg(1), (width * height * 4) as u64)?;
                 if self.ui.set_picture(id, width, height, raw) { Some(0) } else { NO }
             }
+            "ui_notice" => {
+                let words = text(memory, arg(0), arg(1))?;
+                self.ui.form.notice(&words);
+                Some(0)
+            }
             "ui_ask" => {
                 let (title, body, buttons) = (text(memory, arg(0), arg(1))?, text(memory, arg(2), arg(3))?, text(memory, arg(4), arg(5))?);
                 self.ui.ask(&title, &body, &buttons);
@@ -473,7 +479,7 @@ pub fn check(name: &str, file: &[u8]) -> Result<(), String> {
 }
 
 /// What an app may import from "bee".
-const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove", "show", "key", "ui_add", "ui_set", "ui_get", "ui_text", "ui_read", "ui_tip", "ui_picture", "ui_ask", "ui_event"];
+const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove", "show", "key", "ui_add", "ui_set", "ui_get", "ui_text", "ui_read", "ui_tip", "ui_notice", "ui_picture", "ui_ask", "ui_event"];
 
 /// Does this app draw (so: does it run in a window of its own)?
 pub fn wants_window(file: &[u8]) -> bool {

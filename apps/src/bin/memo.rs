@@ -60,7 +60,8 @@ pub extern "C" fn main() {
                 show(changed);
             }
             Event::Clicked(id) if id == save && changed => {
-                bee::write_file(FILE, ui::text(page).as_bytes());
+                let kept = bee::write_file(FILE, ui::text(page).as_bytes());
+                ui::notice(if kept { "Saved in memo.txt" } else { "Could not save: is there a disk?" });
                 changed = false;
                 show(changed);
             }

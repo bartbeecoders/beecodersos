@@ -206,6 +206,7 @@ impl Gallery {
                 self.show_comb();
                 self.form.set_value(self.jars, 3);
                 self.show_jars();
+                self.form.notice("The gallery is as it was");
                 self.show_chosen();
                 self.form.set_value(self.accent, 0);
                 self.form.set_value(self.dark, 0);

@@ -1379,7 +1379,8 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   (`ui::menus`; its text has a line for each title and, after a space, a
   line for each entry; 8 menus of 16 entries at most; event 10): `memo`
   has File, Page and Help along its top, and `apps-memo.scn` clears,
-  saves and leaves through them. A radio button is kind 16 (`ui::radio`,
+  saves and leaves through them, and looks for the notice ("Saved in
+  memo.txt": `bee.ui_notice(text, len)`, `ui::notice`) that shows after a save. A radio button is kind 16 (`ui::radio`,
   with its group), a stepper kind 17 (`ui::stepper`), a panel kind 20 and a line kind
   21 (`ui::panel`, `ui::line`), swatches kind 19 (`ui::swatches`;
   a line of six hex digits for each color, 16 at most), a table kind 18
@@ -2017,7 +2018,10 @@ desktop.
   click, or Left and Right (`Chosen`); the chosen one has a ring. A panel
   (`Kind::Panel`) is a frame with a name in its top edge around widgets
   that belong together (added before them), a line (`Kind::Line`) parts
-  the others; neither takes clicks or keys. A
+  the others; neither takes clicks or keys. A notice (`Form::notice`) is
+  a few words in a dark box in the window's bottom right corner that go
+  by themselves after 2.5 seconds (`tick` takes them away); clicks and
+  keys go on meanwhile. A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
   lines than rows it has a bar at the right to drag. Tabs are a row of
