@@ -378,7 +378,7 @@ they agree (`tab-complete.scn`).
 **Commands:** `help`, `whoami`, `users`, `useradd`, `userdel`, `passwd`, `login`, `logout`, `clear`, `echo`, `ls`, `cd`, `pwd`,
 `cat`, `head`, `tail`, `wc`, `grep`, `touch`, `mkdir`, `rm`, `mv`, `cp`, `tree`, `df`, `layout`, `history`,
 `mem`, `about`, `calc`, `date`, `timezone`, `uptime`, `log`, `wish`, `feedback`, `ask`, `explain`, `do`, `ai`,
-`llm`, `slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
+`llm`, `slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `widgets`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
 
 **Text tools** (`kernel/src/textops.rs`, self-tested; `text-tools.scn`):
 `head` / `tail [-n N | -N] FILE` show the first or last lines (10 unless N
@@ -1916,6 +1916,26 @@ desktop.
   leaves. Even a quiet desktop keeps the extra processors a few percent
   busy: they draw the screen. A self-test covers the bars and lines;
   `monitor.scn` reads the window from the host on a 4-processor VM.
+- **Widgets:** `kernel/src/ui.rs` holds the parts a mouse-driven program
+  is built from: a `Form` of labels, headings, buttons, check boxes,
+  switches, sliders and progress bars, in a light or a dark `Theme`, with
+  rounded corners whose edge is mixed with what lies behind (`round_rect`).
+  A form draws itself on a `Canvas` and turns the pointer and the keys into
+  events (`Clicked`, `Toggled`, `Changed`): a button is clicked when the
+  left button goes down and up on it, a slider follows the pointer while
+  the button is held (also beyond its ends), the widget under the pointer
+  lights up; Tab goes to the next widget, Space or Enter presses it, the
+  arrows, Home and End move a slider. A form knows nothing of windows, so
+  the self-tests press its buttons on a picture in memory. A window's
+  program asks for the pointer in pixels with `console::pane_pointer` and
+  then gets `Key::Pointer(x, y, down)` for a press, every move (the newest
+  of moves in a row) and letting go, instead of `Key::Click` on a
+  character; the window the button went down in keeps the pointer until it
+  is let go. `widgets` (or "Widgets" in the launcher) opens the gallery
+  (`kernel/src/gallery.rs`): every widget, to try, and the example of a
+  program made with them; **q** or Esc leaves. `desktop-widgets.scn` hovers,
+  drags the slider and flips the theme with a real USB mouse. Not there yet:
+  text fields, lists, menus, icons, and widgets for apps in the sandbox.
 - `sleep SECONDS` waits (used by the tests while another window works).
 - The boot flags `desktop=off` and `desktop=on` decide for one boot, whatever
   was saved. The screen is set up before the disk is read, so a machine with
@@ -1963,7 +1983,7 @@ desktop.
   a click shows it). On an empty workspace nothing has the focus and typed
   keys go nowhere (`desktop-workspaces.scn`). **Launcher:** Super+Space
   opens "Start" (`kernel/src/launcher.rs`): the programs by name (Terminal,
-  Files, Notes, Web, Camera, Monitor, Pictures); typing narrows the list
+  Files, Notes, Web, Camera, Monitor, Pictures, Widgets); typing narrows the list
   (names that start with it first), the arrows or a click choose, Enter
   starts it and the launcher closes, Esc closes it. It floats in the
   middle of the screen, over the windows, and is never tiled. **Super+K**

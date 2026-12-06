@@ -148,6 +148,11 @@ pub fn open_app(name: &str, file: alloc::vec::Vec<u8>, args: &str, own_files: bo
     open(&title, "app", false, move |window| crate::apps::run_in_window(window, &name, &file, &args, own_files))
 }
 
+/// Open the widget gallery (`widgets`): the parts programs are built from.
+pub fn open_widgets() -> Result<usize, &'static str> {
+    open("Widgets", "widgets", false, crate::gallery::run)
+}
+
 /// Open the system monitor in a window.
 pub fn open_monitor() -> Result<usize, &'static str> {
     open("Monitor", "monitor", false, crate::monitor::run)
@@ -362,6 +367,11 @@ fn step() {
     for (window, col, row) in console::take_clicks() {
         if let Some(terminal) = TERMINALS.get().iter().find(|t| t.window == window) {
             session::push_key(terminal.session, Key::Click(col, row));
+        }
+    }
+    for (window, x, y, down) in console::take_pointers() {
+        if let Some(terminal) = TERMINALS.get().iter().find(|t| t.window == window) {
+            session::push_key(terminal.session, Key::Pointer(x, y, down));
         }
     }
     for (window, up) in console::take_scrolls() {

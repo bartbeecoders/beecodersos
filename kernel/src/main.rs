@@ -29,6 +29,8 @@ mod textedit;
 mod textops;
 mod doplan;
 mod monitor;
+mod ui;
+mod gallery;
 mod clock;
 mod image;
 mod view;

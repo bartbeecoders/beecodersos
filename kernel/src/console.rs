@@ -295,6 +295,9 @@ struct Pane {
     /// The window shows a picture (`pane_picture`), not its text: a redraw
     /// of the text would cover it.
     picture: bool,
+    /// Its program wants the pointer in pixels (`pane_pointer`), not clicks
+    /// on characters.
+    pointer: bool,
 }
 
 static PANES: Global<Vec<Pane>> = Global::new(Vec::new());
@@ -303,6 +306,15 @@ static PANES: Global<Vec<Pane>> = Global::new(Vec::new());
 static CLOSING: Global<Vec<usize>> = Global::new(Vec::new());
 
 static CLICKS: Global<Vec<(usize, u16, u16)>> = Global::new(Vec::new());
+/// What the pointer did in windows that asked for it (`pane_pointer`):
+/// window, place in its content (pixels), is the left button down, and
+/// whether this is only a move (a newer move takes its place).
+static POINTERS: Global<Vec<(usize, u16, u16, bool, bool)>> = Global::new(Vec::new());
+/// The window the left button went down in, until it is let go: it gets
+/// the pointer's moves meanwhile, also outside it (a slider being dragged).
+static HELD: Global<Option<usize>> = Global::new(None);
+/// No more pointer events wait than this.
+const MAX_POINTERS: usize = 32;
 /// Clicks on scroll bars since the last look: (window, up), for their programs.
 static SCROLLS: Global<Vec<(usize, bool)>> = Global::new(Vec::new());
 /// Windows resized since the last look, for their programs (desk.rs).
@@ -359,7 +371,7 @@ pub fn open_pane_sized(title: &str, (cols, rows): (usize, usize), floating: bool
     if floating {
         desk.set_floating(window);
     }
-    PANES.get().push(Pane { window, _cells: cells, con, surface, picture: false });
+    PANES.get().push(Pane { window, _cells: cells, con, surface, picture: false, pointer: false });
     retile();
     compose(bounds);
     show(true);
@@ -853,6 +865,56 @@ pub fn set_font(size: usize) {
     }
 }
 
+/// From now on this window's program gets the pointer in pixels
+/// (`Key::Pointer`: presses, moves, letting go) instead of `Key::Click`.
+/// False if there is no such window.
+pub fn pane_pointer(window: usize) -> bool {
+    let pane = PANES.get().iter_mut().find(|p| p.window == window);
+    pane.map(|p| p.pointer = true).is_some()
+}
+
+/// Keep a pointer event for desk.rs to hand to the window's program.
+fn push_pointer(event: (usize, u16, u16, bool, bool)) {
+    let queue = POINTERS.get();
+    if let Some(last) = queue.last_mut().filter(|last| last.4 && event.4 && (last.0, last.3) == (event.0, event.3)) {
+        // Only the newest place matters of moves in a row.
+        *last = event;
+        return;
+    }
+    // A full queue still takes what is no move (a press, letting go), up to a point.
+    if queue.len() < MAX_POINTERS || (!event.4 && queue.len() < 2 * MAX_POINTERS) {
+        queue.push(event);
+    }
+}
+
+/// After a mouse event that was no press on a window's content: tell the
+/// program that holds the pointer (the button went down in its window)
+/// where it is now and whether the button was let go; without one, the
+/// program of the window on top, when the pointer moved over its content.
+fn track_pointer(buttons: u8, moved: bool) {
+    let Some(desk) = DESKTOP.get().as_ref() else { return };
+    let Some(pointer) = desk.pointer() else { return };
+    let down = buttons & 1 != 0;
+    let held = *HELD.get();
+    if !down {
+        *HELD.get() = None;
+    }
+    let Some(id) = held.or_else(|| desk.top().filter(|_| !down && moved)) else { return };
+    let wants = PANES.get().iter().any(|p| p.window == id && p.pointer);
+    let Some(content) = desk.window(id).filter(|w| wants && w.collapsed.is_none()).map(|w| w.content()) else { return };
+    let inside = pointer.x >= content.x && pointer.x < content.x + content.width && pointer.y >= content.y && pointer.y < content.y + content.height;
+    if held.is_none() && !inside {
+        return;
+    }
+    // Held and outside: the nearest place on the edge.
+    let x = pointer.x.clamp(content.x, content.x + content.width.saturating_sub(1)) - content.x;
+    let y = pointer.y.clamp(content.y, content.y + content.height.saturating_sub(1)) - content.y;
+    if held.is_some() && !moved && down {
+        return;
+    }
+    push_pointer((id, x as u16, y as u16, down, held.is_none() || down));
+}
+
 /// The mouse moved or a button changed (from the usb thread, once per
 /// timer tick): buttons, then how far right and down. Only the desktop has
 /// a pointer; a full-screen terminal ignores the mouse.
@@ -861,7 +923,10 @@ pub fn mouse_event(buttons: u8, dx: i32, dy: i32) {
     let (Some(desk), Some(shadow)) = (DESKTOP.get().as_mut(), SHADOW.get().as_ref()) else { return };
     let bounds = shadow.back.bounds();
     desk.set_time(time::uptime_ms().max(1));
-    match desk.mouse(buttons, dx, dy, bounds) {
+    let effect = desk.mouse(buttons, dx, dy, bounds);
+    let pressed = matches!(effect, MouseEffect::Click { .. });
+    let moved = matches!(effect, MouseEffect::PointerMoved(_));
+    match effect {
         MouseEffect::Nothing => {}
         MouseEffect::PointerMoved(old) => {
             // What the pointer covered comes back from memory.
@@ -883,7 +948,11 @@ pub fn mouse_event(buttons: u8, dx: i32, dy: i32) {
             // For the program in that window: the character under the pointer.
             if let Some(pane) = PANES.get().iter().find(|p| p.window == id) {
                 let (w, h) = (GLYPH_WIDTH * pane.con.scale(), GLYPH_HEIGHT * pane.con.scale());
-                if CLICKS.get().len() < 16 {
+                if pane.pointer {
+                    // In pixels, and it gets the moves until the button is let go.
+                    *HELD.get() = Some(id);
+                    push_pointer((id, x.min(u16::MAX as usize) as u16, y.min(u16::MAX as usize) as u16, true, false));
+                } else if CLICKS.get().len() < 16 {
                     CLICKS.get().push((id, (x / w) as u16, (y / h) as u16));
                 }
             }
@@ -916,6 +985,9 @@ pub fn mouse_event(buttons: u8, dx: i32, dy: i32) {
             // The thread that opens it may not be there yet.
             crate::desk::start();
         }
+    }
+    if !pressed {
+        track_pointer(buttons, moved);
     }
 }
 
@@ -1212,6 +1284,12 @@ pub fn take_resized() -> Vec<usize> {
     core::mem::take(RESIZED.get())
 }
 
+/// What the pointer did since the last call in windows that asked for it:
+/// (window, x, y, left button down).
+pub fn take_pointers() -> Vec<(usize, u16, u16, bool)> {
+    core::mem::take(POINTERS.get()).into_iter().map(|(window, x, y, down, _)| (window, x, y, down)).collect()
+}
+
 /// Clicks inside windows since the last call: (window, column, line).
 pub fn take_clicks() -> Vec<(usize, u16, u16)> {
     core::mem::take(CLICKS.get())
@@ -1242,7 +1320,7 @@ pub fn take_launches() -> Vec<usize> {
 
 /// Is there something the mouse asked for that desk.rs has not done yet?
 pub fn mouse_work() -> bool {
-    !CLICKS.get().is_empty() || !LAUNCHES.get().is_empty() || !CLOSING.get().is_empty() || !RESIZED.get().is_empty() || !SCROLLS.get().is_empty()
+    !CLICKS.get().is_empty() || !POINTERS.get().is_empty() || !LAUNCHES.get().is_empty() || !CLOSING.get().is_empty() || !RESIZED.get().is_empty() || !SCROLLS.get().is_empty()
 }
 
 /// Where the pointer is on the desktop: for `desktop` and the tests.

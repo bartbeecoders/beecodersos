@@ -29,6 +29,12 @@ pub enum Key {
     /// The mouse was clicked in the program's window: column and line of
     /// the character under the pointer, counted from 0.
     Click(u16, u16),
+    /// The pointer in the program's window, for a program that asked for
+    /// it (`console::pane_pointer`; it then gets no `Click`): where it is,
+    /// in pixels from the top left of the window's content, and whether the
+    /// left button is down. One for the press, for each move (also with the
+    /// button up, over the window) and for letting go, wherever that is.
+    Pointer(u16, u16, bool),
     /// The (ACPI) power button was pressed, e.g. virt-manager "Shut Down".
     PowerButton,
     /// The program's window was resized: it draws its content again for

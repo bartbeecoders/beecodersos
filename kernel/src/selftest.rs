@@ -54,6 +54,8 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("windows: resized with the grip, in whole characters", wm_resize),
     ("timers: durations and what is left", timer_durations),
     ("launcher: finding programs by name", launcher_search),
+    ("widgets: clicks, drags and keys become events, and what is drawn", ui_widgets),
+    ("widgets: the gallery does what its widgets say", ui_gallery),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -1681,6 +1683,127 @@ fn human_sizes() -> TestResult {
     check_eq!(human_size(3 * 1024 * 1024 + 300 * 1024), "3.3 MiB");
     check_eq!(human_size(5 << 40), "5.0 TiB");
     check_eq!(human_size(u64::MAX), "16777216.0 TiB");
+    Ok(())
+}
+
+fn ui_widgets() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{self, Event, Form, Kind, LIGHT};
+    check_eq!(ui::mix(0x102030, 0xFFFFFF, 0), 0x102030);
+    check_eq!(ui::mix(0x102030, 0xFFFFFF, 255), 0xFFFFFF);
+    check_eq!(ui::mix(0x000000, 0xFF8000, 128), 0x804000);
+    // A rounded corner: nothing of its very corner, all of its inside.
+    check_eq!((ui::corner_cover(6, 0, 0), ui::corner_cover(6, 5, 5)), (0, 16));
+    check!((1..16).contains(&ui::corner_cover(6, 1, 2)));
+    check_eq!(ui::corner_cover(6, 1, 2), ui::corner_cover(6, 2, 1));
+
+    let mut form = Form::new(LIGHT);
+    let button = form.add(Rect::new(10, 10, 100, 30), "OK", Kind::Button { primary: false });
+    // 116 wide: the knob's middle has 100 pixels to go, one for each value.
+    let slider = form.add(Rect::new(10, 60, 116, 20), "", Kind::Slider { value: 0, max: 100 });
+    let check = form.add(Rect::new(10, 100, 100, 20), "Sure", Kind::Checkbox { on: false });
+    let label = form.add(Rect::new(10, 130, 100, 20), "Text", Kind::Label);
+    check!(form.take_dirty() && !form.take_dirty());
+    // Down and up on a button: a click. Moving alone: none, but it lights up.
+    check_eq!(form.pointer(20, 20, false), None);
+    check!(form.take_dirty());
+    check_eq!(form.pointer(21, 20, false), None);
+    check!(!form.take_dirty());
+    check_eq!(form.pointer(20, 20, true), None);
+    check_eq!(form.pointer(20, 20, false), Some(Event::Clicked(button)));
+    // Let go somewhere else, or pressed somewhere else: no click.
+    check_eq!(form.pointer(20, 20, true), None);
+    check_eq!(form.pointer(180, 20, false), None);
+    check_eq!(form.pointer(180, 20, true), None);
+    check_eq!(form.pointer(20, 20, false), None);
+    // A label takes no clicks.
+    form.pointer(20, 140, true);
+    check_eq!(form.pointer(20, 140, false), None);
+    check_eq!(form.widget(label).map(|w| w.text.as_str()), Some("Text"));
+    // A slider follows the pointer while the button is down, also beyond its ends.
+    check_eq!(form.pointer(43, 70, true), Some(Event::Changed(slider, 25)));
+    check_eq!(form.pointer(43, 71, true), None);
+    check_eq!(form.pointer(190, 139, true), Some(Event::Changed(slider, 100)));
+    check_eq!(form.pointer(0, 20, true), Some(Event::Changed(slider, 0)));
+    check_eq!(form.pointer(20, 20, false), None); // over the button, but it was the slider's
+    check_eq!((form.value(slider), form.focus()), (0, Some(slider)));
+    // The keys: arrows on the slider, Tab to the next, Space presses.
+    check_eq!(form.key(Key::Right), Some(Event::Changed(slider, 5)));
+    check_eq!(form.key(Key::End), Some(Event::Changed(slider, 100)));
+    check_eq!(form.key(Key::Right), None);
+    check_eq!(form.key(Key::Left), Some(Event::Changed(slider, 95)));
+    check_eq!(form.key(Key::Tab), None);
+    check_eq!(form.focus(), Some(check));
+    check_eq!(form.key(Key::Char(' ')), Some(Event::Toggled(check, true)));
+    check_eq!(form.value(check), 1);
+    form.key(Key::Tab); // the label is passed by: back to the first
+    check_eq!(form.focus(), Some(button));
+    check_eq!(form.key(Key::Enter), Some(Event::Clicked(button)));
+    // Switched off: no clicks, no keys.
+    form.set_enabled(button, false);
+    check_eq!(form.focus(), None);
+    form.pointer(20, 20, true);
+    check_eq!(form.pointer(20, 20, false), None);
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(slider));
+    form.set_value(slider, 500);
+    check_eq!(form.value(slider), 100);
+
+    // What is drawn: the background, the slider's track filled up to its
+    // knob at the right end, the box filled because it is on.
+    let surface = Surface::new(200, 160, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.pointer(199, 159, false);
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(199, 0), LIGHT.surface);
+    check_eq!(canvas.pixel(60, 70), LIGHT.accent);
+    check_eq!((canvas.pixel(112, 70), canvas.pixel(118, 70)), (LIGHT.accent, LIGHT.control));
+    check_eq!(canvas.pixel(19, 103), LIGHT.accent);
+    form.set_value(slider, 0);
+    form.set_value(check, 0);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(60, 70), canvas.pixel(18, 70)), (LIGHT.track, LIGHT.control));
+    check_eq!((canvas.pixel(19, 103), canvas.pixel(19, 101)), (LIGHT.control, LIGHT.border));
+    // A form larger than its window: what falls outside is not drawn.
+    let small = Surface::new(40, 20, PixelFormat::Rgb565).ok_or("no memory for a picture")?;
+    form.draw(&small.canvas());
+    Ok(())
+}
+
+fn ui_gallery() -> TestResult {
+    use crate::gallery::Gallery;
+    use crate::ui::{Event, DARK, LIGHT};
+    let mut g = Gallery::new();
+    let (click_me, dark, enable, reset) = (g.click, g.dark, g.enable, g.reset);
+    let middle = |g: &Gallery, id: usize| g.form.widget(id).map(|w| (w.rect.x + w.rect.width / 2, w.rect.y + w.rect.height / 2)).unwrap_or((0, 0));
+    let click = |g: &mut Gallery, id: usize| {
+        let (x, y) = middle(g, id);
+        g.form.pointer(x, y, true);
+        if let Some(event) = g.form.pointer(x, y, false) {
+            g.event(event);
+        }
+    };
+    let text = |g: &Gallery, id: usize| g.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
+    click(&mut g, click_me);
+    check_eq!(text(&g, g.count), "Clicked 1 time");
+    click(&mut g, click_me);
+    check_eq!(text(&g, g.count), "Clicked 2 times");
+    // The slider moves the bar and the number beside it.
+    g.event(Event::Changed(g.slider, 80));
+    check_eq!((g.form.value(g.progress), text(&g, g.percent)), (80, String::from("80%")));
+    click(&mut g, dark);
+    check_eq!(g.form.theme, DARK);
+    click(&mut g, dark);
+    check_eq!(g.form.theme, LIGHT);
+    // With its box off the slider stays where it is.
+    click(&mut g, enable);
+    let (x, y) = middle(&g, g.slider);
+    check_eq!(g.form.pointer(x + 100, y, true), None);
+    g.form.pointer(x + 100, y, false);
+    check_eq!(g.form.value(g.slider), 80);
+    click(&mut g, reset);
+    check_eq!((g.clicks, g.form.value(g.slider), text(&g, g.count)), (0, 50, String::from("Clicked 0 times")));
     Ok(())
 }
 
