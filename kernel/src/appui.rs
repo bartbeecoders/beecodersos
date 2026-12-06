@@ -9,7 +9,9 @@
 //!          b: the most), 7 progress bar (a, b), 8 text field, 9 list,
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
-//!          (its pixels come with `ui_picture`), 14 text area (many lines)
+//!          (its pixels come with `ui_picture`), 14 text area (many lines),
+//!          15 menu bar (text: a line for each title, and under it a line
+//!          that starts with a space for each entry of its menu)
 //!   set:   0 value, 1 enabled, 2 visible, 3 symbol (its place + 1; 0: none),
 //!          4 the dark theme (for the whole form), 5 what it does in a
 //!          larger window: 1 follow the right edge + 2 the bottom edge
@@ -17,6 +19,7 @@
 //!   event: kind << 48 | widget << 32 | value, with kind 1 clicked,
 //!          2 toggled, 3 changed, 4 edited, 5 submitted, 6 chosen,
 //!          7 answered (value: the button), 8 a key the form has no use for,
+//!          10 an entry of a menu bar was picked (value: menu << 16 | entry),
 //!          9 the button is down on a picture (value: first << 24 | x << 12 | y,
 //!          the pixel of the picture; first: it went down just now)
 
@@ -49,6 +52,23 @@ pub struct AppUi {
 /// The lines of a text, each and all within the limits.
 fn lines(text: &str) -> Vec<String> {
     text.lines().take(MAX_ITEMS).map(short).collect()
+}
+
+/// The titles of a menu bar and the entries of each (see the list at the
+/// top): 8 menus of 16 entries at most.
+fn menus(text: &str) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let name: String = short(line.trim()).chars().take(40).collect();
+        if !line.starts_with([' ', '\t']) {
+            if out.len() < 8 {
+                out.push((name, Vec::new()));
+            }
+        } else if let Some((_, entries)) = out.last_mut().filter(|(_, entries)| entries.len() < 16) {
+            entries.push(name);
+        }
+    }
+    out
 }
 
 /// Text for a text area: lines, without other control characters.
@@ -93,6 +113,11 @@ impl AppUi {
                 self.form.add_picture(rect)
             }
             14 => self.form.add(rect, &long(text), Kind::Area { cursor: 0, top: 0 }),
+            15 => {
+                let id = self.form.add(rect, "", Kind::Menus { shown: 0 });
+                self.form.set_menus(id, menus(text));
+                id
+            }
             _ => return None,
         };
         self.count += 1;
@@ -152,6 +177,7 @@ impl AppUi {
         match self.form.widget(id).map(|w| w.kind) {
             Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. }) => self.form.set_items(id, lines(text)),
             Some(Kind::Area { .. }) => self.form.set_text(id, &long(text)),
+            Some(Kind::Menus { .. }) => self.form.set_menus(id, menus(text)),
             Some(_) => self.form.set_text(id, &short(text)),
             None => return false,
         }
@@ -186,6 +212,7 @@ impl AppUi {
             Event::Submitted(id) => pack(5, id, 0),
             Event::Chosen(id, line) => pack(6, id, line as u64),
             Event::Answered(button) => pack(7, 0, button as u64),
+            Event::Picked(id, menu, entry) => pack(10, id, (menu as u64 & 0xFF) << 16 | (entry as u64 & 0xFFFF)),
             Event::Pointed(id, x, y, first) => pack(9, id, (first as u64) << 24 | (x as u64 & 0xFFF) << 12 | (y as u64 & 0xFFF)),
         }
     }

@@ -64,6 +64,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a picture of the program's pixels, and the pointer on it", ui_picture),
     ("widgets: a text area of many lines, its rows and its cursor", ui_area),
     ("widgets: a tip shows when the pointer has rested, and goes again", ui_tips),
+    ("widgets: a menu bar, its menus by the pointer and by the keys", ui_menus),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2072,7 +2073,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(15, at, "", 0, 0), None);
+    check_eq!(ui.add(16, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2480,6 +2481,124 @@ fn ui_tips() -> TestResult {
     let id = ui.add(2, [0, 0, 100, 30], "ok", 0, 0).ok_or("no button")?;
     check!(ui.set_tip(id, "Fine") && !ui.set_tip(id + 1, "None"));
     check_eq!(ui.form.widget(id).map(|w| w.tip.as_str()), Some("Fine"));
+    Ok(())
+}
+
+fn ui_menus() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 150);
+    // Titles of 56 pixels each (their name and 12 at each side): at 0, 56 and 112.
+    let bar = form.add_menus(Rect::new(0, 0, 200, 30), &[("File", &["New", "-", "Quit"]), ("Edit", &["Copy"]), ("Help", &["About"])]);
+    let button = form.add(Rect::new(120, 120, 60, 24), "b", Kind::Button { primary: false });
+    let surface = Surface::new(200, 150, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    let shown = |form: &Form| match form.widget(bar).map(|w| w.kind) {
+        Some(Kind::Menus { shown }) => shown,
+        _ => usize::MAX,
+    };
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    // A click on a title opens its menu: 140 wide under it, rows of 24 from 34 down.
+    check_eq!(click(&mut form, 10, 10), None);
+    check!(form.popup() && shown(&form) == 0);
+    // The pointer on another title: that menu instead. Beside the titles: nothing changes.
+    form.pointer(70, 10, false);
+    check_eq!(shown(&form), 1);
+    form.pointer(190, 10, false);
+    check_eq!(shown(&form), 1);
+    form.pointer(10, 10, false);
+    check_eq!(shown(&form), 0);
+    // On an entry it lights up, and a click picks it.
+    form.pointer(20, 90, false);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 90), canvas.pixel(100, 40), canvas.pixel(100, 70)), (LIGHT.accent, LIGHT.control, LIGHT.border));
+    check_eq!(click(&mut form, 20, 90), Some(Event::Picked(bar, 0, 2)));
+    check!(!form.popup());
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(100, 90), LIGHT.surface);
+    // The line between entries is none to pick; a click there, or anywhere
+    // else, only closes the menu (the button under it is not pressed).
+    click(&mut form, 10, 10);
+    check_eq!((click(&mut form, 20, 70), form.popup()), (None, false));
+    click(&mut form, 10, 10);
+    check_eq!((click(&mut form, 150, 130), form.popup()), (None, false));
+    check_eq!(click(&mut form, 150, 130), Some(Event::Clicked(button)));
+    // A click on the title of the open menu closes it.
+    click(&mut form, 70, 10);
+    check!(form.popup() && shown(&form) == 1);
+    check_eq!((click(&mut form, 70, 10), form.popup()), (None, false));
+    // The last menu stays within the window: from 58 (200 - 140 - 2), not from 112.
+    click(&mut form, 120, 10);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(57, 45), canvas.pixel(64, 36), canvas.pixel(196, 36)), (LIGHT.surface, LIGHT.control, LIGHT.control));
+    check_eq!(click(&mut form, 64, 40), Some(Event::Picked(bar, 2, 0)));
+
+    // With the keys: the bar has them after the click; Left and Right go along the titles.
+    check_eq!(form.focus(), Some(bar));
+    form.key(Key::Left);
+    form.key(Key::Left);
+    form.key(Key::Left);
+    check_eq!(shown(&form), 0);
+    // Down (or Enter) opens the menu at its first entry; Down and Up skip the line and go around.
+    check_eq!((form.key(Key::Down), form.popup()), (None, true));
+    form.key(Key::Down);
+    check_eq!(form.key(Key::Enter), Some(Event::Picked(bar, 0, 2)));
+    form.key(Key::Enter);
+    form.key(Key::Up);
+    check_eq!(form.key(Key::Char(' ')), Some(Event::Picked(bar, 0, 2)));
+    form.key(Key::Enter);
+    form.key(Key::Down);
+    form.key(Key::Down);
+    check_eq!(form.key(Key::Enter), Some(Event::Picked(bar, 0, 0)));
+    // Right: the next menu, at its first entry; around the ends.
+    form.key(Key::Enter);
+    form.key(Key::Right);
+    check_eq!(form.key(Key::Enter), Some(Event::Picked(bar, 1, 0)));
+    form.key(Key::Enter);
+    form.key(Key::Right);
+    form.key(Key::Right);
+    form.key(Key::Left);
+    check_eq!(form.key(Key::Enter), Some(Event::Picked(bar, 2, 0)));
+    // Esc closes it, and so does Tab; a letter does nothing.
+    form.key(Key::Enter);
+    check_eq!((form.key(Key::Char('x')), form.popup()), (None, true));
+    check_eq!((form.key(Key::Escape), form.popup()), (None, false));
+    form.key(Key::Enter);
+    check_eq!((form.key(Key::Tab), form.popup(), form.focus()), (None, false, Some(bar)));
+    // Other menus while one is open: it closes. A bar without menus, a
+    // menu without entries: nothing to open or pick, and no trouble.
+    form.key(Key::Enter);
+    form.set_menus(bar, vec![(String::from("Empty"), Vec::new()), (String::from("Lines"), vec![String::from("-")])]);
+    check!(!form.popup());
+    check_eq!((form.key(Key::Enter), form.key(Key::Down), form.key(Key::Enter), form.popup()), (None, None, None, true));
+    form.draw(&canvas);
+    form.key(Key::Right);
+    check_eq!((form.key(Key::Down), form.key(Key::Enter)), (None, None));
+    form.draw(&canvas);
+    form.key(Key::Escape);
+    form.set_menus(bar, Vec::new());
+    check_eq!((form.key(Key::Enter), form.key(Key::Right), form.key(Key::Enter), click(&mut form, 10, 10)), (None, None, None, None));
+    form.draw(&canvas);
+
+    // For apps: kind 15; a line for each title, its entries under it after a space.
+    let mut ui = AppUi::new();
+    let id = ui.add(15, [0, 0, 640, 30], " lost\nFile\n Save\n -\n\tLeave\nPage\n Clear", 0, 0).ok_or("no menu bar")?;
+    let w = ui.form.widget(id).ok_or("no widget")?;
+    check_eq!(w.items, vec![String::from("File"), String::from("Page")]);
+    check_eq!(w.menus, vec![vec![String::from("Save"), String::from("-"), String::from("Leave")], vec![String::from("Clear")]]);
+    // Eight menus of sixteen entries at most.
+    let many: String = (0..10).map(|menu| format!("M{menu}\n{}", " e\n".repeat(20))).collect();
+    check!(ui.set_text(id, &many));
+    let w = ui.form.widget(id).ok_or("no widget")?;
+    check_eq!((w.items.len(), w.menus.iter().map(|entries| entries.len()).max()), (8, Some(16)));
+    check_eq!(AppUi::code(Event::Picked(3, 2, 5)), 10 << 48 | 3 << 32 | 2 << 16 | 5);
     Ok(())
 }
 

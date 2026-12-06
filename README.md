@@ -1374,7 +1374,11 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   (`apps-memo.scn` types, saves, and reads the file). `bee.ui_tip(widget,
   text, len)` (`ui::tip`) gives a widget a tip; the built-in apps have
   them on their buttons (`desktop-tooltips.scn` rests the pointer on a
-  button of the gallery and looks for the tip). Tests: a self-test of the
+  button of the gallery and looks for the tip). A menu bar is kind 15
+  (`ui::menus`; its text has a line for each title and, after a space, a
+  line for each entry; 8 menus of 16 entries at most; event 10): `memo`
+  has File, Page and Help along its top, and `apps-memo.scn` clears,
+  saves and leaves through them. Tests: a self-test of the
   numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
   with a USB mouse and keyboard and reads the file. Not there yet: telling
   the AI of `apps make` about these functions (beehive's prompt is a
@@ -1983,6 +1987,13 @@ desktop.
   pointer leaves, a button goes down or a key is pressed (and then not
   back until the pointer has left). The form has no clock: the program
   gives it the time with `tick`, which answers when to call it again. A
+  menu bar (`add_menus`) is a row of titles with a menu of entries under
+  each: a click on a title opens its menu, the pointer on another title
+  shows that one's, a click on an entry picks it (`Event::Picked(widget,
+  menu, entry)`), a click anywhere else closes it; with the keys Enter or
+  Down opens, Left and Right change menus, Up and Down go through the
+  entries, Enter picks, Esc closes; an entry `-` is a line between the
+  others. A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
   lines than rows it has a bar at the right to drag. Tabs are a row of

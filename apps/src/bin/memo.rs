@@ -1,5 +1,6 @@
 //! memo: a page of notes in a window, kept in the app's own file. Type;
-//! "Save" keeps it, and leaving with something unsaved asks first.
+//! "Save" keeps it, and leaving with something unsaved asks first. The
+//! same is in the menus along the top.
 #![no_std]
 #![no_main]
 
@@ -14,8 +15,9 @@ const FILE: &str = "memo.txt";
 #[no_mangle]
 pub extern "C" fn main() {
     let kept = bee::read_file(FILE).unwrap_or_default();
-    ui::heading(24, 12, 300, 32, "Memo");
-    let page = ui::area(24, 56, 592, 280, &String::from_utf8_lossy(&kept));
+    let bar = ui::menus(0, 0, 640, 30, &[("File", &["Save", "-", "Leave"]), ("Page", &["Clear the page"]), ("Help", &["About memo"])]);
+    ui::anchor(bar, ui::WIDE);
+    let page = ui::area(24, 44, 592, 292, &String::from_utf8_lossy(&kept));
     let save = ui::primary_button(24, 352, 116, 32, "Save");
     let state = ui::label(160, 352, 456, 32, "");
     ui::set_icon(save, Some(Symbol::Check));
@@ -32,8 +34,20 @@ pub extern "C" fn main() {
     };
     show(changed);
     loop {
-        match ui::event(10_000) {
+        // What the menus say is done as if its button or key were pressed.
+        let event = match ui::event(10_000) {
+            Event::Picked(id, 0, 0) if id == bar => Event::Clicked(save),
+            Event::Picked(id, 0, 2) if id == bar => Event::Key(bee::Key::Escape),
+            other => other,
+        };
+        match event {
             Event::Closed => return,
+            Event::Picked(id, 1, 0) if id == bar => {
+                ui::set_text(page, "");
+                changed = true;
+                show(changed);
+            }
+            Event::Picked(id, 2, 0) if id == bar => ui::ask("memo", "A page of notes, kept in memo.txt.\nAn app in the sandbox, made of widgets.", &["Fine"]),
             Event::Key(bee::Key::Escape) if !changed => return,
             Event::Key(bee::Key::Escape) => ui::ask("Leave without saving?", "What you typed since the last save is lost.", &["Stay", "Leave", "Save and leave"]),
             Event::Answered(1) => return,
@@ -45,7 +59,7 @@ pub extern "C" fn main() {
                 changed = true;
                 show(changed);
             }
-            Event::Clicked(id) if id == save => {
+            Event::Clicked(id) if id == save && changed => {
                 bee::write_file(FILE, ui::text(page).as_bytes());
                 changed = false;
                 show(changed);

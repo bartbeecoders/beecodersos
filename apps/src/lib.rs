@@ -225,6 +225,9 @@ pub mod ui {
         /// The mouse button is down on a picture, on this pixel of it (x,
         /// y); true: it went down just now, false: it was dragged there.
         Pointed(Id, usize, usize, bool),
+        /// An entry of a menu bar was picked: the bar, the menu (its place
+        /// among the titles) and the entry (its place in the menu).
+        Picked(Id, usize, usize),
         /// The question of `ask` was answered with this button (Esc: 0).
         Answered(usize),
         /// A key the widgets have no use for (Esc).
@@ -281,6 +284,23 @@ pub mod ui {
     /// characters at most), `Event::Edited` says it changed.
     pub fn area(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
         add(14, (x, y, w, h), text, 0, 0)
+    }
+
+    /// A menu bar: titles, each with the entries of its menu ("-" is a
+    /// line between entries). Picking one gives `Event::Picked`. Usually
+    /// along the top of the window: `menus(0, 0, 640, 30, ...)`, anchored `WIDE`.
+    pub fn menus(x: u32, y: u32, w: u32, h: u32, menus: &[(&str, &[&str])]) -> Id {
+        let mut text = String::new();
+        for (title, entries) in menus {
+            text.push_str(title);
+            text.push('\n');
+            for entry in *entries {
+                text.push(' ');
+                text.push_str(entry);
+                text.push('\n');
+            }
+        }
+        add(15, (x, y, w, h), &text, 0, 0)
     }
 
     /// Lines to choose one from, in rows of 24 pixels.
@@ -413,6 +433,7 @@ pub mod ui {
             5 => Event::Submitted(id),
             6 => Event::Chosen(id, value as usize),
             7 => Event::Answered(value as usize),
+            10 => Event::Picked(id, (value >> 16 & 0xFF) as usize, (value & 0xFFFF) as usize),
             8 => Event::Key(super::decode(value as i32)),
             9 => Event::Pointed(id, (value >> 12 & 0xFFF) as usize, (value & 0xFFF) as usize, value >> 24 != 0),
             _ => Event::None,

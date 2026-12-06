@@ -1,5 +1,6 @@
 # A text area: `memo`, an app with a page of many lines, kept in its file.
-# Its window's content is at 38,62; the page is at 62..654, 118..398.
+# Its window's content is at 38,62; the page is at 62..654, 106..398,
+# under a menu bar (File, Page, Help: 56 pixels each, from 38; 62..92 high).
 @disk
 @usb kbd mouse
 $ layout us
@@ -35,7 +36,7 @@ $ threads
 $ memo
 memo in a new window (closing the window ends it)
 $ sleep 1
-@mouse -28 -300
+@mouse -28 -312
 @button left down
 @button left up
 @keys shift+a
@@ -51,3 +52,35 @@ $ threads
 $ cat /apps/data/memo/memo.txt
 Ahoney
 bees
+# The menus: "Page" > "Clear the page" (its menu's first row is at 96..120),
+# then "File" > "Save": the file is empty.
+$ memo
+memo in a new window (closing the window ends it)
+$ sleep 1
+@mouse 48 -41
+@button left down
+@button left up
+@mouse 0 31
+@button left down
+@button left up
+@mouse -60 -31
+@button left down
+@button left up
+@mouse 0 31
+@button left down
+@button left up
+$ sleep 1
+$ cat /apps/data/memo/memo.txt
+!~ honey
+# "File" > "Leave" (after the line: at 144..168): nothing unsaved, so it ends.
+$ threads
+~ app +(waiting|ready)
+@mouse 0 -31
+@button left down
+@button left up
+@mouse 0 79
+@button left down
+@button left up
+$ sleep 1
+$ threads
+!~ app

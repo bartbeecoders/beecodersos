@@ -39,6 +39,14 @@
 //! the program which of its pixels is meant (`Event::Pointed`): enough for
 //! a program to draw with the mouse.
 //!
+//! A menu bar is a row of titles, each with a menu of entries that opens
+//! under it: a click on a title opens its menu, the pointer on another
+//! title shows that one's instead, a click on an entry picks it
+//! (`Event::Picked`), a click anywhere else closes the menu. With the
+//! keys: Enter or Down opens, Left and Right go to the next menu, Up and
+//! Down through its entries, Enter picks, Esc closes. An entry "-" is a
+//! line between the others.
+//!
 //! A widget may have a tip: a few words that show under the pointer when
 //! it has rested on the widget for a moment, and go when it leaves, a
 //! button or a key is pressed. The form has no clock: the program tells it
@@ -263,6 +271,10 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// A menu bar: the widget's `items` are its titles, `menus` the
+    /// entries of each; `shown` is the title whose menu is open (while
+    /// the form has this widget open), or the one the keys are at.
+    Menus { shown: usize },
     /// The widget's `picture`, as large as fits in its rectangle (its
     /// shape kept), in the middle.
     Picture,
@@ -308,6 +320,8 @@ pub struct Widget {
     pub picture: Option<Picture>,
     /// A few words about it, for when the pointer rests on it (`set_tip`).
     pub tip: String,
+    /// Of a menu bar: the entries under each title.
+    pub menus: Vec<Vec<String>>,
     /// Hidden widgets are not drawn and take no clicks or keys (the pages
     /// of tabs that are not chosen).
     pub visible: bool,
@@ -357,6 +371,9 @@ pub enum Event {
     /// picture: the nearest); true: it went down just now, false: it was
     /// dragged there.
     Pointed(usize, usize, usize, bool),
+    /// An entry of a menu bar was picked: the widget, the menu (its place
+    /// among the titles) and the entry (its place in that menu).
+    Picked(usize, usize, usize),
     /// The question of `Form::ask` was answered with this button (its place
     /// among the buttons; Esc is the first).
     Answered(usize),
@@ -421,7 +438,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -483,6 +500,25 @@ impl Form {
         let id = self.add(rect, "", Kind::Select { chosen: 0 });
         self.widgets[id].items = choices.iter().map(|choice| String::from(*choice)).collect();
         id
+    }
+
+    /// A menu bar: titles, each with the entries of its menu ("-": a line
+    /// between entries); returns its number.
+    pub fn add_menus(&mut self, rect: Rect, menus: &[(&str, &[&str])]) -> usize {
+        let id = self.add(rect, "", Kind::Menus { shown: 0 });
+        self.set_menus(id, menus.iter().map(|(title, entries)| (String::from(*title), entries.iter().map(|entry| String::from(*entry)).collect())).collect());
+        id
+    }
+
+    /// Other titles and entries for a menu bar (its menu closes).
+    pub fn set_menus(&mut self, id: usize, menus: Vec<(String, Vec<String>)>) {
+        let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Menus { .. })) else { return };
+        (widget.items, widget.menus) = menus.into_iter().unzip();
+        widget.kind = Kind::Menus { shown: 0 };
+        if self.open == Some(id) {
+            (self.open, self.hover_row) = (None, None);
+        }
+        self.dirty = true;
     }
 
     /// Ask a question over the form: a title, text (lines parted by '\n')
@@ -836,7 +872,7 @@ impl Form {
 
     /// The tab at this place, if any.
     fn tab_at(w: &Widget, x: usize) -> Option<usize> {
-        if !matches!(w.kind, Kind::Tabs { .. }) {
+        if !matches!(w.kind, Kind::Tabs { .. } | Kind::Menus { .. }) {
             return None;
         }
         Self::tab_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)
@@ -864,8 +900,97 @@ impl Form {
         (x >= menu.x && x < menu.x + menu.width && row < w.items.len()).then_some(row)
     }
 
+    /// Where the open menu of a menu bar is: under its title, as wide as
+    /// its longest entry, within the window at the right.
+    fn bar_menu(&self, w: &Widget, shown: usize) -> Rect {
+        let entries = w.menus.get(shown).map_or(&[][..], |entries| entries.as_slice());
+        let width = (entries.iter().map(|entry| entry.chars().count()).max().unwrap_or(0) * GLYPH_WIDTH + 2 * LIST_PAD + 36).max(140);
+        let x = Self::tab_rects(w).get(shown).map_or(w.rect.x, |title| title.x).min(self.size.0.saturating_sub(width + 2));
+        Rect::new(x, w.rect.y + w.rect.height + 1, width, entries.len() * ROW + 2 * LIST_PAD)
+    }
+
+    /// The entry of the open menu at this place, if it is one to pick.
+    fn bar_entry(&self, w: &Widget, shown: usize, x: usize, y: usize) -> Option<usize> {
+        let menu = self.bar_menu(w, shown);
+        let row = y.checked_sub(menu.y + LIST_PAD)? / ROW;
+        (x >= menu.x && x < menu.x + menu.width && w.menus.get(shown)?.get(row)? != "-").then_some(row)
+    }
+
+    /// The next entry to pick after (or before) this one, around the ends; `None`: the menu has none.
+    fn bar_step(w: &Widget, shown: usize, from: Option<usize>, forward: bool) -> Option<usize> {
+        let entries = w.menus.get(shown)?;
+        let count = entries.len();
+        let start = match (from, forward) {
+            (Some(from), true) => from + 1,
+            (Some(from), false) => from + count - 1,
+            (None, true) => 0,
+            (None, false) => count.checked_sub(1)?,
+        };
+        (0..count).map(|i| if forward { (start + i) % count } else { (start + count - i) % count }).find(|row| entries[*row] != "-")
+    }
+
+    fn close_menu(&mut self) {
+        (self.open, self.pressed, self.hover_row, self.dirty) = (None, None, None, true);
+    }
+
+    /// The pointer while a menu of a menu bar is open.
+    fn bar_pointer(&mut self, id: usize, shown: usize, x: usize, y: usize, first: bool) -> Option<Event> {
+        let w = &self.widgets[id];
+        let title = (y >= w.rect.y && y < w.rect.y + w.rect.height).then(|| Self::tab_at(w, x)).flatten();
+        let entry = self.bar_entry(w, shown, x, y);
+        // On another title: that one's menu shows instead.
+        if let Some(other) = title.filter(|title| *title != shown) {
+            self.widgets[id].kind = Kind::Menus { shown: other };
+            (self.hover, self.hover_row, self.dirty) = (None, None, true);
+            return None;
+        }
+        let row = entry.map(|entry| (id, entry));
+        self.dirty |= self.hover.is_some() || self.hover_row != row;
+        (self.hover, self.hover_row) = (None, row);
+        if !first {
+            return None;
+        }
+        // A press closes it: on an entry, that one is picked.
+        self.close_menu();
+        entry.map(|entry| Event::Picked(id, shown, entry))
+    }
+
+    /// A key while a menu of a menu bar is open.
+    fn bar_key(&mut self, id: usize, shown: usize, key: Key) -> Option<Event> {
+        let w = &self.widgets[id];
+        let count = w.items.len().max(1);
+        let at = self.hover_row.filter(|(widget, _)| *widget == id).map(|(_, row)| row);
+        match key {
+            Key::Left | Key::Right => {
+                let other = if key == Key::Left { (shown + count - 1) % count } else { (shown + 1) % count };
+                let first = Self::bar_step(w, other, None, true);
+                self.widgets[id].kind = Kind::Menus { shown: other };
+                (self.hover_row, self.dirty) = (first.map(|row| (id, row)), true);
+                None
+            }
+            Key::Up | Key::Down => {
+                let row = Self::bar_step(w, shown, at, key == Key::Down);
+                (self.hover_row, self.dirty) = (row.map(|row| (id, row)), true);
+                None
+            }
+            Key::Enter | Key::Char(' ') => {
+                let row = at?;
+                self.close_menu();
+                Some(Event::Picked(id, shown, row))
+            }
+            Key::Escape | Key::Tab => {
+                self.close_menu();
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// The pointer while a menu is open: it is all there is.
     fn menu_pointer(&mut self, id: usize, x: usize, y: usize, first: bool) -> Option<Event> {
+        if let Kind::Menus { shown } = self.widgets[id].kind {
+            return self.bar_pointer(id, shown, x, y, first);
+        }
         let row = Self::menu_row(&self.widgets[id], x, y);
         let before = (self.hover, self.hover_row);
         (self.hover, self.hover_row) = (None, row.map(|row| (id, row)));
@@ -1092,6 +1217,13 @@ impl Form {
                 (self.open, self.hover_row, self.dirty) = (Some(id), None, true);
                 None
             }
+            Kind::Menus { .. } if first => {
+                // A title: its menu opens.
+                let title = Self::tab_at(w, x)?;
+                w.kind = Kind::Menus { shown: title };
+                (self.open, self.hover_row, self.dirty) = (Some(id), None, true);
+                None
+            }
             _ => None,
         }
     }
@@ -1150,7 +1282,7 @@ impl Form {
         self.hover = at.filter(|id| self.pressed.is_none_or(|p| p == *id));
         self.hover_row = self.hover.filter(|_| !self.scrolling).and_then(|id| {
             let w = &self.widgets[id];
-            let place = if matches!(w.kind, Kind::Tabs { .. }) { Self::tab_at(w, x) } else { (!Self::on_list_bar(w, x)).then(|| Self::list_row(w, y)).flatten() };
+            let place = if matches!(w.kind, Kind::Tabs { .. } | Kind::Menus { .. }) { Self::tab_at(w, x) } else { (!Self::on_list_bar(w, x)).then(|| Self::list_row(w, y)).flatten() };
             place.map(|place| (id, place))
         });
         self.dirty |= event.is_some() || before != (self.hover, self.pressed, self.focus, self.hover_row);
@@ -1176,6 +1308,9 @@ impl Form {
         if self.dialog.is_some() {
             return self.dialog_key(key);
         }
+        if let Some((id, Kind::Menus { shown })) = self.open.map(|id| (id, self.widgets[id].kind)) {
+            return self.bar_key(id, shown, key);
+        }
         if self.open.is_some() && matches!(key, Key::Tab | Key::Escape) {
             // The menu closes; Tab then goes on to the next widget.
             (self.open, self.hover_row, self.dirty) = (None, None, true);
@@ -1199,6 +1334,19 @@ impl Form {
             (Key::Enter | Key::Char(' '), Kind::Select { .. }) => {
                 self.open = if self.open == Some(id) { None } else { Some(id) };
                 (self.hover_row, self.dirty) = (None, true);
+                None
+            }
+            (Key::Enter | Key::Char(' ') | Key::Down, Kind::Menus { shown }) => {
+                // The menu of the title the keys are at opens, at its first entry.
+                let first = Self::bar_step(&self.widgets[id], shown, None, true);
+                (self.open, self.hover_row, self.dirty) = (Some(id), first.map(|row| (id, row)), true);
+                None
+            }
+            (Key::Left | Key::Right, Kind::Menus { shown }) => {
+                let last = self.widgets[id].items.len().saturating_sub(1);
+                let other = if key == Key::Left { shown.saturating_sub(1) } else { (shown + 1).min(last) };
+                self.widgets[id].kind = Kind::Menus { shown: other };
+                self.dirty |= other != shown;
                 None
             }
             (Key::Up, Kind::Select { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
@@ -1265,6 +1413,21 @@ impl Form {
     /// The open menu of a select: its choices in rows, a tick at the chosen one.
     fn draw_menu(&self, canvas: &Canvas, id: usize, w: &Widget) {
         let t = &self.theme;
+        if let Kind::Menus { shown } = w.kind {
+            let menu = self.bar_menu(w, shown);
+            round_box(canvas, menu, 6, t.control, t.border, t.surface);
+            for (row, entry) in w.menus.get(shown).into_iter().flatten().enumerate() {
+                let place = Rect::new(menu.x + LIST_PAD, menu.y + LIST_PAD + row * ROW, menu.width.saturating_sub(2 * LIST_PAD), ROW);
+                if entry == "-" {
+                    canvas.fill_rect(Rect::new(place.x + 4, place.y + ROW / 2, place.width.saturating_sub(8), 1), t.border);
+                    continue;
+                }
+                let (back, ink) = if self.hover_row == Some((id, row)) { (t.accent, t.accent_text) } else { (t.control, t.text) };
+                round_rect(canvas, place, 4, back, t.control);
+                text_in(canvas, Rect::new(place.x + 10, place.y, place.width.saturating_sub(20), ROW), entry, ink, back, Align::Left, 1);
+            }
+            return;
+        }
         let Kind::Select { chosen } = w.kind else { return };
         let menu = Self::menu_rect(w);
         round_box(canvas, menu, 6, t.control, t.accent, t.surface);
@@ -1320,7 +1483,7 @@ impl Form {
         let middle = |height: usize| r.y + r.height.saturating_sub(height) / 2;
         let focused = self.focus == Some(id) && w.active();
         // A field and a list show it in their own border.
-        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::Area { .. } | Kind::List { .. } | Kind::Tabs { .. }) {
+        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::Area { .. } | Kind::List { .. } | Kind::Tabs { .. } | Kind::Menus { .. }) {
             // The keys go here: a line around it.
             round_box(canvas, Rect::new(r.x.saturating_sub(3), r.y.saturating_sub(3), r.width + 6, r.height + 6), 8, t.surface, t.accent, t.surface);
         }
@@ -1362,6 +1525,20 @@ impl Form {
                 let scale = if r.width >= 2 * symbols::SIZE && r.height >= 2 * symbols::SIZE { 2 } else { 1 };
                 let size = symbols::SIZE * scale;
                 symbols::draw(canvas, r.x + r.width.saturating_sub(size) / 2, middle(size), symbol, tone(t.text), scale);
+            }
+            Kind::Menus { shown } => {
+                // A line under the titles; the one whose menu is open, the
+                // one under the pointer and the one the keys are at are lit.
+                canvas.fill_rect(Rect::new(r.x, (r.y + r.height).saturating_sub(1), r.width, 1), tone(t.border));
+                let open = self.open == Some(id);
+                for (title, place) in Self::tab_rects(w).into_iter().enumerate() {
+                    let lit = if open { title == shown } else { self.hover_row == Some((id, title)) || (focused && title == shown) };
+                    let back = if open && lit { t.control_pressed } else if lit { t.control_hover } else { t.surface };
+                    if lit {
+                        round_rect(canvas, Rect::new(place.x + 2, place.y + 2, place.width.saturating_sub(4), place.height.saturating_sub(5)), 4, tone(back), t.surface);
+                    }
+                    text_in(canvas, place, &w.items[title], tone(t.text), tone(back), Align::Center, 1);
+                }
             }
             Kind::Tabs { chosen } => {
                 // A line under them all, and a thicker one under the chosen tab.
