@@ -246,6 +246,18 @@ pub mod ui {
     }
 
     /// Text twice as large.
+    /// A frame around widgets that belong together, with a name in its top
+    /// edge ("": none). Add it before the widgets inside it.
+    pub fn panel(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(20, (x, y, w, h), text, 0, 0)
+    }
+
+    /// A thin line through the middle of this place: across, or down when
+    /// the place is higher than it is wide.
+    pub fn line(x: u32, y: u32, w: u32, h: u32) -> Id {
+        add(21, (x, y, w, h), "", 0, 0)
+    }
+
     pub fn heading(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
         add(1, (x, y, w, h), text, 0, 0)
     }

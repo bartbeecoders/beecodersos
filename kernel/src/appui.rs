@@ -10,6 +10,8 @@
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
 //!          (its pixels come with `ui_picture`), 14 text area (many lines),
+//!          20 panel (a frame around other widgets, its text in the top
+//!          edge; add it before them), 21 line (across, or down if higher than wide),
 //!          19 swatches (colors to choose one from; text: a line for each,
 //!          six hex digits RRGGBB; a: the chosen one; 16 at most),
 //!          18 table (a list with columns; the first line of its text has
@@ -113,6 +115,8 @@ impl AppUi {
         let id = match kind {
             0 => self.form.add(rect, &name, Kind::Label),
             1 => self.form.add(rect, &name, Kind::Heading),
+            20 => self.form.add(rect, &name, Kind::Panel),
+            21 => self.form.add(rect, "", Kind::Line),
             2 | 3 => self.form.add(rect, &name, Kind::Button { primary: kind == 3 }),
             4 => self.form.add(rect, &name, Kind::Checkbox { on: a != 0 }),
             5 => self.form.add(rect, &name, Kind::Switch { on: a != 0 }),

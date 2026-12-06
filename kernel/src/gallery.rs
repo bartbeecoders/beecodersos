@@ -97,7 +97,10 @@ impl Gallery {
         // The fourth: a menu bar, radio buttons, and a picture they change.
         let menus = form.add_menus(Rect::new(24, 92, 592, 30), &[("Hive", &["Open", "Close", "-", "Count the bees"]), ("Honey", &["Taste", "Sell"]), ("Help", &["About"])]);
         let picked = form.add(Rect::new(24, 132, 280, 20), "Pick something from a menu", Kind::Label);
-        let cells = form.add(Rect::new(24, 172, 280, 20), "The cells of the comb:", Kind::Label);
+        // A panel around what belongs to the comb (before its widgets: it is drawn first).
+        let panel = form.add(Rect::new(12, 160, 304, 168), "The comb", Kind::Panel);
+        pages[3].push(panel);
+        let cells = form.add(Rect::new(24, 178, 280, 20), "Its cells:", Kind::Label);
         let sizes = [("Small", 24), ("Medium", 124), ("Large", 224)].map(|(name, x)| form.add(Rect::new(x, 200, 96, 24), name, Kind::Radio { on: name == "Medium", group: 0 }));
         let picture = form.add_picture(Rect::new(336, 132, 280, 210));
         pages[3].extend([menus, picked, cells, picture]);

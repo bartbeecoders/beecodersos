@@ -12,7 +12,8 @@ $ sleep 1
 @button left down
 @button left up
 $ sleep 1
-@screenshot 1920x1080 pixels 171,274=3a6ea5 271,274=ffffff
+# The panel around them: its left edge at 50, its right at 353.
+@screenshot 1920x1080 pixels 171,274=3a6ea5 271,274=ffffff 50,312=b4bfcd 353,312=b4bfcd 51,312=f4f6fa
 # A click on "Large": it is on, and "Medium" no more.
 @mouse -107 145
 @button left down

@@ -69,6 +69,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a stepper, one less and one more", ui_stepper),
     ("widgets: a table is a list with columns, whose names can be clicked", ui_table),
     ("widgets: swatches, colors to choose one from", ui_swatches),
+    ("widgets: a panel around others and a line between them take no clicks", ui_panel),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2077,7 +2078,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(20, at, "", 0, 0), None);
+    check_eq!(ui.add(22, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2889,6 +2890,53 @@ fn ui_swatches() -> TestResult {
     let many = "112233\n".repeat(40);
     let id = ui.add(19, [0, 40, 300, 32], &many, 0, 0).ok_or("no swatches")?;
     check_eq!(ui.form.widget(id).map(|w| w.colors.len()), Some(16));
+    Ok(())
+}
+
+fn ui_panel() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 150);
+    // The panel first: what is inside it is drawn over it, and gets the clicks.
+    let panel = form.add(Rect::new(10, 10, 180, 80), "Name", Kind::Panel);
+    let button = form.add(Rect::new(30, 40, 60, 24), "b", Kind::Button { primary: false });
+    let across = form.add(Rect::new(10, 100, 180, 11), "", Kind::Line);
+    let down = form.add(Rect::new(100, 115, 9, 30), "", Kind::Line);
+    let plain = form.add(Rect::new(120, 116, 60, 28), "", Kind::Panel);
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    check_eq!(click(&mut form, 40, 50), Some(Event::Clicked(button)));
+    // On the frame, in it beside the button, on a line: nothing, and the keys stay where they were.
+    check_eq!((click(&mut form, 10, 50), click(&mut form, 150, 60), click(&mut form, 50, 105), click(&mut form, 104, 130)), (None, None, None, None));
+    check_eq!(form.focus(), Some(button));
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(button)); // the only one Tab stops at
+    let _ = (panel, across, down, plain);
+    // Drawn: the frame's top edge through the middle of the name's row (at 18), broken by
+    // the name; not filled, the button on it; the lines through the middle of their places.
+    let surface = Surface::new(200, 150, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 18), canvas.pixel(100, 17), canvas.pixel(24, 18), canvas.pixel(10, 50), canvas.pixel(189, 50), canvas.pixel(100, 89)), (LIGHT.border, LIGHT.surface, LIGHT.surface, LIGHT.border, LIGHT.border, LIGHT.border));
+    check_eq!((canvas.pixel(150, 60), canvas.pixel(35, 45)), (LIGHT.surface, LIGHT.control));
+    check_eq!((canvas.pixel(50, 105), canvas.pixel(50, 104), canvas.pixel(104, 130), canvas.pixel(103, 130)), (LIGHT.border, LIGHT.surface, LIGHT.border, LIGHT.surface));
+    // Without a name: a frame from its very top.
+    check_eq!((canvas.pixel(150, 116), canvas.pixel(150, 130)), (LIGHT.border, LIGHT.surface));
+    // Too small for its name, or for anything: no trouble.
+    form.add(Rect::new(0, 0, 20, 4), "A long name", Kind::Panel);
+    form.add(Rect::new(0, 0, 0, 0), "", Kind::Line);
+    form.draw(&canvas);
+    // For apps: kinds 20 and 21.
+    let mut ui = AppUi::new();
+    let frame = ui.add(20, [0, 0, 100, 60], "Frame", 0, 0).ok_or("no panel")?;
+    let line = ui.add(21, [0, 70, 100, 3], "", 0, 0).ok_or("no line")?;
+    check_eq!((ui.form.widget(frame).map(|w| w.kind), ui.form.widget(line).map(|w| w.kind)), (Some(Kind::Panel), Some(Kind::Line)));
+    check_eq!(ui.text(frame).as_str(), "Frame");
     Ok(())
 }
 

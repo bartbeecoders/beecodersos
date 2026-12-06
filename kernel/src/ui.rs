@@ -44,6 +44,10 @@
 //! names at the top; a click on a name says so (`Event::Header`), for the
 //! program to put the lines in that order.
 //!
+//! A panel is a frame with a name in its top edge, around widgets that
+//! belong together (add it before them: widgets are drawn in the order
+//! they were added); a line parts what does not. Neither takes clicks or keys.
+//!
 //! Swatches are a row of colors to choose one from: a click, or Left and
 //! Right, chooses (`Event::Chosen`); the chosen one has a ring around it.
 //!
@@ -290,6 +294,12 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// A frame around other widgets, with the widget's `text` as its name
+    /// in the top edge (none: a plain frame). It is not filled.
+    Panel,
+    /// A thin line through the middle of its rectangle: across it, or down
+    /// when the rectangle is higher than it is wide.
+    Line,
     /// The widget's `colors` as squares in a row, one of them chosen.
     Swatches { chosen: usize },
     /// A menu bar: the widget's `items` are its titles, `menus` the
@@ -361,7 +371,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -1656,6 +1666,22 @@ impl Form {
         match w.kind {
             Kind::Label => text_in(canvas, r, &w.text, tone(t.text), t.surface, Align::Left, 1),
             Kind::Heading => text_in(canvas, r, &w.text, tone(t.text), t.surface, Align::Left, 2),
+            Kind::Panel => {
+                // The frame's top edge runs through the middle of the name's row.
+                let half = if w.text.is_empty() { 0 } else { GLYPH_HEIGHT / 2 };
+                let frame = Rect::new(r.x, r.y + half, r.width, r.height.saturating_sub(half));
+                round_rect(canvas, frame, 8, tone(t.border), t.surface);
+                round_rect(canvas, Rect::new(frame.x + 1, frame.y + 1, frame.width.saturating_sub(2), frame.height.saturating_sub(2)), 7, t.surface, tone(t.border));
+                let name = Rect::new(r.x + 12, r.y, (w.text.chars().count() * GLYPH_WIDTH + 12).min(r.width.saturating_sub(24)), GLYPH_HEIGHT);
+                if half > 0 && name.width > 12 {
+                    canvas.fill_rect(name, t.surface);
+                    text_in(canvas, Rect::new(name.x + 6, name.y, name.width - 12, name.height), &w.text, tone(t.muted), t.surface, Align::Left, 1);
+                }
+            }
+            Kind::Line => {
+                let line = if r.height > r.width { Rect::new(r.x + r.width / 2, r.y, 1, r.height) } else { Rect::new(r.x, r.y + r.height / 2, r.width, 1) };
+                canvas.fill_rect(line, tone(t.border));
+            }
             Kind::Button { primary } => self.draw_button(canvas, r, &w.text, w.icon, primary, hover, pressed, &tone, t.surface),
             Kind::Select { chosen } => {
                 let open = self.open == Some(id);

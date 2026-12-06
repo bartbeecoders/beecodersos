@@ -1380,7 +1380,8 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   line for each entry; 8 menus of 16 entries at most; event 10): `memo`
   has File, Page and Help along its top, and `apps-memo.scn` clears,
   saves and leaves through them. A radio button is kind 16 (`ui::radio`,
-  with its group), a stepper kind 17 (`ui::stepper`), swatches kind 19 (`ui::swatches`;
+  with its group), a stepper kind 17 (`ui::stepper`), a panel kind 20 and a line kind
+  21 (`ui::panel`, `ui::line`), swatches kind 19 (`ui::swatches`;
   a line of six hex digits for each color, 16 at most), a table kind 18
   (`ui::table`; the first line of its text has the columns, event 11).
   `planets` shows the eight planets in one: a click on a column's name
@@ -2013,7 +2014,10 @@ desktop.
   program to sort by; `set_sorted` puts an arrow after the name of the
   column the lines are in the order of, up or down. Swatches
   (`add_swatches`) are colors in a row of squares to choose one from: a
-  click, or Left and Right (`Chosen`); the chosen one has a ring. A
+  click, or Left and Right (`Chosen`); the chosen one has a ring. A panel
+  (`Kind::Panel`) is a frame with a name in its top edge around widgets
+  that belong together (added before them), a line (`Kind::Line`) parts
+  the others; neither takes clicks or keys. A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
   lines than rows it has a bar at the right to drag. Tabs are a row of
@@ -2041,7 +2045,7 @@ desktop.
   is let go. `widgets` (or "Widgets" in the launcher) opens the gallery
   (`kernel/src/gallery.rs`): every widget, to try, and the example of a
   program made with them, on four tabs (the last has a menu bar, radio
-  buttons, a stepper and a picture of a honeycomb whose cells they size;
+  buttons and a stepper in a panel, and a picture of a honeycomb whose cells they size;
   `desktop-widgets-more.scn`) (a line typed in its field goes
   into its list, a select changes the accent color, "Reset" asks first);
   Esc leaves, and **q** too while no text field has the keys.
