@@ -61,6 +61,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a select's menu and a question lie over the rest", ui_popups),
     ("widgets for apps: numbers in, numbers out, limits on all of it", ui_for_apps),
     ("widgets: in a larger window they follow its edges or grow, as anchored", ui_anchors),
+    ("widgets: a picture of the program's pixels, and the pointer on it", ui_picture),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2069,7 +2070,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(13, at, "", 0, 0), None);
+    check_eq!(ui.add(14, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2186,6 +2187,68 @@ fn ui_anchors() -> TestResult {
     check!(ui.set(id, 5, 4 | 8));
     ui.form.draw(&window.canvas());
     check_eq!(ui.form.widget(id).map(|w| w.rect), Some(Rect::new(500, 300, 160, 80)));
+    Ok(())
+}
+
+fn ui_picture() -> TestResult {
+    use crate::appui::{AppUi, MAX_PICTURES};
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 120);
+    let button = form.add(Rect::new(10, 90, 60, 24), "b", Kind::Button { primary: false });
+    // A place of 120 x 60 for a picture of 4 x 2: every pixel shows 30 x 30.
+    let picture = form.add_picture(Rect::new(40, 20, 120, 60));
+    let surface = Surface::new(200, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas); // nothing to show yet: no trouble
+    form.pointer(50, 30, true);
+    check_eq!(form.pointer(50, 30, false), None);
+    // Too few pixels, no size, not a picture: refused.
+    check!(!form.set_picture(picture, 4, 2, vec![0; 7]) && !form.set_picture(picture, 0, 2, vec![]) && !form.set_picture(button, 1, 1, vec![0]));
+    check!(!form.set_picture(picture, usize::MAX, 2, vec![0; 8]));
+    check!(form.set_picture(picture, 4, 2, vec![0x110000, 0x220000, 0x330000, 0x440000, 0x000011, 0x000022, 0x000033, 0x000044]));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(40, 20), canvas.pixel(69, 49), canvas.pixel(70, 49), canvas.pixel(70, 50)), (0x110000, 0x110000, 0x220000, 0x000022));
+    check_eq!((canvas.pixel(159, 79), canvas.pixel(160, 79), canvas.pixel(39, 20)), (0x000044, LIGHT.surface, LIGHT.surface));
+    // The button down on it: which pixel; dragged: each new pixel once.
+    check_eq!(form.pointer(75, 25, true), Some(Event::Pointed(picture, 1, 0, true)));
+    check_eq!(form.pointer(80, 30, true), None); // the same pixel still
+    check_eq!(form.pointer(80, 55, true), Some(Event::Pointed(picture, 1, 1, false)));
+    // Dragged off the picture: the nearest pixel, and no other widget is pressed.
+    check_eq!(form.pointer(190, 100, true), Some(Event::Pointed(picture, 3, 1, false)));
+    check_eq!(form.pointer(20, 100, true), Some(Event::Pointed(picture, 0, 1, false)));
+    check_eq!(form.pointer(20, 100, false), None);
+    // Pressed again on the same pixel: told again (a new stroke).
+    check_eq!(form.pointer(45, 70, true), Some(Event::Pointed(picture, 0, 1, true)));
+    form.pointer(45, 70, false);
+    // It takes no keys: Tab goes to the button and stays there.
+    check_eq!(form.focus(), None);
+    form.key(Key::Tab);
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(button));
+    // A tall picture in a wide place: its shape is kept, in the middle (30 x 60 at 85).
+    check!(form.set_picture(picture, 1, 2, vec![0xAAAAAA, 0xBBBBBB]));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(84, 30), canvas.pixel(85, 30), canvas.pixel(114, 60), canvas.pixel(115, 60)), (LIGHT.surface, 0xAAAAAA, 0xBBBBBB, LIGHT.surface));
+    // Beside it, in its place: the nearest pixel.
+    check_eq!(form.pointer(50, 60, true), Some(Event::Pointed(picture, 0, 1, true)));
+    form.pointer(50, 60, false);
+
+    // For apps: bytes as they have them, limits, and the event's number.
+    let mut ui = AppUi::new();
+    let id = ui.add(13, [0, 0, 100, 100], "", 0, 0).ok_or("no picture")?;
+    check!(ui.set_picture(id, 2, 1, &[0x33, 0x22, 0x11, 0xFF, 1, 2, 3, 4]));
+    check_eq!(ui.form.widget(id).and_then(|w| w.picture.as_ref()).map(|p| p.pixels.clone()), Some(vec![0x112233, 0x030201]));
+    check!(!ui.set_picture(id, 2, 1, &[0; 7]) && !ui.set_picture(id, 0, 1, &[]) && !ui.set_picture(id, 2000, 1, &[0; 8000]) && !ui.set_picture(99, 1, 1, &[0; 4]));
+    for _ in 1..MAX_PICTURES {
+        check!(ui.add(13, [0, 0, 10, 10], "", 0, 0).is_some());
+    }
+    check_eq!(ui.add(13, [0, 0, 10, 10], "", 0, 0), None);
+    check_eq!(AppUi::code(Event::Pointed(2, 287, 159, true)), 9 << 48 | 2 << 32 | 1 << 24 | 287 << 12 | 159);
+    let paint = crate::apps::built_in("paint").ok_or("no paint app")?;
+    check!(crate::apps::check("paint", paint).is_ok() && crate::apps::wants_window(paint));
     Ok(())
 }
 

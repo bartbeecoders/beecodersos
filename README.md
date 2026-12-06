@@ -1275,6 +1275,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
                  on the host, sent here, checked; needs 'ai control on')
     life         cells that live and die, in a window (comes with the OS)
     tasks        a list of tasks in a window, made of widgets (comes with the OS)
+    paint        draw with the mouse, in a window (comes with the OS)
     todo         a list of things to do, kept on the disk (comes with the OS)
     bee:/$ primes 1000000
     78498 prime numbers up to 1000000 (520 ms)
@@ -1358,7 +1359,15 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   first), kept in its own file `tasks.txt`; `ui::anchor` (`ui_set` 5)
   makes its list fill a larger window and make room in a smaller one
   (`apps-widgets-large.scn` and `apps-widgets-small.scn` look at it tiled,
-  at 1920x1080 and at 1024x768). Tests: a self-test of the
+  at 1920x1080 and at 1024x768). A picture widget (kind 13) shows pixels
+  of the app's own among the others (`bee.ui_picture(widget, pixels,
+  width, height)`, 1024 each way at most, four pictures per app), as large
+  as fits its place with its shape kept; the mouse button down on it gives
+  the pixel under the pointer, and each new pixel while it is dragged
+  (event 9; `Event::Pointed` in `ui.rs`). `paint` is made of one: a paper
+  of 288 x 160 pixels, a select for the color, a slider for the brush and
+  "Clear"; `apps-paint.scn` draws two lines with a USB mouse and looks at
+  their pixels. Tests: a self-test of the
   numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
   with a USB mouse and keyboard and reads the file. Not there yet: telling
   the AI of `apps make` about these functions (beehive's prompt is a
@@ -1988,7 +1997,7 @@ desktop.
   `desktop-widgets.scn` hovers, drags the slider, flips the theme, opens
   the menu, answers the question, changes tabs, chooses in the list and
   types in the field with a USB mouse and keyboard. Not there yet: menu
-  bars, pictures, tooltips. A form is laid out for a window of 640 x 400
+  bars, tooltips. A form is laid out for a window of 640 x 400
   (`set_design` for another size); in a window of another size (tiled, or
   resized) a widget stays where it is unless its `Anchor` says otherwise
   (`set_anchor`): `right` and `bottom` keep its distance to that edge of

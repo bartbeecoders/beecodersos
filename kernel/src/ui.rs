@@ -31,6 +31,11 @@
 //! title, a few lines and buttons, the rest of the window dimmed; until it
 //! is answered (`Event::Answered`) the pointer and the keys reach nothing else.
 //!
+//! A picture is pixels of the program's own among the widgets, shown as
+//! large as fits its place; the pointer on it, pressed or dragged, tells
+//! the program which of its pixels is meant (`Event::Pointed`): enough for
+//! a program to draw with the mouse.
+//!
 //! A form is laid out for a window of one size (640 x 400 unless
 //! `set_design` says otherwise). In a window of another size each widget
 //! stays where it is, unless its `Anchor` says that it follows the window's
@@ -237,6 +242,9 @@ pub enum Kind {
     /// One of the widget's `items`, shown like a button; pressed, it opens
     /// them all in a menu below it.
     Select { chosen: usize },
+    /// The widget's `picture`, as large as fits in its rectangle (its
+    /// shape kept), in the middle.
+    Picture,
     /// The widget's `icon`, in the middle of its rectangle (twice as large
     /// with room for it).
     Icon,
@@ -256,6 +264,13 @@ pub struct Anchor {
     pub tall: bool,
 }
 
+/// Pixels for a `Kind::Picture`: 0xRRGGBB, line by line.
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u32>,
+}
+
 pub struct Widget {
     /// Where it is now, in the window as it was last drawn.
     pub rect: Rect,
@@ -268,6 +283,8 @@ pub struct Widget {
     pub items: Vec<String>,
     /// The symbol before a button's text, or the one an `Icon` shows.
     pub icon: Option<Symbol>,
+    /// What a `Picture` shows.
+    pub picture: Option<Picture>,
     /// Hidden widgets are not drawn and take no clicks or keys (the pages
     /// of tabs that are not chosen).
     pub visible: bool,
@@ -276,9 +293,25 @@ pub struct Widget {
 }
 
 impl Widget {
-    /// Can it be clicked, and get the keys?
+    /// Can it be clicked?
     fn active(&self) -> bool {
         self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon)
+    }
+
+    /// Can it get the keys (Tab stops at it)?
+    fn takes_keys(&self) -> bool {
+        self.active() && self.kind != Kind::Picture
+    }
+
+    /// Where a picture's pixels are shown: as large as fits, in the middle.
+    fn picture_place(&self) -> Option<Rect> {
+        let p = self.picture.as_ref().filter(|p| p.width > 0 && p.height > 0 && p.pixels.len() >= p.width * p.height)?;
+        let r = self.rect;
+        let (mut w, mut h) = (r.width, p.height * r.width / p.width);
+        if h > r.height {
+            (w, h) = (p.width * r.height / p.height, r.height);
+        }
+        (w > 0 && h > 0).then(|| Rect::new(r.x + (r.width - w) / 2, r.y + (r.height - h) / 2, w, h))
     }
 }
 
@@ -297,6 +330,10 @@ pub enum Event {
     Submitted(usize),
     /// Another line of a list or another tab was chosen (its place in `items`).
     Chosen(usize, usize),
+    /// The button is down on a picture, on this pixel of it (beside the
+    /// picture: the nearest); true: it went down just now, false: it was
+    /// dragged there.
+    Pointed(usize, usize, usize, bool),
     /// The question of `Form::ask` was answered with this button (its place
     /// among the buttons; Esc is the first).
     Answered(usize),
@@ -326,6 +363,8 @@ pub struct Form {
     hover_row: Option<(usize, usize)>,
     /// The button went down on a list's bar: it is being dragged.
     scrolling: bool,
+    /// The pixel of a picture last told to the program.
+    pointed: Option<(usize, usize)>,
     /// The select whose menu is open.
     open: Option<usize>,
     /// The question being asked.
@@ -344,13 +383,13 @@ pub struct Form {
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, dirty: true }
     }
 
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -445,6 +484,24 @@ impl Form {
         let id = self.add(rect, "", Kind::Icon);
         self.widgets[id].icon = Some(symbol);
         id
+    }
+
+    /// A place for a picture; returns its number. It shows nothing until
+    /// `set_picture`.
+    pub fn add_picture(&mut self, rect: Rect) -> usize {
+        self.add(rect, "", Kind::Picture)
+    }
+
+    /// The pixels a picture shows: `width` x `height` of 0xRRGGBB, line by
+    /// line. False (and nothing changes): not a picture, or too few pixels.
+    pub fn set_picture(&mut self, id: usize, width: usize, height: usize, pixels: Vec<u32>) -> bool {
+        let Some(widget) = self.widgets.get_mut(id).filter(|w| w.kind == Kind::Picture) else { return false };
+        if width == 0 || height == 0 || width.checked_mul(height).is_none_or(|count| pixels.len() < count) {
+            return false;
+        }
+        widget.picture = Some(Picture { width, height, pixels });
+        self.dirty = true;
+        true
     }
 
     /// The symbol on a button (before its text), or of an `Icon`.
@@ -834,6 +891,16 @@ impl Form {
                 None
             }
             Kind::Tabs { .. } if first => Self::tab_at(w, x).and_then(|tab| self.choose_tab(id, tab)),
+            Kind::Picture => {
+                let (place, picture) = (w.picture_place()?, w.picture.as_ref()?);
+                let along = |at: usize, start: usize, shown: usize, pixels: usize| (at.clamp(start, start + shown - 1) - start) * pixels / shown;
+                let pixel = (along(x, place.x, place.width, picture.width), along(y, place.y, place.height, picture.height));
+                if !first && self.pointed == Some(pixel) {
+                    return None;
+                }
+                self.pointed = Some(pixel);
+                Some(Event::Pointed(id, pixel.0, pixel.1, first))
+            }
             Kind::Select { .. } if first => {
                 (self.open, self.hover_row, self.dirty) = (Some(id), None, true);
                 None
@@ -871,7 +938,7 @@ impl Form {
         let mut event = None;
         if first {
             self.pressed = at;
-            if at.is_some() {
+            if at.is_some_and(|id| self.widgets[id].takes_keys()) {
                 self.focus = at;
             }
         }
@@ -918,7 +985,7 @@ impl Form {
         if key == Key::Tab {
             let count = self.widgets.len();
             let from = self.focus.map_or(0, |f| f + 1);
-            let next = (0..count).map(|i| (from + i) % count).find(|&i| self.widgets[i].active());
+            let next = (0..count).map(|i| (from + i) % count).find(|&i| self.widgets[i].takes_keys());
             self.dirty |= next != self.focus;
             self.focus = next;
             return None;
@@ -1057,6 +1124,24 @@ impl Form {
                 // An arrow down at the right: there is more to choose.
                 for i in 0..5 {
                     canvas.fill_rect(Rect::new((r.x + r.width).saturating_sub(22) + i, middle(5) + i, 9 - 2 * i, 1), tone(t.muted));
+                }
+            }
+            Kind::Picture => {
+                let (Some(place), Some(picture)) = (w.picture_place(), w.picture.as_ref()) else { return };
+                // Each shown pixel takes the picture's pixel under it; a
+                // line is made once for all the rows that show it.
+                let mut row = alloc::vec![0u32; place.width];
+                let mut made = usize::MAX;
+                for y in 0..place.height {
+                    let from = y * picture.height / place.height;
+                    if from != made {
+                        made = from;
+                        let line = &picture.pixels[from * picture.width..(from + 1) * picture.width];
+                        for (x, pixel) in row.iter_mut().enumerate() {
+                            *pixel = line[x * picture.width / place.width];
+                        }
+                    }
+                    canvas.put_row(place.x, place.y + y, &row);
                 }
             }
             Kind::Icon => {

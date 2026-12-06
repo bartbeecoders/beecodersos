@@ -8,14 +8,17 @@
 //!          4 check box (a: on), 5 switch (a: on), 6 slider (a: value,
 //!          b: the most), 7 progress bar (a, b), 8 text field, 9 list,
 //!          10 tabs, 11 select (the text of these three: a line for each
-//!          choice), 12 symbol (a: its place in `symbols::ALL`)
+//!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
+//!          (its pixels come with `ui_picture`)
 //!   set:   0 value, 1 enabled, 2 visible, 3 symbol (its place + 1; 0: none),
 //!          4 the dark theme (for the whole form), 5 what it does in a
 //!          larger window: 1 follow the right edge + 2 the bottom edge
 //!          + 4 grow wider + 8 grow taller
 //!   event: kind << 48 | widget << 32 | value, with kind 1 clicked,
 //!          2 toggled, 3 changed, 4 edited, 5 submitted, 6 chosen,
-//!          7 answered (value: the button), 8 a key the form has no use for
+//!          7 answered (value: the button), 8 a key the form has no use for,
+//!          9 the button is down on a picture (value: first << 24 | x << 12 | y,
+//!          the pixel of the picture; first: it went down just now)
 
 use crate::gfx::Rect;
 use crate::symbols;
@@ -29,12 +32,16 @@ pub const MAX_WIDGETS: usize = 256;
 pub const MAX_TEXT: usize = 4096;
 pub const MAX_ITEMS: usize = 256;
 pub const MAX_SIDE: u64 = 4096;
+/// The largest picture, each way, and how many an app has.
+pub const MAX_PICTURE: usize = 1024;
+pub const MAX_PICTURES: usize = 4;
 /// The longest line of a list, or text of a widget (characters).
 const MAX_LINE: usize = 256;
 
 pub struct AppUi {
     pub form: Form,
     count: usize,
+    pictures: usize,
     /// The window gives its pointer to the form (asked at the first event).
     pub started: bool,
 }
@@ -50,7 +57,7 @@ fn short(text: &str) -> String {
 
 impl AppUi {
     pub fn new() -> AppUi {
-        AppUi { form: Form::new(LIGHT), count: 0, started: false }
+        AppUi { form: Form::new(LIGHT), count: 0, pictures: 0, started: false }
     }
 
     /// One more widget; its number, or `None`: too many, no such kind, or
@@ -76,6 +83,10 @@ impl AppUi {
             10 => self.form.add_tabs(rect, &choices),
             11 => self.form.add_select(rect, &choices),
             12 => self.form.add_icon(rect, symbols::ALL.get(a as usize)?.0),
+            13 if self.pictures < MAX_PICTURES => {
+                self.pictures += 1;
+                self.form.add_picture(rect)
+            }
             _ => return None,
         };
         self.count += 1;
@@ -106,6 +117,20 @@ impl AppUi {
             _ => return false,
         }
         true
+    }
+
+    /// The pixels of a picture, as the app has them: 4 bytes each (blue,
+    /// green, red, unused). False: not a picture, too large, too few bytes.
+    pub fn set_picture(&mut self, id: usize, width: usize, height: usize, raw: &[u8]) -> bool {
+        if !(1..=MAX_PICTURE).contains(&width) || !(1..=MAX_PICTURE).contains(&height) || raw.len() < width * height * 4 {
+            return false;
+        }
+        let mut pixels: Vec<u32> = Vec::new();
+        if pixels.try_reserve_exact(width * height).is_err() {
+            return false;
+        }
+        pixels.extend(raw[..width * height * 4].chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], 0])));
+        self.form.set_picture(id, width, height, pixels)
     }
 
     /// Other text for a widget; for a list, tabs or a select: other lines.
@@ -146,6 +171,7 @@ impl AppUi {
             Event::Submitted(id) => pack(5, id, 0),
             Event::Chosen(id, line) => pack(6, id, line as u64),
             Event::Answered(button) => pack(7, 0, button as u64),
+            Event::Pointed(id, x, y, first) => pack(9, id, (first as u64) << 24 | (x as u64 & 0xFFF) << 12 | (y as u64 & 0xFFF)),
         }
     }
 

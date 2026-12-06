@@ -22,6 +22,7 @@
 //!   bee.ui_get(widget)                              its value
 //!   bee.ui_text(widget, text, len)                  other text (a list: other lines)
 //!   bee.ui_read(widget, buffer, size)               its text (a list: the chosen line): how long
+//!   bee.ui_picture(widget, pixels, width, height)   the pixels a picture widget shows
 //!   bee.ui_ask(title, len, text, len, buttons, len) a question over the form
 //!   bee.ui_event(wait_ms)                           what the user did (0: nothing; -1: closed)
 //!
@@ -60,6 +61,7 @@ pub const BUILT_IN: &[(&str, &str, &[u8])] = &[
     ("todo", "a list of things to do, kept on the disk", include_bytes!("apps/todo.wasm")),
     ("life", "cells that live and die, in a window", include_bytes!("apps/life.wasm")),
     ("tasks", "a list of tasks in a window, made of widgets", include_bytes!("apps/tasks.wasm")),
+    ("paint", "draw with the mouse, in a window", include_bytes!("apps/paint.wasm")),
 ];
 
 /// The folder whose `NAME.wasm` files are commands.
@@ -252,6 +254,14 @@ impl Os<'_> {
                 if self.ui.set_text(id, &new) { Some(0) } else { NO }
             }
             "ui_read" => give(memory, arg(1), arg(2), self.ui.text(id).as_bytes())?,
+            "ui_picture" => {
+                let (width, height) = (arg(2) as u32 as usize, arg(3) as u32 as usize);
+                if width > crate::appui::MAX_PICTURE || height > crate::appui::MAX_PICTURE {
+                    return Ok(NO);
+                }
+                let raw = bytes(memory, arg(1), (width * height * 4) as u64)?;
+                if self.ui.set_picture(id, width, height, raw) { Some(0) } else { NO }
+            }
             "ui_ask" => {
                 let (title, body, buttons) = (text(memory, arg(0), arg(1))?, text(memory, arg(2), arg(3))?, text(memory, arg(4), arg(5))?);
                 self.ui.ask(&title, &body, &buttons);
@@ -453,7 +463,7 @@ pub fn check(name: &str, file: &[u8]) -> Result<(), String> {
 }
 
 /// What an app may import from "bee".
-const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove", "show", "key", "ui_add", "ui_set", "ui_get", "ui_text", "ui_read", "ui_ask", "ui_event"];
+const OFFERED: &[&str] = &["print", "read_line", "args", "time_ms", "exit", "file_read", "file_write", "file_remove", "show", "key", "ui_add", "ui_set", "ui_get", "ui_text", "ui_read", "ui_picture", "ui_ask", "ui_event"];
 
 /// Does this app draw (so: does it run in a window of its own)?
 pub fn wants_window(file: &[u8]) -> bool {

@@ -11,7 +11,7 @@ set -eu
 cd "$(dirname "$0")/.."
 (cd apps && cargo build --release --quiet)
 out=apps/target/wasm32-unknown-unknown/release
-for app in hello primes guess mandel todo life tasks; do
+for app in hello primes guess mandel todo life tasks paint; do
     cmp -s "$out/$app.wasm" "kernel/src/apps/$app.wasm" || cp "$out/$app.wasm" "kernel/src/apps/$app.wasm"
 done
 ls -l kernel/src/apps/*.wasm

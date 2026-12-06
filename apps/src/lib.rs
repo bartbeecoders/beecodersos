@@ -45,6 +45,7 @@ mod sys {
         pub fn ui_get(widget: u32) -> i32;
         pub fn ui_text(widget: u32, text: *const u8, len: usize) -> i32;
         pub fn ui_read(widget: u32, buffer: *mut u8, size: usize) -> i32;
+        pub fn ui_picture(widget: u32, pixels: *const u32, width: usize, height: usize) -> i32;
         pub fn ui_ask(title: *const u8, title_len: usize, text: *const u8, text_len: usize, buttons: *const u8, buttons_len: usize) -> i32;
         pub fn ui_event(wait_ms: u32) -> i64;
     }
@@ -220,6 +221,9 @@ pub mod ui {
         Submitted(Id),
         /// Another line of a list, tab or choice of a select was chosen.
         Chosen(Id, usize),
+        /// The mouse button is down on a picture, on this pixel of it (x,
+        /// y); true: it went down just now, false: it was dragged there.
+        Pointed(Id, usize, usize, bool),
         /// The question of `ask` was answered with this button (Esc: 0).
         Answered(usize),
         /// A key the widgets have no use for (Esc).
@@ -287,6 +291,19 @@ pub mod ui {
 
     pub fn icon(x: u32, y: u32, w: u32, h: u32, symbol: Symbol) -> Id {
         add(12, (x, y, w, h), "", symbol as u32, 0)
+    }
+
+    /// A place for a picture of the app's own pixels, which `set_picture`
+    /// gives it: shown as large as fits, its shape kept. The mouse on it
+    /// gives `Event::Pointed`.
+    pub fn picture(x: u32, y: u32, w: u32, h: u32) -> Id {
+        add(13, (x, y, w, h), "", 0, 0)
+    }
+
+    /// The pixels a picture shows: `width` x `height` of 0xRRGGBB, line by
+    /// line (1024 each way at most). `false`: refused.
+    pub fn set_picture(widget: Id, pixels: &[u32], width: usize, height: usize) -> bool {
+        pixels.len() >= width * height && unsafe { sys::ui_picture(widget.0, pixels.as_ptr(), width, height) == 0 }
     }
 
     /// A slider's or progress bar's value; 1 for a box or switch that is
@@ -382,6 +399,7 @@ pub mod ui {
             6 => Event::Chosen(id, value as usize),
             7 => Event::Answered(value as usize),
             8 => Event::Key(super::decode(value as i32)),
+            9 => Event::Pointed(id, (value >> 12 & 0xFFF) as usize, (value & 0xFFF) as usize, value >> 24 != 0),
             _ => Event::None,
         }
     }
