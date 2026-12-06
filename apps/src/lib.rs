@@ -225,6 +225,8 @@ pub mod ui {
         /// The mouse button is down on a picture, on this pixel of it (x,
         /// y); true: it went down just now, false: it was dragged there.
         Pointed(Id, usize, usize, bool),
+        /// The name of a table's column was clicked (its place among the columns).
+        Header(Id, usize),
         /// An entry of a menu bar was picked: the bar, the menu (its place
         /// among the titles) and the entry (its place in the menu).
         Picked(Id, usize, usize),
@@ -297,6 +299,26 @@ pub mod ui {
     /// characters at most), `Event::Edited` says it changed.
     pub fn area(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
         add(14, (x, y, w, h), text, 0, 0)
+    }
+
+    /// A table: a list with columns. `columns` has each one's name and its
+    /// width in pixels (the last takes the room that is left); a row is a
+    /// line with a tab between its cells. `set_lines` gives it other
+    /// rows, `value` is the chosen row; a click on a column's name gives
+    /// `Event::Header` (to put the rows in that order, say).
+    pub fn table<T: AsRef<str>>(x: u32, y: u32, w: u32, h: u32, columns: &[(&str, u32)], rows: &[T]) -> Id {
+        let mut text = String::new();
+        for (i, (name, width)) in columns.iter().enumerate() {
+            if i > 0 {
+                text.push('\t');
+            }
+            text.push_str(&alloc::format!("{name}:{width}"));
+        }
+        for row in rows {
+            text.push('\n');
+            text.push_str(row.as_ref());
+        }
+        add(18, (x, y, w, h), &text, 0, 0)
     }
 
     /// A menu bar: titles, each with the entries of its menu ("-" is a
@@ -446,6 +468,7 @@ pub mod ui {
             5 => Event::Submitted(id),
             6 => Event::Chosen(id, value as usize),
             7 => Event::Answered(value as usize),
+            11 => Event::Header(id, value as usize),
             10 => Event::Picked(id, (value >> 16 & 0xFF) as usize, (value & 0xFFFF) as usize),
             8 => Event::Key(super::decode(value as i32)),
             9 => Event::Pointed(id, (value >> 12 & 0xFFF) as usize, (value & 0xFFF) as usize, value >> 24 != 0),

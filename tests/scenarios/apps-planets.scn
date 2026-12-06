@@ -1,0 +1,38 @@
+# A table: `planets`, a list with columns; a click on a column's name sorts.
+# Its window's content is at 38,62; the table is at 62..654, 118..376: the
+# names of the columns at 121..145, the rows from 145 down, 24 pixels each.
+# The column "Moons" is at 327..399.
+@usb kbd mouse
+$ layout us
+$ apps
+~ ^planets +the planets in a table to sort, in a window
+$ planets
+planets in a new window (closing the window ends it)
+$ sleep 1
+# By the length of the year at first: Mercury, with no moon; in the third
+# digit's place of the first row's "Moons" there is nothing.
+@screenshot 1920x1080 pixels 345,155=3a6ea5 600,157=3a6ea5 600,205=ffffff
+# The pointer starts at 960,540. A click on "Moons", and once more: the
+# largest first.
+@mouse -600 -407
+@button left down
+@button left up
+@button left down
+@button left up
+@mouse 200 250
+$ sleep 1
+# Saturn with its 146 first: a digit there now. The first row is the chosen one still.
+@screenshot 1920x1080 pixels 345,155=ffffff 600,157=3a6ea5
+# A click on the third row chooses it.
+@mouse -260 -178
+@button left down
+@button left up
+@mouse 260 178
+$ sleep 1
+@screenshot 1920x1080 pixels 600,205=3a6ea5 600,157=ffffff
+$ threads
+~ app +(waiting|ready)
+@keys esc
+$ sleep 1
+$ threads
+!~ app

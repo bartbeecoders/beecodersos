@@ -67,6 +67,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a menu bar, its menus by the pointer and by the keys", ui_menus),
     ("widgets: radio buttons, one of a group on; the gallery's last page", ui_radio),
     ("widgets: a stepper, one less and one more", ui_stepper),
+    ("widgets: a table is a list with columns, whose names can be clicked", ui_table),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2075,7 +2076,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(18, at, "", 0, 0), None);
+    check_eq!(ui.add(19, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -2740,6 +2741,80 @@ fn ui_stepper() -> TestResult {
     check_eq!(text(&gallery).as_str(), "No honey needed");
     gallery.event(Event::Answered(1));
     check_eq!((gallery.form.value(gallery.jars), text(&gallery).as_str()), (3, "That takes 1.35 kg of honey"));
+    Ok(())
+}
+
+fn ui_table() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 150);
+    // 3 pixels around; the names of the columns in the first 24, then three rows of 24.
+    let table = form.add_list(Rect::new(10, 10, 180, 102), &["a\t1", "b\t2", "c", "d\t4\textra", "e\t5"]);
+    form.set_columns(table, &[("Name", 80), ("Number", 40)]);
+    let at = |form: &Form| match form.widget(table).map(|w| w.kind) {
+        Some(Kind::List { chosen, top }) => (chosen, top),
+        _ => (usize::MAX, usize::MAX),
+    };
+    let click = |form: &mut Form, x: usize, y: usize| {
+        let event = form.pointer(x, y, true);
+        event.or(form.pointer(x, y, false))
+    };
+    // A click on a name says which column: the first is 80 wide, the last
+    // takes the rest (up to the bar: there are more lines than rows).
+    check_eq!(click(&mut form, 20, 20), Some(Event::Header(table, 0)));
+    check_eq!(click(&mut form, 92, 20), Some(Event::Header(table, 0)));
+    check_eq!(click(&mut form, 93, 20), Some(Event::Header(table, 1)));
+    check_eq!(click(&mut form, 170, 20), Some(Event::Header(table, 1)));
+    check_eq!((click(&mut form, 185, 20), at(&form)), (None, (0, 0)));
+    // The rows are under the names: the first at 37, the third at 85.
+    check_eq!(click(&mut form, 20, 40), None); // (the chosen one already)
+    check_eq!(click(&mut form, 20, 90), Some(Event::Chosen(table, 2)));
+    check_eq!((click(&mut form, 20, 111), at(&form)), (None, (2, 0)));
+    // Three rows are a page; the last line comes into view.
+    form.key(Key::PageDown);
+    check_eq!(at(&form), (4, 2));
+    form.key(Key::Home);
+    // Drawn: the chosen row under the names, not over them; a line under the names.
+    let surface = Surface::new(200, 150, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(150, 16), canvas.pixel(150, 35), canvas.pixel(150, 40), canvas.pixel(150, 65)), (LIGHT.control, LIGHT.border, LIGHT.accent, LIGHT.control));
+    // In a taller window (anchored) more rows show.
+    form.set_anchor(table, crate::ui::Anchor { tall: true, ..Default::default() });
+    let tall = Surface::new(200, 200, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    form.draw(&tall.canvas());
+    check_eq!(click(&mut form, 20, 140), Some(Event::Chosen(table, 4)));
+    // No columns: a list again, its first row at the top.
+    form.set_columns(table, &[]);
+    form.draw(&tall.canvas());
+    check_eq!(click(&mut form, 20, 20), Some(Event::Chosen(table, 0)));
+    // Columns wider than the table, or of no width: no trouble.
+    form.set_columns(table, &[("Wide", 5000), ("None", 0), ("Last", 10)]);
+    form.draw(&canvas);
+    check_eq!(click(&mut form, 100, 20), Some(Event::Header(table, 0)));
+    // Not a list: no columns.
+    let button = form.add(Rect::new(10, 120, 60, 24), "b", Kind::Button { primary: false });
+    form.set_columns(button, &[("No", 10)]);
+    check_eq!(form.widget(button).map(|w| w.columns.len()), Some(0));
+
+    // For apps: kind 18; the first line has the columns, the rows keep their tabs.
+    let mut ui = AppUi::new();
+    let id = ui.add(18, [0, 0, 400, 200], "Planet:120\tMoons\tOdd:x\tTiny:1\nEarth\t1\nMars\t2", 0, 0).ok_or("no table")?;
+    let w = ui.form.widget(id).ok_or("no widget")?;
+    check_eq!(w.columns, vec![(String::from("Planet"), 120), (String::from("Moons"), 96), (String::from("Odd"), 96), (String::from("Tiny"), 16)]);
+    check_eq!(w.items, vec![String::from("Earth\t1"), String::from("Mars\t2")]);
+    check!(ui.set_text(id, "Venus\t0\r\nSaturn\t146"));
+    check_eq!(ui.form.widget(id).map(|w| w.items.clone()), Some(vec![String::from("Venus\t0"), String::from("Saturn\t146")]));
+    check_eq!(ui.text(id).as_str(), "Venus\t0");
+    // A plain list still loses them.
+    let plain = ui.add(9, [0, 0, 100, 100], "a\tb", 0, 0).ok_or("no list")?;
+    check_eq!(ui.text(plain).as_str(), "ab");
+    check_eq!(AppUi::code(Event::Header(4, 3)), 11 << 48 | 4 << 32 | 3);
+    let planets = crate::apps::built_in("planets").ok_or("no planets app")?;
+    check!(crate::apps::check("planets", planets).is_ok() && crate::apps::wants_window(planets));
     Ok(())
 }
 

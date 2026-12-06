@@ -39,6 +39,11 @@
 //! the program which of its pixels is meant (`Event::Pointed`): enough for
 //! a program to draw with the mouse.
 //!
+//! A list with columns is a table (`set_columns`): its lines are cells
+//! with a tab between them, each drawn under its column's name in a row of
+//! names at the top; a click on a name says so (`Event::Header`), for the
+//! program to put the lines in that order.
+//!
 //! A menu bar is a row of titles, each with a menu of entries that opens
 //! under it: a click on a title opens its menu, the pointer on another
 //! title shows that one's instead, a click on an entry picks it
@@ -329,6 +334,9 @@ pub struct Widget {
     pub picture: Option<Picture>,
     /// A few words about it, for when the pointer rests on it (`set_tip`).
     pub tip: String,
+    /// Of a list that is a table: each column's name and its width in
+    /// pixels (the last one takes the room that is left).
+    pub columns: Vec<(String, usize)>,
     /// Of a menu bar: the entries under each title.
     pub menus: Vec<Vec<String>>,
     /// Hidden widgets are not drawn and take no clicks or keys (the pages
@@ -380,6 +388,8 @@ pub enum Event {
     /// picture: the nearest); true: it went down just now, false: it was
     /// dragged there.
     Pointed(usize, usize, usize, bool),
+    /// The name of a column of a table was clicked (its place among the columns).
+    Header(usize, usize),
     /// An entry of a menu bar was picked: the widget, the menu (its place
     /// among the titles) and the entry (its place in that menu).
     Picked(usize, usize, usize),
@@ -447,7 +457,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), menus: Vec::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), columns: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -483,7 +493,7 @@ impl Form {
             widget.rect = Rect::new(moved(d.x, more_w, a.right), moved(d.y, more_h, a.bottom), sized(d.width, more_w, a.wide), sized(d.height, more_h, a.tall));
             // A list that got taller may show its last lines without scrolling.
             if let Kind::List { chosen, top } = widget.kind {
-                let rows = Self::list_rows(&widget.rect);
+                let rows = Self::list_rows(widget);
                 widget.kind = Kind::List { chosen, top: top.min(widget.items.len().saturating_sub(rows)) };
             }
         }
@@ -509,6 +519,15 @@ impl Form {
         let id = self.add(rect, "", Kind::Select { chosen: 0 });
         self.widgets[id].items = choices.iter().map(|choice| String::from(*choice)).collect();
         id
+    }
+
+    /// Makes a list a table: the names of its columns and their widths in
+    /// pixels (the last one takes what is left). A line's cells have a tab
+    /// between them. No columns: a list again.
+    pub fn set_columns(&mut self, id: usize, columns: &[(&str, usize)]) {
+        let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::List { .. })) else { return };
+        widget.columns = columns.iter().map(|(name, width)| (String::from(*name), *width)).collect();
+        (self.stale, self.dirty) = (true, true);
     }
 
     /// A menu bar: titles, each with the entries of its menu ("-": a line
@@ -846,20 +865,51 @@ impl Form {
     }
 
     /// How many rows a list of this size shows.
-    fn list_rows(rect: &Rect) -> usize {
-        (rect.height.saturating_sub(2 * LIST_PAD) / ROW).max(1)
+    fn list_rows(w: &Widget) -> usize {
+        (w.rect.height.saturating_sub(2 * LIST_PAD + Self::list_head(w)) / ROW).max(1)
+    }
+
+    /// The height of the row of column names above a table's lines.
+    fn list_head(w: &Widget) -> usize {
+        if w.columns.is_empty() { 0 } else { ROW }
+    }
+
+    /// Where each column of a table is: from where, and how wide (the
+    /// last one up to `width`, the room of a row).
+    fn columns_at(w: &Widget, width: usize) -> Vec<(usize, usize)> {
+        let mut x = 0;
+        let last = w.columns.len().saturating_sub(1);
+        w.columns.iter().enumerate().map(|(i, (_, wide))| {
+            let wide = if i == last { width.saturating_sub(x) } else { (*wide).min(width.saturating_sub(x)) };
+            x += wide;
+            (x - wide, wide)
+        }).collect()
+    }
+
+    /// The room of a list's rows: all its width but the edges and the bar.
+    fn list_width(w: &Widget) -> usize {
+        w.rect.width.saturating_sub(2 * LIST_PAD + if w.items.len() > Self::list_rows(w) { LIST_BAR } else { 0 })
+    }
+
+    /// The column whose name is at this place, if it is in the row of names.
+    fn header_at(w: &Widget, x: usize, y: usize) -> Option<usize> {
+        let (left, top) = (w.rect.x + LIST_PAD, w.rect.y + LIST_PAD);
+        if y < top || y >= top + Self::list_head(w) || x < left {
+            return None;
+        }
+        Self::columns_at(w, Self::list_width(w)).iter().position(|(from, wide)| x - left >= *from && x - left < from + wide)
     }
 
     /// Is this place on the bar of a list that has more lines than rows?
     fn on_list_bar(w: &Widget, x: usize) -> bool {
-        w.items.len() > Self::list_rows(&w.rect) && x + LIST_BAR + LIST_PAD >= w.rect.x + w.rect.width
+        w.items.len() > Self::list_rows(w) && x + LIST_BAR + LIST_PAD >= w.rect.x + w.rect.width
     }
 
     /// The line of a list at this height, if there is one.
     fn list_row(w: &Widget, y: usize) -> Option<usize> {
         let Kind::List { top, .. } = w.kind else { return None };
-        let row = y.checked_sub(w.rect.y + LIST_PAD)? / ROW;
-        (row < Self::list_rows(&w.rect) && top + row < w.items.len()).then_some(top + row)
+        let row = y.checked_sub(w.rect.y + LIST_PAD + Self::list_head(w))? / ROW;
+        (row < Self::list_rows(w) && top + row < w.items.len()).then_some(top + row)
     }
 
     /// Choose a line of a list (the last one, for a number too large), and
@@ -867,7 +917,7 @@ impl Form {
     fn choose(&mut self, id: usize, line: usize) -> Option<Event> {
         let w = self.widgets.get_mut(id)?;
         let Kind::List { chosen, top } = w.kind else { return None };
-        let rows = Self::list_rows(&w.rect);
+        let rows = Self::list_rows(w);
         let line = line.min(w.items.len().checked_sub(1)?);
         let new_top = top.clamp((line + 1).saturating_sub(rows), line);
         w.kind = Kind::List { chosen: line, top: new_top };
@@ -1165,7 +1215,7 @@ impl Form {
 
     /// A key for the list that has the focus.
     fn list_key(&mut self, id: usize, chosen: usize, key: Key) -> Option<Event> {
-        let page = Self::list_rows(&self.widgets[id].rect);
+        let page = Self::list_rows(&self.widgets[id]);
         match key {
             Key::Up => self.choose(id, chosen.saturating_sub(1)),
             Key::Down => self.choose(id, chosen + 1),
@@ -1206,13 +1256,16 @@ impl Form {
             }
             Kind::List { chosen, .. } => {
                 if first {
+                    if let Some(column) = Self::header_at(w, x, y) {
+                        return Some(Event::Header(id, column));
+                    }
                     self.scrolling = Self::on_list_bar(w, x);
                 }
                 if !self.scrolling {
                     return if first { Self::list_row(w, y).and_then(|line| self.choose(id, line)) } else { None };
                 }
                 // The bar: the line at this height comes to the middle.
-                let (rows, room) = (Self::list_rows(&w.rect), w.rect.height.saturating_sub(2 * LIST_PAD).max(1));
+                let (rows, room) = (Self::list_rows(w), w.rect.height.saturating_sub(2 * LIST_PAD).max(1));
                 let line = y.saturating_sub(w.rect.y + LIST_PAD).min(room) * w.items.len() / room;
                 let top = line.saturating_sub(rows / 2).min(w.items.len().saturating_sub(rows));
                 self.dirty |= w.kind != Kind::List { chosen, top };
@@ -1716,11 +1769,19 @@ impl Form {
             Kind::List { chosen, top } => {
                 let fill = tone(t.control);
                 round_box(canvas, r, 6, fill, tone(if focused { t.accent } else { t.border }), t.surface);
-                let rows = Self::list_rows(&r);
+                let rows = Self::list_rows(w);
                 let more = w.items.len() > rows;
                 let width = r.width.saturating_sub(2 * LIST_PAD + if more { LIST_BAR } else { 0 });
+                let (head, columns) = (Self::list_head(w), Self::columns_at(w, width));
+                // A table: the names of its columns, and a line under them.
+                for ((name, _), (from, wide)) in w.columns.iter().zip(&columns) {
+                    text_in(canvas, Rect::new(r.x + LIST_PAD + from + 6, r.y + LIST_PAD, wide.saturating_sub(10), ROW), name, tone(t.muted), fill, Align::Left, 1);
+                }
+                if head > 0 {
+                    canvas.fill_rect(Rect::new(r.x + LIST_PAD + 2, r.y + LIST_PAD + head - 2, width.saturating_sub(4), 1), tone(t.border));
+                }
                 for (row, (line, item)) in w.items.iter().enumerate().skip(top).take(rows).enumerate() {
-                    let place = Rect::new(r.x + LIST_PAD, r.y + LIST_PAD + row * ROW, width, ROW);
+                    let place = Rect::new(r.x + LIST_PAD, r.y + LIST_PAD + head + row * ROW, width, ROW);
                     let (back, text) = if line == chosen {
                         (tone(t.accent), tone(t.accent_text))
                     } else if self.hover_row == Some((id, line)) {
@@ -1729,7 +1790,13 @@ impl Form {
                         (fill, tone(t.text))
                     };
                     round_rect(canvas, place, 4, back, fill);
-                    text_in(canvas, Rect::new(place.x + 6, place.y, width.saturating_sub(12), ROW), item, text, back, Align::Left, 1);
+                    if columns.is_empty() {
+                        text_in(canvas, Rect::new(place.x + 6, place.y, width.saturating_sub(12), ROW), item, text, back, Align::Left, 1);
+                    }
+                    // Each cell under its column's name, cut where the next column starts.
+                    for (cell, (from, wide)) in item.split('\t').zip(&columns) {
+                        text_in(canvas, Rect::new(place.x + from + 6, place.y, wide.saturating_sub(10), ROW), cell, text, back, Align::Left, 1);
+                    }
                 }
                 if more {
                     // The bar: as much of the strip as the rows are of the lines.

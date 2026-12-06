@@ -10,6 +10,9 @@
 //!          10 tabs, 11 select (the text of these three: a line for each
 //!          choice), 12 symbol (a: its place in `symbols::ALL`), 13 picture
 //!          (its pixels come with `ui_picture`), 14 text area (many lines),
+//!          18 table (a list with columns; the first line of its text has
+//!          the columns, a tab between them, each "Name:width in pixels";
+//!          the other lines are its rows, a tab between their cells),
 //!          17 stepper (a: value, b: max),
 //!          16 radio button (a: on, b: its group: one of a group is on),
 //!          15 menu bar (text: a line for each title, and under it a line
@@ -21,6 +24,7 @@
 //!   event: kind << 48 | widget << 32 | value, with kind 1 clicked,
 //!          2 toggled, 3 changed, 4 edited, 5 submitted, 6 chosen,
 //!          7 answered (value: the button), 8 a key the form has no use for,
+//!          11 the name of a table's column was clicked (value: the column),
 //!          10 an entry of a menu bar was picked (value: menu << 16 | entry),
 //!          9 the button is down on a picture (value: first << 24 | x << 12 | y,
 //!          the pixel of the picture; first: it went down just now)
@@ -54,6 +58,11 @@ pub struct AppUi {
 /// The lines of a text, each and all within the limits.
 fn lines(text: &str) -> Vec<String> {
     text.lines().take(MAX_ITEMS).map(short).collect()
+}
+
+/// The rows of a table: lines that keep the tabs between their cells.
+fn rows(text: &str) -> Vec<String> {
+    text.lines().take(MAX_ITEMS).map(|line| line.chars().filter(|c| *c == '\t' || !c.is_control()).take(MAX_LINE).collect()).collect()
 }
 
 /// The titles of a menu bar and the entries of each (see the list at the
@@ -115,6 +124,19 @@ impl AppUi {
                 self.form.add_picture(rect)
             }
             14 => self.form.add(rect, &long(text), Kind::Area { cursor: 0, top: 0 }),
+            18 => {
+                // The first line: the columns (8 at most), each "Name:width".
+                let (head, body) = text.split_once('\n').unwrap_or((text, ""));
+                let columns: Vec<(String, usize)> = head.split('\t').take(8).map(|column| {
+                    let (name, width) = column.rsplit_once(':').unwrap_or((column, ""));
+                    (short(name).chars().take(40).collect(), width.trim().parse::<usize>().unwrap_or(96).clamp(16, MAX_SIDE as usize))
+                }).collect();
+                let columns: Vec<(&str, usize)> = columns.iter().map(|(name, width)| (name.as_str(), *width)).collect();
+                let id = self.form.add_list(rect, &[]);
+                self.form.set_columns(id, &columns);
+                self.form.set_items(id, rows(body));
+                id
+            }
             17 => self.form.add(rect, "", Kind::Stepper { value: a.min(b), max: b }),
             16 => {
                 let id = self.form.add(rect, &name, Kind::Radio { on: false, group: b as u8 });
@@ -185,6 +207,7 @@ impl AppUi {
     /// Other text for a widget; for a list, tabs or a select: other lines.
     pub fn set_text(&mut self, id: usize, text: &str) -> bool {
         match self.form.widget(id).map(|w| w.kind) {
+            Some(Kind::List { .. }) if self.form.widget(id).is_some_and(|w| !w.columns.is_empty()) => self.form.set_items(id, rows(text)),
             Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. }) => self.form.set_items(id, lines(text)),
             Some(Kind::Area { .. }) => self.form.set_text(id, &long(text)),
             Some(Kind::Menus { .. }) => self.form.set_menus(id, menus(text)),
@@ -222,6 +245,7 @@ impl AppUi {
             Event::Submitted(id) => pack(5, id, 0),
             Event::Chosen(id, line) => pack(6, id, line as u64),
             Event::Answered(button) => pack(7, 0, button as u64),
+            Event::Header(id, column) => pack(11, id, column as u64),
             Event::Picked(id, menu, entry) => pack(10, id, (menu as u64 & 0xFF) << 16 | (entry as u64 & 0xFFFF)),
             Event::Pointed(id, x, y, first) => pack(9, id, (first as u64) << 24 | (x as u64 & 0xFFF) << 12 | (y as u64 & 0xFFF)),
         }

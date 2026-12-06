@@ -1277,6 +1277,7 @@ kernel and a reboot, and a mistake in it could take the machine down. An
     tasks        a list of tasks in a window, made of widgets (comes with the OS)
     paint        draw with the mouse, in a window (comes with the OS)
     memo         a page of notes in a window, kept in a file (comes with the OS)
+    planets      the planets in a table to sort, in a window (comes with the OS)
     todo         a list of things to do, kept on the disk (comes with the OS)
     bee:/$ primes 1000000
     78498 prime numbers up to 1000000 (520 ms)
@@ -1379,7 +1380,11 @@ kernel and a reboot, and a mistake in it could take the machine down. An
   line for each entry; 8 menus of 16 entries at most; event 10): `memo`
   has File, Page and Help along its top, and `apps-memo.scn` clears,
   saves and leaves through them. A radio button is kind 16 (`ui::radio`,
-  with its group), a stepper kind 17 (`ui::stepper`). Tests: a self-test of the
+  with its group), a stepper kind 17 (`ui::stepper`), a table kind 18
+  (`ui::table`; the first line of its text has the columns, event 11).
+  `planets` shows the eight planets in one: a click on a column's name
+  sorts by it, once more turns the order around (`apps-planets.scn`).
+  Tests: a self-test of the
   numbers and limits; `apps-widgets.scn` adds, finishes and clears tasks
   with a USB mouse and keyboard and reads the file. Not there yet: telling
   the AI of `apps make` about these functions (beehive's prompt is a
@@ -1999,7 +2004,11 @@ desktop.
   group that was on off (`Toggled(it, true)`); one that is on stays on. A
   stepper (`Kind::Stepper { value, max }`) is a whole number between a
   minus and a plus: a click on one, the arrows, + and -, Home and End
-  change it by one or to an end (`Changed`). A
+  change it by one or to an end (`Changed`). A list with columns
+  (`set_columns`: each one's name and width in pixels) is a table: its
+  lines have a tab between their cells, each drawn under its column's
+  name, and a click on a name gives `Header(widget, column)`, for the
+  program to sort by. A
   list shows its lines in rows: a click, the arrows, Page Up and Down, Home
   and End choose one (it stays in view), Enter presses it, and with more
   lines than rows it has a bar at the right to drag. Tabs are a row of
