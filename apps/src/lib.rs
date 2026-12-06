@@ -329,6 +329,13 @@ pub mod ui {
         add(5, (x, y, w, h), text, on as u32, 0)
     }
 
+    /// `max` stars in a row (10 at most), `value` of them lit. A click on
+    /// a star lights it and those before it, a click on the last lit one
+    /// puts it out (`Event::Changed`); each star takes 22 pixels.
+    pub fn rating(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
+        add(28, (x, y, w, h), "", value, max)
+    }
+
     /// From 0 to `max`, at `value`.
     /// A whole number from 0 to `max` between a minus and a plus: a click
     /// makes it one less or one more (`Event::Changed`).

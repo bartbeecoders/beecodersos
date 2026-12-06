@@ -20,6 +20,7 @@ pub struct Gallery {
     pub about: usize,
     pub levels: usize,
     pub busy: usize,
+    pub stars: usize,
     pub secret: usize,
     pub reset: usize,
     pub enable: usize,
@@ -111,6 +112,10 @@ impl Gallery {
             form.set_danger(button, name == "Delete");
             pages[2].push(button);
         }
+        // Stars to light: a rating.
+        let stars = form.add(Rect::new(448, 268, 110, 32), "", Kind::Rating { value: 3, max: 5 });
+        form.set_tip(stars, "A rating: click a star");
+        pages[2].push(stars);
         // Under them a paragraph: words that go on in the next row by themselves.
         pages[2].push(form.add(Rect::new(24, 316, 592, 36), "A button can have a symbol before its name, or be a symbol alone. This paragraph goes on in the next row by itself.", Kind::Paragraph));
 
@@ -146,7 +151,7 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
+        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, busy, stars, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
         gallery.show_comb();
         gallery.show_jars();
         gallery.show_page(0);
@@ -224,6 +229,7 @@ impl Gallery {
                 self.form.set_items(self.list, PARTS.iter().map(|part| String::from(*part)).collect());
                 self.form.set_text(self.field, "");
                 self.form.set_text(self.secret, "");
+                self.form.set_value(self.stars, 3);
                 self.form.set_text(self.area, AREA_TEXT);
                 self.form.set_text(self.picked, "Pick something from a menu");
                 self.form.set_value(self.sizes[1], 1);

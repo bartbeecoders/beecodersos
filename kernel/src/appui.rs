@@ -13,6 +13,7 @@
 //!          25 segments (choices side by side, one chosen: text a line
 //!          for each, a the chosen one; event 6),
 //!          26 busy sign (a ring of dots with a light going round),
+//!          28 rating (stars: a so many lit, of b, 10 at most; event 3),
 //!          27 paragraph (words to read, in as many rows as they need),
 //!          23 link (words to click: event 1), 24 badge (a number or a
 //!          word in a pill; no text: nothing),
@@ -178,6 +179,7 @@ impl AppUi {
                 id
             }
             17 => self.form.add(rect, "", Kind::Stepper { value: a.min(b), max: b }),
+            28 => self.form.add(rect, "", Kind::Rating { value: a.min(b).min(crate::ui::MAX_STARS), max: b.min(crate::ui::MAX_STARS) }),
             16 => {
                 let id = self.form.add(rect, &name, Kind::Radio { on: false, group: b as u8 });
                 if a != 0 {

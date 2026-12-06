@@ -1,0 +1,36 @@
+# A rating in the widget gallery: five stars, three of them lit. The
+# window's content is at 38,62; the stars (448.., 268..300 on the page
+# "Icons") have their middles at 494, 516, 538, 560 and 582, 346 on the screen.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 1
+# The pointer starts at 960,540. The tab "Icons" (286..350, 114..144).
+@mouse -642 -410
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 494,346=3a6ea5 538,346=3a6ea5 560,346=d3dae4 582,346=d3dae4
+# A click on the fifth star: all five are lit.
+@mouse 264 216
+@button left down
+@button left up
+@mouse 0 60
+$ sleep 1
+@screenshot 1920x1080 pixels 560,346=3a6ea5 582,346=3a6ea5
+# Once more on it, the last lit one: it goes out.
+@mouse 0 -60
+@button left down
+@button left up
+@mouse 0 60
+$ sleep 1
+@screenshot 1920x1080 pixels 560,346=3a6ea5 582,346=d3dae4
+# The rating has the keys: Left puts out one more.
+@keys left
+$ sleep 1
+@screenshot 1920x1080 pixels 538,346=3a6ea5 560,346=d3dae4
+@keys esc
+$ sleep 1
+$ threads
+!~ widgets

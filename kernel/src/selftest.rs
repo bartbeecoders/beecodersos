@@ -82,6 +82,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a paragraph goes on in the next row", ui_paragraph),
     ("widgets: a double click on a line of a list", ui_double_click),
     ("widgets: a button that warns is red", ui_danger),
+    ("widgets: a rating, stars to light", ui_rating),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2090,7 +2091,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(28, at, "", 0, 0), None);
+    check_eq!(ui.add(29, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3562,6 +3563,67 @@ fn ui_danger() -> TestResult {
     check!(ui.set(delete, 9, 1) && ui.form.widget(delete).is_some_and(|w| w.danger));
     check!(ui.set(delete, 9, 0) && ui.form.widget(delete).is_some_and(|w| !w.danger));
     check!(!ui.set(words, 9, 1) && !ui.set(99, 9, 1));
+    Ok(())
+}
+
+fn ui_rating() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let surface = Surface::new(300, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(300, 100);
+    // Five stars of 16, one every 22 pixels from 10 on, their middles at 18, 40, 62, 84, 106 (and 26 down).
+    let stars = form.add(Rect::new(10, 10, 120, 32), "", Kind::Rating { value: 2, max: 5 });
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(18, 26), canvas.pixel(40, 26), canvas.pixel(62, 26), canvas.pixel(106, 26), canvas.pixel(128, 26)), (LIGHT.accent, LIGHT.accent, LIGHT.track, LIGHT.track, LIGHT.surface));
+    let click = |form: &mut Form, x: usize| {
+        let event = form.pointer(x, 26, true);
+        event.or(form.pointer(x, 26, false))
+    };
+    // A click on the fourth lights four; on the first, one.
+    check_eq!((click(&mut form, 84), form.value(stars)), (Some(Event::Changed(stars, 4)), 4));
+    form.draw(&canvas);
+    // (With the pointer on the rating the unlit stars are a little darker: they can be clicked.)
+    check_eq!((canvas.pixel(84, 26), canvas.pixel(106, 26)), (LIGHT.accent, LIGHT.border));
+    check_eq!(click(&mut form, 18), Some(Event::Changed(stars, 1)));
+    // On the last lit one: it goes out. And lit again.
+    check_eq!((click(&mut form, 18), form.value(stars)), (Some(Event::Changed(stars, 0)), 0));
+    check_eq!(click(&mut form, 18), Some(Event::Changed(stars, 1)));
+    // The room after a star belongs to it; beyond the last star there is nothing to click.
+    check_eq!((click(&mut form, 53), click(&mut form, 125)), (Some(Event::Changed(stars, 2)), None));
+    // The keys: Right and Left, Home and End, and no further than the ends.
+    check_eq!(form.focus(), Some(stars));
+    check_eq!((form.key(Key::Right), form.key(Key::End), form.key(Key::Right)), (Some(Event::Changed(stars, 3)), Some(Event::Changed(stars, 5)), None));
+    check_eq!((form.key(Key::Left), form.key(Key::Home), form.key(Key::Left)), (Some(Event::Changed(stars, 4)), Some(Event::Changed(stars, 0)), None));
+    // Set by the program: no more than there are stars.
+    form.set_value(stars, 99);
+    check_eq!(form.value(stars), 5);
+    // Switched off: no click. A great many stars: ten show, and are there to click. No room: no trouble.
+    form.set_enabled(stars, false);
+    check_eq!((click(&mut form, 18), form.value(stars)), (None, 5));
+    let many = form.add(Rect::new(10, 50, 280, 32), "", Kind::Rating { value: 0, max: 1000 });
+    form.add(Rect::new(0, 0, 10, 8), "", Kind::Rating { value: 1, max: 3 });
+    form.add(Rect::new(0, 0, 0, 0), "", Kind::Rating { value: 0, max: 0 });
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(10 + 9 * 22 + 8, 66), canvas.pixel(10 + 10 * 22 + 8, 66)), (LIGHT.track, LIGHT.surface));
+    let event = form.pointer(10 + 10 * 22 + 8, 66, true);
+    check_eq!((event, form.pointer(10 + 9 * 22 + 8, 66, false)), (None, None));
+    check_eq!(form.pointer(10 + 9 * 22 + 8, 66, true), Some(Event::Changed(many, 10)));
+    form.pointer(10 + 9 * 22 + 8, 66, false);
+    // For apps: kind 28, a lit of b, ten at most; a click is event 3.
+    let mut ui = AppUi::new();
+    let rating = ui.add(28, [0, 0, 120, 32], "", 7, 5).ok_or("no rating")?;
+    let huge = ui.add(28, [0, 40, 120, 32], "", 50, 1000).ok_or("no rating")?;
+    check_eq!((ui.form.widget(rating).map(|w| w.kind), ui.form.widget(huge).map(|w| w.kind)), (Some(Kind::Rating { value: 5, max: 5 }), Some(Kind::Rating { value: 10, max: 10 })));
+    check!(ui.set(rating, 0, 2) && ui.form.value(rating) == 2);
+    check_eq!(AppUi::code(Event::Changed(rating, 4)) >> 48, 3);
+    // The gallery has three of five lit.
+    let gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.stars).map(|w| w.kind), Some(Kind::Rating { value: 3, max: 5 }));
     Ok(())
 }
 

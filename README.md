@@ -2048,7 +2048,11 @@ desktop.
   about the planet). A button can warn (`Form::set_danger`; for apps
   `ui_set` 9, `ui::danger`): red words in a red frame, or red all over
   if it is the primary one, for what cannot be taken back ("Clear all"
-  in `tasks`, "Delete" in the gallery; `Theme::danger` is the color). A badge (`Kind::Badge`) is a number or a
+  in `tasks`, "Delete" in the gallery; `Theme::danger` is the color). A
+  rating (`Kind::Rating`; for apps kind 28, `ui::rating`) is a row of up
+  to ten stars, so many of them lit: a click on a star lights it and
+  those before it, a click on the last lit one puts it out, Left and
+  Right too (`Changed`; `desktop-widgets-rating.scn`). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

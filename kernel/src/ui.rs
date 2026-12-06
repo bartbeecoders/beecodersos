@@ -51,6 +51,10 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A rating (`Kind::Rating`) is a row of stars, so many of them lit: a
+//! click on a star lights it and those before it, a click on the last
+//! lit one puts it out; Left and Right too (`Changed`).
+//!
 //! A button can warn (`set_danger`): red, for what cannot be taken back
 //! ("Delete", "Clear all"). It works like any other button.
 //!
@@ -291,6 +295,10 @@ const STEP: usize = 30;
 /// (milliseconds), and the most characters of a tip.
 pub const TIP_DELAY: u64 = 600;
 pub const MAX_TIP: usize = 60;
+/// From one star of a rating to the next (a star and the room after it),
+/// and how many stars a rating shows at most.
+const STAR_STEP: usize = symbols::SIZE + 6;
+pub const MAX_STARS: u32 = 10;
 /// Two clicks on a line of a list no further apart are a double click
 /// (milliseconds, by the time `tick` was told).
 pub const DOUBLE_CLICK: u64 = 400;
@@ -331,6 +339,8 @@ pub enum Kind {
     /// A whole number from 0 to `max` between a minus and a plus to click:
     /// one less, one more.
     Stepper { value: u32, max: u32 },
+    /// `max` stars in a row (10 at most show), `value` of them lit.
+    Rating { value: u32, max: u32 },
     /// How far something is: filled up to `value` of `max`.
     Progress { value: u32, max: u32 },
     /// One line of text to type in (the widget's `text`); the cursor is
@@ -881,7 +891,7 @@ impl Form {
     /// A slider's or progress bar's value; 1 for a box or switch that is on.
     pub fn value(&self, id: usize) -> u32 {
         match self.widgets.get(id).map(|w| w.kind) {
-            Some(Kind::Slider { value, .. } | Kind::Progress { value, .. } | Kind::Stepper { value, .. }) => value,
+            Some(Kind::Slider { value, .. } | Kind::Progress { value, .. } | Kind::Stepper { value, .. } | Kind::Rating { value, .. }) => value,
             Some(Kind::Checkbox { on } | Kind::Switch { on } | Kind::Radio { on, .. }) => on as u32,
             Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Swatches { chosen } | Kind::Segments { chosen }) => chosen as u32,
             _ => 0,
@@ -914,7 +924,7 @@ impl Form {
         let Some(widget) = self.widgets.get_mut(id) else { return };
         let before = widget.kind;
         match &mut widget.kind {
-            Kind::Slider { value, max } | Kind::Progress { value, max } | Kind::Stepper { value, max } => *value = new.min(*max),
+            Kind::Slider { value, max } | Kind::Progress { value, max } | Kind::Stepper { value, max } | Kind::Rating { value, max } => *value = new.min(*max),
             Kind::Checkbox { on } | Kind::Switch { on } => *on = new != 0,
             _ => {}
         }
@@ -1015,7 +1025,7 @@ impl Form {
     }
 
     fn slide(&mut self, id: usize, to: u32) -> Option<Event> {
-        let (Kind::Slider { value, max } | Kind::Stepper { value, max }) = &mut self.widgets[id].kind else { return None };
+        let (Kind::Slider { value, max } | Kind::Stepper { value, max } | Kind::Rating { value, max }) = &mut self.widgets[id].kind else { return None };
         let to = to.min(*max);
         if *value == to {
             return None;
@@ -1540,6 +1550,17 @@ impl Form {
                 (self.open, self.hover_row, self.dirty) = (Some(id), None, true);
                 None
             }
+            Kind::Rating { value, max } if first => {
+                // The star under the pointer (the room between two belongs to the one before).
+                let star = x.saturating_sub(w.rect.x) / STAR_STEP;
+                if star >= max.min(MAX_STARS) as usize {
+                    return None;
+                }
+                // The last lit one goes out; any other is lit, with those before it.
+                let to = if value as usize == star + 1 { star } else { star + 1 };
+                self.dirty = true;
+                self.slide(id, to as u32)
+            }
             Kind::Stepper { value, .. } if first => {
                 // The minus at its left, the plus at its right; between them nothing.
                 let (rect, side) = (w.rect, STEP.min(w.rect.width / 2));
@@ -1709,10 +1730,10 @@ impl Form {
             (Key::Left, Kind::Tabs { chosen } | Kind::Segments { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
             (Key::Right, Kind::Tabs { chosen } | Kind::Segments { chosen }) => self.choose_tab(id, chosen + 1),
             (Key::Enter | Key::Char(' '), _) => self.press(id),
-            (Key::Left | Key::Down | Key::Char('-'), Kind::Stepper { value, .. }) => self.slide(id, value.saturating_sub(1)),
-            (Key::Right | Key::Up | Key::Char('+'), Kind::Stepper { value, .. }) => self.slide(id, value.saturating_add(1)),
-            (Key::Home, Kind::Stepper { .. }) => self.slide(id, 0),
-            (Key::End, Kind::Stepper { max, .. }) => self.slide(id, max),
+            (Key::Left | Key::Down | Key::Char('-'), Kind::Stepper { value, .. } | Kind::Rating { value, .. }) => self.slide(id, value.saturating_sub(1)),
+            (Key::Right | Key::Up | Key::Char('+'), Kind::Stepper { value, .. } | Kind::Rating { value, .. }) => self.slide(id, value.saturating_add(1)),
+            (Key::Home, Kind::Stepper { .. } | Kind::Rating { .. }) => self.slide(id, 0),
+            (Key::End, Kind::Stepper { max, .. } | Kind::Rating { max, .. }) => self.slide(id, max),
             (Key::Left | Key::Down, Kind::Slider { value, max }) => self.slide(id, value.saturating_sub((max / 20).max(1))),
             (Key::Right | Key::Up, Kind::Slider { value, max }) => self.slide(id, value.saturating_add((max / 20).max(1))),
             (Key::Home, Kind::Slider { .. }) => self.slide(id, 0),
@@ -2036,6 +2057,16 @@ impl Form {
                 }
                 let label = Rect::new(r.x + BOX + 8, r.y, r.width.saturating_sub(BOX + 8), r.height);
                 text_in(canvas, label, &w.text, tone(t.text), t.surface, Align::Left, 1);
+            }
+            Kind::Rating { value, max } => {
+                for star in 0..max.min(MAX_STARS) as usize {
+                    let x = r.x + star * STAR_STEP;
+                    if x + symbols::SIZE > r.x + r.width || r.height < symbols::SIZE {
+                        break;
+                    }
+                    let color = if (star as u32) < value { t.accent } else if hover { t.border } else { t.track };
+                    symbols::draw(canvas, x, middle(symbols::SIZE), Symbol::Star, tone(color), 1);
+                }
             }
             Kind::Stepper { value, max } => {
                 let fill = tone(t.control);
