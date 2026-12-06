@@ -468,6 +468,12 @@ pub mod ui {
         unsafe { sys::ui_set(table.0, 6, mark) };
     }
 
+    /// A field for a password: what is typed shows as stars (`text` gives
+    /// it as it was typed).
+    pub fn secret(field: Id, secret: bool) {
+        unsafe { sys::ui_set(field.0, 7, secret as u32) };
+    }
+
     /// In a larger window the widget follows the window's right or bottom
     /// edge, or grows wider or taller with it (see `RIGHT`). Without this
     /// it stays where it is.

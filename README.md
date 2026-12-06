@@ -2026,7 +2026,10 @@ desktop.
   `desktop-widgets-link.scn`). Segments (`Kind::Segments`) are a few
   choices side by side in one frame, all in sight, one of them chosen
   with a click or Left and Right (`Chosen`; the gallery's set its level:
-  `desktop-widgets-segments.scn`). A badge (`Kind::Badge`) is a number or a
+  `desktop-widgets-segments.scn`). A field can be secret
+  (`Form::set_secret`; for apps `ui_set` 7, `ui::secret`): what is typed
+  shows as stars, for a password, and the program reads it as it was
+  typed (`desktop-widgets-secret.scn`). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

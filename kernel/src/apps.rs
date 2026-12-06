@@ -18,7 +18,7 @@
 //!   bee.key(wait_ms)                          a key typed in its window (0: none; -1: closed)
 //!
 //!   bee.ui_add(kind, x, y, w, h, text, len, a, b)   a widget in its window: its number (-1: refused)
-//!   bee.ui_set(widget, what, value)                 its value, enabled, visible, symbol; the dark theme
+//!   bee.ui_set(widget, what, value)                 its value, enabled, visible, symbol, secret; the dark theme
 //!   bee.ui_get(widget)                              its value
 //!   bee.ui_text(widget, text, len)                  other text (a list: other lines)
 //!   bee.ui_read(widget, buffer, size)               its text (a list: the chosen line): how long

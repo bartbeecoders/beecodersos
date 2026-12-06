@@ -19,6 +19,7 @@ pub struct Gallery {
     pub click: usize,
     pub about: usize,
     pub levels: usize,
+    pub secret: usize,
     pub reset: usize,
     pub enable: usize,
     pub dark: usize,
@@ -87,7 +88,10 @@ impl Gallery {
         let list = form.add_list(Rect::new(336, 100, 280, 150), &PARTS);
         let chosen = form.add(Rect::new(336, 260, 280, 20), "Chosen: Buttons", Kind::Label);
         let area = form.add(Rect::new(24, 176, 280, 176), AREA_TEXT, Kind::Area { cursor: 0, top: 0 });
-        pages[1].extend([hint, field, area, list, chosen]);
+        let hidden = form.add(Rect::new(336, 292, 280, 20), "A password shows as stars:", Kind::Label);
+        let secret = form.add(Rect::new(336, 318, 280, 32), "", Kind::Field { cursor: 0 });
+        form.set_secret(secret, true);
+        pages[1].extend([hint, field, area, list, chosen, hidden, secret]);
 
         // The third: every symbol with its name, seven in a row, and buttons with one.
         for (i, (symbol, name)) in symbols::ALL.iter().enumerate() {
@@ -134,7 +138,7 @@ impl Gallery {
         form.set_anchor(area, Anchor { tall: true, ..Anchor::default() });
         form.set_anchor(chosen, Anchor { bottom: true, ..Anchor::default() });
         form.set_anchor(help, Anchor { bottom: true, ..Anchor::default() });
-        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
+        let mut gallery = Gallery { form, clicks: 0, count, click, about, levels, secret, reset, enable, dark, slider, percent, progress, field, area, list, chosen, tabs, accent, pages, menus, picked, sizes, picture, jars, jars_text };
         gallery.show_comb();
         gallery.show_jars();
         gallery.show_page(0);
@@ -211,6 +215,7 @@ impl Gallery {
                 self.form.set_value(self.levels, 1);
                 self.form.set_items(self.list, PARTS.iter().map(|part| String::from(*part)).collect());
                 self.form.set_text(self.field, "");
+                self.form.set_text(self.secret, "");
                 self.form.set_text(self.area, AREA_TEXT);
                 self.form.set_text(self.picked, "Pick something from a menu");
                 self.form.set_value(self.sizes[1], 1);

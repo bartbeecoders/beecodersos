@@ -51,6 +51,9 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A field can be secret (`set_secret`): what is typed shows as stars,
+//! for a password. The program reads it as it was typed.
+//!
 //! A badge is a number or a word in a small pill in the accent color:
 //! how many there are, or "New". Without text it does not show.
 //!
@@ -380,6 +383,8 @@ pub struct Widget {
     pub picture: Option<Picture>,
     /// A few words about it, for when the pointer rests on it (`set_tip`).
     pub tip: String,
+    /// Of a field: what is typed shows as stars (`set_secret`).
+    pub secret: bool,
     /// Of a list that is a table: each column's name and its width in
     /// pixels (the last one takes the room that is left).
     pub columns: Vec<(String, usize)>,
@@ -510,7 +515,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -873,6 +878,15 @@ impl Form {
                 Kind::Area { cursor, top } => (*cursor, *top) = (0, 0),
                 _ => {}
             }
+            self.dirty = true;
+        }
+    }
+
+    /// A field for a password: every letter shows as a star. Only a field
+    /// can be: for other widgets nothing changes.
+    pub fn set_secret(&mut self, id: usize, secret: bool) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Field { .. }) && w.secret != secret) {
+            widget.secret = secret;
             self.dirty = true;
         }
     }
@@ -1983,7 +1997,7 @@ impl Form {
                 let fill = tone(t.control);
                 round_box(canvas, r, 6, fill, tone(if focused { t.accent } else if hover { t.muted } else { t.border }), t.surface);
                 let (start, fits) = Self::field_view(&r, cursor);
-                let shown: String = w.text.chars().skip(start).take(fits).collect();
+                let shown: String = w.text.chars().skip(start).take(fits).map(|c| if w.secret { '*' } else { c }).collect();
                 let room = Rect::new(r.x + FIELD_PAD, r.y, r.width.saturating_sub(2 * FIELD_PAD), r.height);
                 text_in(canvas, room, &shown, tone(t.text), fill, Align::Left, 1);
                 if focused {

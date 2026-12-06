@@ -75,6 +75,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a link, words to click", ui_link),
     ("widgets: a badge, a number in a pill", ui_badge),
     ("widgets: segments, choices side by side", ui_segments),
+    ("widgets: a secret field shows stars", ui_secret),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -3152,6 +3153,63 @@ fn ui_segments() -> TestResult {
     check_eq!(gallery.form.value(gallery.levels), 1);
     gallery.event(Event::Chosen(gallery.levels, 2));
     check_eq!((gallery.form.value(gallery.slider), gallery.form.value(gallery.progress)), (100, 100));
+    Ok(())
+}
+
+fn ui_secret() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    // What a field of 180 x 32 looks like with this text, secret or not.
+    let drawn = |text: &str, secret: bool| {
+        let mut form = Form::new(LIGHT);
+        form.set_design(200, 100);
+        let field = form.add(Rect::new(10, 10, 180, 32), text, Kind::Field { cursor: 0 });
+        form.set_secret(field, secret);
+        form.draw(&canvas);
+        (10..42).flat_map(|y| (10..190).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).collect::<Vec<u32>>()
+    };
+    // A secret looks like as many stars, whatever it is; and not like itself.
+    check!(drawn("honey", true) == drawn("*****", false));
+    check!(drawn("honey", true) == drawn("wings", true));
+    check!(drawn("honey", true) != drawn("honey", false));
+    check!(drawn("honey", true) != drawn("honeys", true));
+    check!(drawn("", true) == drawn("", false));
+    // Typing and reading are as ever: the program gets what was typed.
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let field = form.add(Rect::new(10, 10, 180, 32), "", Kind::Field { cursor: 0 });
+    form.set_secret(field, true);
+    form.take_dirty();
+    form.pointer(20, 20, true);
+    form.pointer(20, 20, false);
+    check_eq!((form.key(Key::Char('b')), form.key(Key::Char('e')), form.key(Key::Char('x')), form.key(Key::Backspace)), (Some(Event::Edited(field)), Some(Event::Edited(field)), Some(Event::Edited(field)), Some(Event::Edited(field))));
+    check_eq!(form.widget(field).map(|w| w.text.as_str()), Some("be"));
+    check_eq!(form.key(Key::Enter), Some(Event::Submitted(field)));
+    // Switching it is something to draw; saying the same again is not. Only a field can be secret.
+    form.take_dirty();
+    form.set_secret(field, true);
+    check!(!form.take_dirty());
+    form.set_secret(field, false);
+    check!(form.take_dirty() && form.widget(field).is_some_and(|w| !w.secret));
+    let label = form.add(Rect::new(10, 60, 100, 20), "words", Kind::Label);
+    form.set_secret(label, true);
+    form.set_secret(99, true);
+    check!(form.widget(label).is_some_and(|w| !w.secret));
+    // For apps: `ui_set` 7, for a field only.
+    let mut ui = AppUi::new();
+    let word = ui.add(8, [0, 0, 100, 32], "", 0, 0).ok_or("no field")?;
+    let button = ui.add(2, [0, 40, 100, 32], "b", 0, 0).ok_or("no button")?;
+    check!(ui.set(word, 7, 1) && ui.form.widget(word).is_some_and(|w| w.secret));
+    check!(ui.set(word, 7, 0) && ui.form.widget(word).is_some_and(|w| !w.secret));
+    check!(!ui.set(button, 7, 1) && !ui.set(99, 7, 1));
+    // The gallery has one.
+    let gallery = Gallery::new();
+    check!(gallery.form.widget(gallery.secret).is_some_and(|w| w.secret));
     Ok(())
 }
 
