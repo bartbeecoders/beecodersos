@@ -51,6 +51,9 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A button can warn (`set_danger`): red, for what cannot be taken back
+//! ("Delete", "Clear all"). It works like any other button.
+//!
 //! A second click on the same line of a list or table soon after the
 //! first (`DOUBLE_CLICK`) tells `Clicked` for the list, as Enter does: the
 //! line is not only chosen, it is wanted: open it.
@@ -133,6 +136,8 @@ pub struct Theme {
     pub border: u32,
     /// The empty part of a slider, a progress bar, a switch that is off.
     pub track: u32,
+    /// A button that takes something away for good (`set_danger`).
+    pub danger: u32,
 }
 
 pub const LIGHT: Theme = Theme {
@@ -146,6 +151,7 @@ pub const LIGHT: Theme = Theme {
     control_pressed: 0xCFDDEE,
     border: 0xB4BFCD,
     track: 0xD3DAE4,
+    danger: 0xC0392B,
 };
 
 pub const DARK: Theme = Theme {
@@ -159,6 +165,7 @@ pub const DARK: Theme = Theme {
     control_pressed: 0x414E6B,
     border: 0x4A5670,
     track: 0x3A445C,
+    danger: 0xF07167,
 };
 
 /// `part` (0 to 255) of `over` on `under`, for each of red, green and blue.
@@ -415,6 +422,8 @@ pub struct Widget {
     pub tip: String,
     /// Of a label or a heading: where in its place the words stand (`set_align`).
     pub align: Align,
+    /// Of a button: it warns, in red (`set_danger`).
+    pub danger: bool,
     /// Of a field: pale words in it while it is empty (`set_hint`).
     pub hint: String,
     /// Of a field: what is typed shows as stars (`set_secret`).
@@ -554,7 +563,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), align: Align::Left, hint: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), align: Align::Left, danger: false, hint: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -930,6 +939,15 @@ impl Form {
     pub fn set_align(&mut self, id: usize, align: Align) {
         if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Label | Kind::Heading) && w.align != align) {
             widget.align = align;
+            self.dirty = true;
+        }
+    }
+
+    /// A button that warns: red words in a red frame (all red, if it is
+    /// the primary one), for what cannot be taken back. Only a button can.
+    pub fn set_danger(&mut self, id: usize, danger: bool) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Button { .. }) && w.danger != danger) {
+            widget.danger = danger;
             self.dirty = true;
         }
     }
@@ -1742,12 +1760,15 @@ impl Form {
 
     /// A button: its box, and its symbol and text together in the middle.
     #[allow(clippy::too_many_arguments)]
-    fn draw_button(&self, canvas: &Canvas, r: Rect, text: &str, icon: Option<Symbol>, primary: bool, hover: bool, pressed: bool, tone: &dyn Fn(u32) -> u32, behind: u32) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_button(&self, canvas: &Canvas, r: Rect, text: &str, icon: Option<Symbol>, primary: bool, danger: bool, hover: bool, pressed: bool, tone: &dyn Fn(u32) -> u32, behind: u32) {
         let t = &self.theme;
-        let (rest, ink) = if primary { (t.accent, t.accent_text) } else { (t.control, t.text) };
-        let lit = |by: u32| if primary { mix(rest, t.accent_text, by) } else if by > 40 { t.control_pressed } else { t.control_hover };
+        // One that warns is red where another has the accent color, or its text and frame are.
+        let main = if danger { t.danger } else { t.accent };
+        let (rest, ink) = if primary { (main, t.accent_text) } else if danger { (t.control, t.danger) } else { (t.control, t.text) };
+        let lit = |by: u32| if primary { mix(rest, t.accent_text, by) } else if danger { mix(t.control, t.danger, by / 2) } else if by > 40 { t.control_pressed } else { t.control_hover };
         let fill = tone(if pressed { lit(70) } else if hover { lit(30) } else { rest });
-        round_box(canvas, r, 6, fill, tone(if primary { t.accent } else { t.border }), behind);
+        round_box(canvas, r, 6, fill, tone(if primary || danger { main } else { t.border }), behind);
         let glyphs = text.chars().count().min(r.width / GLYPH_WIDTH);
         let before = if icon.is_none() { 0 } else if glyphs > 0 { symbols::SIZE + 8 } else { symbols::SIZE };
         let start = r.x + r.width.saturating_sub(before + glyphs * GLYPH_WIDTH) / 2;
@@ -1818,7 +1839,7 @@ impl Form {
         }
         for (i, (place, name)) in buttons.iter().zip(&dialog.buttons).enumerate() {
             let (hover, pressed) = (dialog.hover == Some(i), dialog.pressed == Some(i) && dialog.hover == Some(i));
-            self.draw_button(canvas, *place, name, None, i == dialog.focus, hover, pressed, &|color| color, t.surface);
+            self.draw_button(canvas, *place, name, None, i == dialog.focus, false, hover, pressed, &|color| color, t.surface);
         }
     }
 
@@ -1939,7 +1960,7 @@ impl Form {
                 let line = if r.height > r.width { Rect::new(r.x + r.width / 2, r.y, 1, r.height) } else { Rect::new(r.x, r.y + r.height / 2, r.width, 1) };
                 canvas.fill_rect(line, tone(t.border));
             }
-            Kind::Button { primary } => self.draw_button(canvas, r, &w.text, w.icon, primary, hover, pressed, &tone, t.surface),
+            Kind::Button { primary } => self.draw_button(canvas, r, &w.text, w.icon, primary, w.danger, hover, pressed, &tone, t.surface),
             Kind::Select { chosen } => {
                 let open = self.open == Some(id);
                 let fill = tone(if open { t.control_pressed } else if hover { t.control_hover } else { t.control });

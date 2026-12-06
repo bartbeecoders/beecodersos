@@ -81,6 +81,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a label at the left, in the middle or at the right", ui_align),
     ("widgets: a paragraph goes on in the next row", ui_paragraph),
     ("widgets: a double click on a line of a list", ui_double_click),
+    ("widgets: a button that warns is red", ui_danger),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2098,7 +2099,7 @@ fn ui_for_apps() -> TestResult {
     check!(ui.set(slider, 0, 40) && ui.set(list, 0, 2));
     check_eq!((ui.form.value(slider), ui.text(list)), (40, String::from("three")));
     check!(ui.set(button, 3, 3) && ui.set(button, 3, 0) && !ui.set(button, 3, 99));
-    check!(!ui.set(99, 0, 1) && !ui.set(button, 9, 1) && !ui.set_text(99, "x"));
+    check!(!ui.set(99, 0, 1) && !ui.set(button, 10, 1) && !ui.set_text(99, "x"));
     check!(ui.set(button, 2, 0));
     check_eq!(ui.form.widget(button).map(|w| w.visible), Some(false));
     check!(ui.set(0, 4, 1));
@@ -3498,6 +3499,69 @@ fn ui_double_click() -> TestResult {
     gallery.form.set_value(gallery.list, 2);
     gallery.event(Event::Clicked(gallery.list));
     check_eq!(gallery.form.noticed(), Some("Opened: Switches"));
+    Ok(())
+}
+
+fn ui_danger() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, DARK, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let count = |color: u32| (0..100).flat_map(|y| (0..200).map(move |x| (x, y))).filter(|(x, y)| canvas.pixel(*x, *y) == color).count();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    let plain = form.add(Rect::new(10, 10, 80, 32), "Delete", Kind::Button { primary: false });
+    let main = form.add(Rect::new(10, 55, 80, 32), "Delete", Kind::Button { primary: true });
+    form.draw(&canvas);
+    check_eq!((count(LIGHT.danger), canvas.pixel(50, 10), canvas.pixel(50, 60)), (0, LIGHT.border, LIGHT.accent));
+    // One that warns: its frame and its words are red, its inside as it was.
+    form.take_dirty();
+    form.set_danger(plain, true);
+    check!(form.take_dirty());
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(50, 10), canvas.pixel(50, 41), canvas.pixel(14, 26), canvas.pixel(50, 60)), (LIGHT.danger, LIGHT.danger, LIGHT.control, LIGHT.accent));
+    check!((18..34).any(|y| (20..80).any(|x| canvas.pixel(x, y) == LIGHT.danger)));
+    check!(!(18..34).any(|y| (20..80).any(|x| canvas.pixel(x, y) == LIGHT.text)));
+    // The primary one: red all over, its words as on any primary button.
+    form.set_danger(main, true);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(50, 60), canvas.pixel(14, 71), count(LIGHT.accent)), (LIGHT.danger, LIGHT.danger, 0));
+    check!((63..79).any(|y| (20..80).any(|x| canvas.pixel(x, y) == LIGHT.accent_text)));
+    // With the pointer on it a little red inside; it is clicked like any button.
+    form.pointer(50, 26, false);
+    form.draw(&canvas);
+    let lit = canvas.pixel(14, 26);
+    check!(lit != LIGHT.control && lit != LIGHT.control_hover && lit != LIGHT.danger);
+    form.pointer(50, 26, true);
+    check_eq!(form.pointer(50, 26, false), Some(Event::Clicked(plain)));
+    // In the dark theme its own red. Switched off: paler. Back to plain again.
+    form.pointer(150, 50, false);
+    form.set_theme(DARK);
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(50, 10), DARK.danger);
+    form.set_theme(LIGHT);
+    form.set_enabled(plain, false);
+    form.draw(&canvas);
+    check!(canvas.pixel(50, 10) != LIGHT.danger && canvas.pixel(50, 10) != LIGHT.border);
+    form.set_enabled(plain, true);
+    form.set_danger(plain, false);
+    form.set_danger(main, false);
+    form.draw(&canvas);
+    check_eq!((count(LIGHT.danger), canvas.pixel(50, 10)), (0, LIGHT.border));
+    // Only a button can warn.
+    let label = form.add(Rect::new(100, 10, 80, 20), "words", Kind::Label);
+    form.set_danger(label, true);
+    form.set_danger(99, true);
+    check!(form.widget(label).is_some_and(|w| !w.danger));
+    // For apps: `ui_set` 9, for buttons only.
+    let mut ui = AppUi::new();
+    let delete = ui.add(2, [0, 0, 100, 32], "Delete", 0, 0).ok_or("no button")?;
+    let words = ui.add(0, [0, 40, 100, 20], "w", 0, 0).ok_or("no label")?;
+    check!(ui.set(delete, 9, 1) && ui.form.widget(delete).is_some_and(|w| w.danger));
+    check!(ui.set(delete, 9, 0) && ui.form.widget(delete).is_some_and(|w| !w.danger));
+    check!(!ui.set(words, 9, 1) && !ui.set(99, 9, 1));
     Ok(())
 }
 

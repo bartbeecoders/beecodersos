@@ -482,6 +482,12 @@ pub mod ui {
         unsafe { sys::ui_set(table.0, 6, mark) };
     }
 
+    /// A button that warns, in red: for what cannot be taken back
+    /// ("Delete", "Clear all"). It works like any other button.
+    pub fn danger(button: Id, danger: bool) {
+        unsafe { sys::ui_set(button.0, 9, danger as u32) };
+    }
+
     /// Where the words of a label or a heading stand in its place.
     pub const LEFT: u32 = 0;
     pub const MIDDLE: u32 = 1;

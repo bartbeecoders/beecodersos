@@ -91,6 +91,8 @@ $ sleep 1
 # Under the buttons a paragraph in two rows (from 62 on, at 378 and 396):
 # the first goes nearly to the right edge, the second ends at 401.
 @screenshot 1920x1080 pixels 62,384=1b2430 620,384=1b2430 62,404=1b2430 401,404=1b2430 420,404=f4f6fa
+# The button "Delete" (170..282, 330..362) warns, in red; "Search" beside it does not.
+@screenshot 1920x1080 pixels 226,330=c0392b 350,330=b4bfcd
 $ threads
 ~ widgets +(waiting|ready|running)
 @keys esc

@@ -107,6 +107,8 @@ impl Gallery {
         for (x, width, name, symbol, primary) in [(24, 96, "Add", Symbol::Plus, true), (132, 112, "Delete", Symbol::Trash, false), (256, 112, "Search", Symbol::Search, false), (380, 40, "", Symbol::Star, false)] {
             let button = form.add(Rect::new(x, 268, width, 32), name, Kind::Button { primary });
             form.set_icon(button, Some(symbol));
+            // What takes something away warns: red.
+            form.set_danger(button, name == "Delete");
             pages[2].push(button);
         }
         // Under them a paragraph: words that go on in the next row by themselves.

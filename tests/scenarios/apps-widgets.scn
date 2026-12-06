@@ -29,6 +29,8 @@ $ sleep 1
 @screenshot 1920x1080 pixels 300,177=3a6ea5
 # The badge says how many: a pill in the accent color, 24 wide for one digit.
 @screenshot 1920x1080 pixels 157,90=3a6ea5 174,90=3a6ea5 182,90=f4f6fa
+# "Clear all" (190..322, 398..430) warns: its frame is red, "Done" beside it is not.
+@screenshot 1920x1080 pixels 256,398=c0392b 256,429=c0392b 120,398=b4bfcd 200,414=ffffff
 # It is kept in the app's own file.
 $ cat /apps/data/tasks/tasks.txt
 buy honey

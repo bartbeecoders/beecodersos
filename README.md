@@ -2045,7 +2045,10 @@ desktop.
   the same line of a list or table within 400 ms (a double click) tells
   `Clicked` for the list, as Enter does: the line is wanted, not only
   chosen (the gallery says "Opened: ..." in a notice, `planets` a word
-  about the planet). A badge (`Kind::Badge`) is a number or a
+  about the planet). A button can warn (`Form::set_danger`; for apps
+  `ui_set` 9, `ui::danger`): red words in a red frame, or red all over
+  if it is the primary one, for what cannot be taken back ("Clear all"
+  in `tasks`, "Delete" in the gallery; `Theme::danger` is the color). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

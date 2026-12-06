@@ -67,6 +67,7 @@ pub extern "C" fn main() {
     ui::set_icon(window.add, Some(Symbol::Plus));
     ui::set_icon(window.done, Some(Symbol::Check));
     ui::set_icon(window.clear, Some(Symbol::Trash));
+    ui::danger(window.clear, true);
     ui::hint(window.field, "What is there to do?");
     ui::tip(window.add, "Put it on the list (or press Enter)");
     ui::tip(window.done, "Take the chosen task off the list");
