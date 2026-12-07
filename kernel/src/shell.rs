@@ -1858,6 +1858,11 @@ impl Shell {
                 Err(why) => error(&format!("widgets: {why}")),
             },
             ("widgets", _) => error("usage: widgets"),
+            ("settings", []) => match crate::desk::open_settings() {
+                Ok(_) => println!("the control panel in a new window: Esc leaves"),
+                Err(why) => error(&format!("settings: {why}")),
+            },
+            ("settings", _) => error("usage: settings"),
             ("terminal", []) => match crate::desk::open_terminal() {
                 Ok(_) => println!("a new terminal window ({} open): Alt+Tab or a click changes window, 'exit' or its close box ends it", crate::desk::count()),
                 Err(why) => error(&format!("terminal: {why}")),
@@ -3788,6 +3793,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("camera record FILE.avi SECS", "film with the USB camera into a Motion JPEG video (play it with 'play')"),
     ("threads", "what runs side by side inside the kernel"),
     ("monitor", "system monitor in a window: work per processor, memory, network, threads"),
+    ("settings", "the control panel in a window: this machine, its memory, light or dark and the accent color; made of the widgets"),
     ("widgets", "the widget gallery in a window: buttons, check boxes, switches, sliders, text fields, lists, tabs, menus, dialogs, symbols (ui.rs), for the mouse"),
     ("view FILE|FOLDER", "show a picture (JPEG, PNG, GIF, BMP or PPM) in a window; animated GIFs play; the arrow keys go through the folder's pictures"),
     ("sound [volume N]", "the sound card, its outputs and volume (0-100)"),

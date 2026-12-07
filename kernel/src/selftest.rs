@@ -58,6 +58,8 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("launcher: finding programs by name", launcher_search),
     ("widgets: clicks, drags and keys become events, and what is drawn", ui_widgets),
     ("widgets: the gallery does what its widgets say", ui_gallery),
+    ("widgets: a sidebar, the places of a program at the left", ui_sidebar),
+    ("widgets: the control panel shows its places and the machine's numbers", ui_settings),
     ("widgets: typing in a text field, choosing and scrolling in a list", ui_field_list),
     ("widgets: tabs, hidden widgets, symbols and buttons with one", ui_tabs_symbols),
     ("widgets: a select's menu and a question lie over the rest", ui_popups),
@@ -2101,7 +2103,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(36, at, "", 0, 0), None);
+    check_eq!(ui.add(37, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -6807,5 +6809,123 @@ fn swap_pager() -> TestResult {
     check_eq!(swap::off(), Ok(()));
     check_eq!(swap::off(), Err("swap is off"));
     check!(swap::status().is_none() && Memory::new(4096, 0).is_err());
+    Ok(())
+}
+
+fn ui_sidebar() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{mix, side_color, Event, Form, Kind, DARK, LIGHT};
+    let names = |lines: &[&str]| lines.iter().map(|line| String::from(*line)).collect::<Vec<_>>();
+    let mut form = Form::new(LIGHT);
+    form.set_design(300, 200);
+    // Rows of 34 pixels, 4 between two, 12 from the edges: 12..46, 50..84, 88..122.
+    let side = form.add(Rect::new(0, 0, 160, 200), "", Kind::Sidebar { chosen: 0 });
+    form.set_items(side, names(&["Home", "Files", "About"]));
+    let surface = Surface::new(300, 200, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    // A surface of its own; the first row is open: a patch with some of the
+    // accent color and a bar of it. Beside the sidebar: the window.
+    let back = side_color(&LIGHT);
+    check!(back != LIGHT.surface);
+    check_eq!((canvas.pixel(4, 4), canvas.pixel(4, 190), canvas.pixel(100, 60), canvas.pixel(200, 20)), (back, back, back, LIGHT.surface));
+    check_eq!((canvas.pixel(100, 20), canvas.pixel(18, 28)), (mix(back, LIGHT.accent, 36), LIGHT.accent));
+    // The pointer on another row: a shade darker, nothing chosen yet.
+    check_eq!(form.pointer(80, 60, false), None);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 60), form.value(side)), (mix(back, LIGHT.text, 16), 0));
+    // A click opens it; once more says nothing. With the keys there the patch is stronger.
+    check_eq!(form.pointer(80, 60, true), Some(Event::Chosen(side, 1)));
+    check_eq!((form.pointer(80, 60, false), form.pointer(80, 60, true), form.pointer(80, 60, false)), (None, None, None));
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(100, 20), canvas.pixel(100, 60), canvas.pixel(18, 66), form.focus()), (back, mix(back, LIGHT.accent, 56), LIGHT.accent, Some(side)));
+    // Between two rows, beside them and under the last: nothing.
+    for (x, y) in [(80, 48), (80, 86), (4, 60), (158, 60), (80, 130), (80, 5)] {
+        check_eq!((x, y, form.pointer(x, y, true), form.pointer(x, y, false)), (x, y, None, None));
+    }
+    // Up and Down, Home and End, and no further than the ends.
+    check_eq!((form.key(Key::Down), form.key(Key::Down), form.key(Key::Up)), (Some(Event::Chosen(side, 2)), None, Some(Event::Chosen(side, 1))));
+    check_eq!((form.key(Key::Home), form.key(Key::Up), form.key(Key::End)), (Some(Event::Chosen(side, 0)), None, Some(Event::Chosen(side, 2))));
+    // Set by the program: no event, and too large is the last. Other places: the first again.
+    form.set_value(side, 1);
+    check_eq!(form.value(side), 1);
+    form.set_value(side, 9);
+    check_eq!(form.value(side), 2);
+    form.set_items(side, names(&["A", "B"]));
+    check_eq!(form.value(side), 0);
+    // In the dark theme the same, in its colors.
+    form.set_theme(DARK);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(4, 190), canvas.pixel(100, 20)), (side_color(&DARK), mix(side_color(&DARK), DARK.accent, 56)));
+    // Switched off: no choosing. A row that does not fit whole is not there;
+    // none at all, or no room: no trouble.
+    form.set_enabled(side, false);
+    check_eq!((form.pointer(80, 60, true), form.pointer(80, 60, false), form.value(side)), (None, None, 0));
+    let low = form.add(Rect::new(170, 0, 120, 60), "", Kind::Sidebar { chosen: 0 });
+    form.set_items(low, names(&["One", "Two", "Three"]));
+    check_eq!((form.pointer(230, 55, true), form.pointer(230, 55, false), form.pointer(230, 30, true)), (None, None, None));
+    form.pointer(230, 30, false);
+    let empty = form.add(Rect::new(170, 70, 120, 60), "", Kind::Sidebar { chosen: 0 });
+    let tiny = form.add(Rect::new(170, 140, 20, 10), "", Kind::Sidebar { chosen: 0 });
+    form.set_items(tiny, names(&["a", "b"]));
+    form.set_value(empty, 3);
+    check_eq!((form.pointer(230, 90, true), form.pointer(230, 90, false), form.pointer(175, 145, true), form.pointer(175, 145, false)), (None, None, None, None));
+    form.draw(&canvas);
+    // For apps: kind 36, its text a line for each place, `a` the open one.
+    let mut ui = AppUi::new();
+    let places = ui.add(36, [0, 0, 160, 200], "Home\nFiles\nAbout\n", 1, 0).ok_or("no sidebar")?;
+    check_eq!((ui.form.widget(places).map(|w| w.kind), ui.text(places).as_str()), (Some(Kind::Sidebar { chosen: 1 }), "Files"));
+    check!(ui.set_text(places, "X\nY\n"));
+    check_eq!(ui.text(places).as_str(), "X");
+    Ok(())
+}
+
+fn ui_settings() -> TestResult {
+    use crate::settings::{share_text, Facts, Settings, ACCENTS, PLACES};
+    use crate::ui::{Event, Theme, DARK, LIGHT};
+    check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None };
+    let mut s = Settings::new(&facts);
+    let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
+    let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
+    // The first place is open: the machine's numbers.
+    check_eq!((s.form.value(s.sidebar), text(&s, s.title).as_str()), (0, "System"));
+    check_eq!((text(&s, s.processor).as_str(), text(&s, s.in_use).as_str(), text(&s, s.up).as_str()), ("Bee 9000", "2 of 4 processors", "1m 05s"));
+    check!(shown(&s, s.processor) && shown(&s, s.refresh) && !shown(&s, s.heap_meter) && !shown(&s, s.dark) && !shown(&s, s.site));
+    // A click on a place in the sidebar opens its page (rows of 38 from 12 down).
+    let open = |s: &mut Settings, place: usize| {
+        let event = s.form.pointer(90, 12 + 38 * place + 17, true);
+        s.form.pointer(90, 12 + 38 * place + 17, false);
+        event.map(|event| s.event(event))
+    };
+    // Memory: a quarter in use; no swap: "Off", and no meter for it.
+    check_eq!(open(&mut s, 1), Some(true));
+    check_eq!((text(&s, s.title).as_str(), s.form.value(s.heap_meter), text(&s, s.heap_text).as_str(), text(&s, s.swap_text).as_str()), ("Memory", 25, "32 MiB of 128 MiB", "Off"));
+    check!(shown(&s, s.heap_meter) && !shown(&s, s.swap_meter) && !shown(&s, s.processor));
+    // With swap on: its meter, and what it is on.
+    s.show_facts(&Facts { swap: Some((1 << 30, 8 << 30, String::from("sata0"))), ..facts.clone() });
+    check_eq!((shown(&s, s.swap_meter), s.form.value(s.swap_meter), text(&s, s.swap_text).as_str()), (true, 12, "1024 MiB of 8192 MiB on sata0"));
+    // The meter stays with its page.
+    check_eq!((open(&mut s, 0), shown(&s, s.swap_meter)), (Some(true), false));
+    // Appearance: dark, and another accent color, for this window.
+    check_eq!((open(&mut s, 2), text(&s, s.title).as_str(), shown(&s, s.dark)), (Some(true), "Appearance", true));
+    let dark = s.dark;
+    s.form.set_value(dark, 1);
+    check!(!s.event(Event::Toggled(dark, true)));
+    check_eq!(s.form.theme(), DARK);
+    let accent = s.accent;
+    s.form.set_value(accent, 2);
+    s.event(Event::Chosen(accent, 2));
+    check_eq!(s.form.theme(), Theme { accent: ACCENTS[2].1, ..DARK });
+    s.form.set_value(dark, 0);
+    s.event(Event::Toggled(dark, false));
+    check_eq!(s.form.theme(), Theme { accent: ACCENTS[2].0, ..LIGHT });
+    // About, by the keys: the sidebar has them after the click.
+    check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
+    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[3]), ("About", true, "About"));
+    // Refresh asks for the numbers again.
+    check!(s.event(Event::Clicked(s.refresh)));
     Ok(())
 }

@@ -33,6 +33,7 @@ mod ui;
 mod appui;
 mod symbols;
 mod gallery;
+mod settings;
 mod clock;
 mod image;
 mod view;
