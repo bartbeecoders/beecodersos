@@ -51,6 +51,18 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A note (`Kind::Note`) is words in a box of their own, with a bar of
+//! color at its left: something to know before going on. `set_ink` makes
+//! it red, for what went wrong, or pale.
+//!
+//! Keys (`Kind::Keys`) show which keys to press, each as a small cap:
+//! "Ctrl+S" is two caps with a plus between them, "Tab Esc" two caps
+//! side by side.
+//!
+//! A meter (`Kind::Meter`) tells how full something is, a disk or a
+//! battery: a bar like a progress bar, but one that warns when three
+//! quarters are full and turns red at nine tenths.
+//!
 //! An avatar (`Kind::Avatar`) stands for somebody: a disc with the first
 //! letters of their name, in a color that goes with the name.
 //!
@@ -219,6 +231,28 @@ pub fn corner_cover(radius: usize, x: usize, y: usize) -> u32 {
     }
     inside
 }
+
+/// How much of its color the box of a note has (of 256).
+pub const NOTE_TINT: u32 = 36;
+
+/// The keys a text names, and for each whether it is pressed together with
+/// the one before it: a plus joins keys ("Ctrl+S"), a space parts them
+/// ("Tab Esc"). A plus alone is the key with the plus.
+pub fn key_names(text: &str) -> Vec<(&str, bool)> {
+    let mut keys = Vec::new();
+    for group in text.split_whitespace() {
+        let before = keys.len();
+        keys.extend(group.split('+').filter(|name| !name.is_empty()).enumerate().map(|(place, name)| (name, place > 0)));
+        if keys.len() == before {
+            keys.push(("+", false));
+        }
+    }
+    keys
+}
+
+/// The color of a meter that is three quarters full: it warns (at nine
+/// tenths it has the theme's `danger`).
+pub const METER_WARN: u32 = 0xD48A00;
 
 /// The colors of avatars: each dark enough for white letters, in the
 /// light theme and the dark one.
@@ -414,6 +448,13 @@ pub enum Kind {
     /// The widget's `text` in as many rows as it needs and its place has:
     /// a row ends after the last word that fits, and at a new line.
     Paragraph,
+    /// The widget's text in a box with a bar of color at its left, in rows
+    /// like a paragraph. Nothing to click.
+    Note,
+    /// The keys named in the widget's text, each as a cap. Nothing to click.
+    Keys,
+    /// How full something is: a bar that warns as it fills. Nothing to click.
+    Meter { value: u32, max: u32 },
     /// A disc with the first letters of the widget's text, a name.
     /// Nothing to click.
     Avatar,
@@ -523,7 +564,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend | Kind::Avatar)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend | Kind::Avatar | Kind::Meter { .. } | Kind::Keys | Kind::Note)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -958,7 +999,7 @@ impl Form {
     /// A slider's or progress bar's value; 1 for a box or switch that is on.
     pub fn value(&self, id: usize) -> u32 {
         match self.widgets.get(id).map(|w| w.kind) {
-            Some(Kind::Slider { value, .. } | Kind::Progress { value, .. } | Kind::Stepper { value, .. } | Kind::Rating { value, .. }) => value,
+            Some(Kind::Slider { value, .. } | Kind::Progress { value, .. } | Kind::Meter { value, .. } | Kind::Stepper { value, .. } | Kind::Rating { value, .. }) => value,
             Some(Kind::Checkbox { on } | Kind::Switch { on } | Kind::Toggle { on } | Kind::Radio { on, .. }) => on as u32,
             Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Swatches { chosen } | Kind::Segments { chosen }) => chosen as u32,
             _ => 0,
@@ -991,7 +1032,7 @@ impl Form {
         let Some(widget) = self.widgets.get_mut(id) else { return };
         let before = widget.kind;
         match &mut widget.kind {
-            Kind::Slider { value, max } | Kind::Progress { value, max } | Kind::Stepper { value, max } | Kind::Rating { value, max } => *value = new.min(*max),
+            Kind::Slider { value, max } | Kind::Progress { value, max } | Kind::Meter { value, max } | Kind::Stepper { value, max } | Kind::Rating { value, max } => *value = new.min(*max),
             Kind::Checkbox { on } | Kind::Switch { on } | Kind::Toggle { on } => *on = new != 0,
             _ => {}
         }
@@ -1024,7 +1065,7 @@ impl Form {
     /// text (without this), paler, the accent color, or red. Other widgets
     /// color their own words: for them nothing changes.
     pub fn set_ink(&mut self, id: usize, ink: Ink) {
-        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Label | Kind::Heading | Kind::Paragraph) && w.ink != ink) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Label | Kind::Heading | Kind::Paragraph | Kind::Note) && w.ink != ink) {
             widget.ink = ink;
             self.dirty = true;
         }
@@ -2058,6 +2099,29 @@ impl Form {
                     before = y;
                 }
             }
+            Kind::Note => {
+                if r.width < 24 || r.height < 16 {
+                    return;
+                }
+                // Plain is the accent color: a note is there to be seen.
+                let color = tone(match w.ink {
+                    Ink::Text | Ink::Accent => t.accent,
+                    Ink::Muted => t.muted,
+                    Ink::Danger => t.danger,
+                });
+                let fill = mix(t.surface, color, NOTE_TINT);
+                round_rect(canvas, r, 6, fill, t.surface);
+                canvas.fill_rect(Rect::new(r.x + 1, r.y + 6, 3, r.height - 12), color);
+                let chars: Vec<char> = w.text.chars().collect();
+                let inside = Rect::new(r.x + 14, r.y + 8, r.width - 24, r.height - 14);
+                let (columns, shown) = (inside.width / GLYPH_WIDTH, inside.height / AREA_ROW);
+                if columns > 0 && !chars.is_empty() {
+                    for (line, (start, count)) in Self::area_rows(&chars, columns).iter().enumerate().take(shown) {
+                        let row: String = chars[*start..start + count].iter().filter(|c| **c != '\n').collect();
+                        text_in(canvas, Rect::new(inside.x, inside.y + line * AREA_ROW, inside.width, AREA_ROW), &row, tone(t.text), fill, Align::Left, 1);
+                    }
+                }
+            }
             Kind::Paragraph => {
                 let chars: Vec<char> = w.text.chars().collect();
                 let (columns, shown) = (r.width / GLYPH_WIDTH, r.height / AREA_ROW);
@@ -2309,6 +2373,44 @@ impl Form {
                 let filled = (r.width as u64 * value.min(max) as u64 / max.max(1) as u64) as usize;
                 if filled > 0 {
                     round_rect(canvas, Rect::new(bar.x, bar.y, filled.max(8).min(r.width), 8), 4, tone(t.accent), tone(t.track));
+                }
+            }
+            Kind::Keys => {
+                let high = r.height.min(GLYPH_HEIGHT + 8);
+                if high < GLYPH_HEIGHT + 2 {
+                    return;
+                }
+                let (mut x, end, top) = (r.x, r.x + r.width, middle(high));
+                for (place, (name, joined)) in key_names(&w.text).into_iter().enumerate() {
+                    // A plus before a key pressed with the last one, a little room before any other.
+                    let (gap, wide) = (if place == 0 { 0 } else if joined { 2 * GLYPH_WIDTH } else { GLYPH_WIDTH }, name.chars().count() * GLYPH_WIDTH + 12);
+                    if x + gap + wide > end {
+                        break;
+                    }
+                    if joined {
+                        text_in(canvas, Rect::new(x, top, gap, high), "+", tone(t.muted), t.surface, Align::Center, 1);
+                    }
+                    // The cap: a box with a thicker edge under it.
+                    let cap = Rect::new(x + gap, top, wide, high);
+                    round_box(canvas, cap, 4, tone(t.control), tone(t.border), t.surface);
+                    canvas.fill_rect(Rect::new(cap.x + 3, cap.y + high - 2, wide - 6, 1), tone(t.border));
+                    text_in(canvas, Rect::new(cap.x, cap.y, wide, high - 1), name, tone(t.text), tone(t.control), Align::Center, 1);
+                    x += gap + wide;
+                }
+            }
+            Kind::Meter { value, max } => {
+                if r.width < 10 || r.height < 4 {
+                    return;
+                }
+                let high = r.height.min(10);
+                let bar = Rect::new(r.x, middle(high), r.width, high);
+                round_rect(canvas, bar, high / 2, tone(t.track), t.surface);
+                let (value, max) = (value.min(max) as u64, max.max(1) as u64);
+                let filled = (r.width as u64 * value / max) as usize;
+                // Three quarters full: it warns. Nine tenths: red.
+                let color = if value * 10 >= max * 9 { t.danger } else if value * 4 >= max * 3 { METER_WARN } else { t.accent };
+                if filled > 0 {
+                    round_rect(canvas, Rect::new(bar.x, bar.y, filled.max(high).min(r.width), high), high / 2, tone(color), tone(t.track));
                 }
             }
             Kind::Field { cursor } => {

@@ -88,6 +88,9 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: a trend, numbers as a line", ui_trend),
     ("widgets: crumbs, the way back", ui_crumbs),
     ("widgets: an avatar, a disc with letters", ui_avatar),
+    ("widgets: a meter, how full", ui_meter),
+    ("widgets: keys, each a cap", ui_keys),
+    ("widgets: a note, words in a box", ui_note),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2096,7 +2099,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(33, at, "", 0, 0), None);
+    check_eq!(ui.add(36, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -3994,6 +3997,194 @@ fn ui_avatar() -> TestResult {
     // The gallery has three.
     let gallery = Gallery::new();
     check_eq!((0..200).filter_map(|id| gallery.form.widget(id)).filter(|w| w.kind == Kind::Avatar).count(), 3);
+    Ok(())
+}
+
+fn ui_meter() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Event, Form, Kind, LIGHT, METER_WARN};
+    let surface = Surface::new(220, 60, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(220, 60);
+    // 200 wide at 10, 10 and 20 high: the bar is 10 high in the middle, at 15..25.
+    let meter = form.add(Rect::new(10, 10, 200, 20), "", Kind::Meter { value: 50, max: 100 });
+    let look = |form: &mut Form, value: u32| {
+        form.set_value(meter, value);
+        canvas.fill_rect(Rect::new(0, 0, 220, 60), LIGHT.surface);
+        form.draw(&canvas);
+        (canvas.pixel(14, 20), canvas.pixel(205, 20))
+    };
+    // Half full: the accent color at the left, the track at the right; the filled part ends at the half.
+    check_eq!(look(&mut form, 50), (LIGHT.accent, LIGHT.track));
+    check_eq!((canvas.pixel(100, 20), canvas.pixel(118, 20), canvas.pixel(100, 12), canvas.pixel(100, 27)), (LIGHT.accent, LIGHT.track, LIGHT.surface, LIGHT.surface));
+    // Three quarters and more: it warns. Nine tenths and more: red. Full: red to the end.
+    check_eq!((look(&mut form, 74).0, look(&mut form, 75).0, look(&mut form, 89).0), (LIGHT.accent, METER_WARN, METER_WARN));
+    check_eq!((look(&mut form, 90).0, look(&mut form, 100)), (LIGHT.danger, (LIGHT.danger, LIGHT.danger)));
+    // Empty: only the track. More than the most is the most.
+    check_eq!(look(&mut form, 0), (LIGHT.track, LIGHT.track));
+    check_eq!((look(&mut form, 500), form.value(meter)), ((LIGHT.danger, LIGHT.danger), 100));
+    // The same again: nothing to draw. Nothing to click, Tab passes it by.
+    form.take_dirty();
+    form.set_value(meter, 100);
+    check!(!form.take_dirty());
+    let pressed = form.pointer(100, 20, true);
+    check_eq!((pressed, form.pointer(100, 20, false), form.focus()), (None, None, None));
+    // Large numbers, a most of nothing, no room: no trouble.
+    let large = form.add(Rect::new(10, 40, 100, 12), "", Kind::Meter { value: u32::MAX - 1, max: u32::MAX });
+    form.add(Rect::new(120, 40, 50, 12), "", Kind::Meter { value: 0, max: 0 });
+    form.add(Rect::new(180, 40, 3, 2), "", Kind::Meter { value: 1, max: 2 });
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(14, 46), form.value(large)), (LIGHT.danger, u32::MAX - 1));
+    // For apps: kind 33, a of b; `ui_set` 0 gives it another value.
+    let mut ui = AppUi::new();
+    let disk = ui.add(33, [0, 0, 100, 16], "", 80, 100).ok_or("no meter")?;
+    check_eq!(ui.form.widget(disk).map(|w| w.kind), Some(Kind::Meter { value: 80, max: 100 }));
+    check!(ui.set(disk, 0, 95) && ui.form.value(disk) == 95);
+    // The gallery's tells how full the shelf of twelve jars is: 3 at first, with the stepper.
+    let mut gallery = Gallery::new();
+    check_eq!(gallery.form.widget(gallery.shelf).map(|w| w.kind), Some(Kind::Meter { value: 3, max: 12 }));
+    gallery.form.set_value(gallery.jars, 11);
+    gallery.event(Event::Changed(gallery.jars, 11));
+    check_eq!(gallery.form.value(gallery.shelf), 11);
+    gallery.event(Event::Answered(1));
+    check_eq!(gallery.form.value(gallery.shelf), 3);
+    Ok(())
+}
+
+fn ui_keys() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::font::GLYPH_WIDTH;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{key_names, Form, Kind, LIGHT};
+    // The keys of a text: a plus joins keys pressed together, a space parts keys pressed one by one.
+    let names = |text: &str| key_names(text).iter().map(|(name, joined)| format!("{}{name}", if *joined { "+" } else { " " })).collect::<String>();
+    check_eq!((names("Ctrl+S").as_str(), names("Tab Space Esc").as_str(), names("Ctrl+Alt+Del  F1").as_str()), (" Ctrl+S", " Tab Space Esc", " Ctrl+Alt+Del F1"));
+    // Nothing: no keys. A plus alone is the key with the plus; pluses with nothing between them are passed by.
+    check_eq!((names("").as_str(), names("  ").as_str(), names("+").as_str(), names("Ctrl++").as_str(), names("+A++B+").as_str()), ("", "", " +", " Ctrl", " A+B"));
+    let surface = Surface::new(240, 60, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(240, 60);
+    let keys = form.add(Rect::new(10, 10, 220, 30), "Ctrl+S Esc", Kind::Keys);
+    form.draw(&canvas);
+    // Each key is a cap: 12 pixels wider than its letters, 24 high in the middle (13..37), with a line around it.
+    let g = GLYPH_WIDTH;
+    let (ctrl, plus, s, esc) = (10, 10 + 4 * g + 12, 10 + 4 * g + 12 + 16, 10 + 4 * g + 12 + 16 + g + 12 + 8);
+    check_eq!((canvas.pixel(ctrl + 20, 13), canvas.pixel(ctrl + 3, 20), canvas.pixel(ctrl, 25)), (LIGHT.border, LIGHT.control, LIGHT.border));
+    check_eq!((canvas.pixel(s + 3, 20), canvas.pixel(s + g + 11, 25), canvas.pixel(esc + 3, 20)), (LIGHT.control, LIGHT.border, LIGHT.control));
+    // Round corners; under the cap a thicker edge, so it looks like a key.
+    check_eq!((canvas.pixel(ctrl, 13), canvas.pixel(ctrl + 20, 36), canvas.pixel(ctrl + 20, 35), canvas.pixel(ctrl + 20, 34)), (LIGHT.surface, LIGHT.border, LIGHT.border, LIGHT.control));
+    // Between two keys pressed together a plus, pale; between two pressed one by one only room.
+    let inks = |from: usize, wide: usize| {
+        let mut found: Vec<u32> = (13..37).flat_map(|y| (from..from + wide).map(move |x| (x, y))).map(|(x, y)| canvas.pixel(x, y)).filter(|color| *color != LIGHT.surface).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    };
+    check_eq!((inks(plus, 16), inks(s + g + 12, 8), inks(esc + 3 * g + 12, 60)), (vec![LIGHT.muted], vec![], vec![]));
+    // The letters on a cap are plain text.
+    check!(inks(ctrl + 6, 4 * g).contains(&LIGHT.text));
+    // Nothing to click, Tab passes it by; other keys with `set_text`.
+    let pressed = form.pointer(20, 25, true);
+    check_eq!((pressed, form.pointer(20, 25, false), form.focus()), (None, None, None));
+    form.take_dirty();
+    form.set_text(keys, "F1");
+    check!(form.take_dirty());
+    canvas.fill_rect(Rect::new(0, 0, 240, 60), LIGHT.surface);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(13, 20), inks(10 + 2 * g + 12, 100)), (LIGHT.control, vec![]));
+    // More keys than fit: the ones that do, whole. No keys, no room: no trouble.
+    let narrow = form.add(Rect::new(10, 30, 60, 26), "Ctrl+Alt+Del", Kind::Keys);
+    form.set_text(keys, "");
+    form.add(Rect::new(100, 44, 4, 3), "Esc", Kind::Keys);
+    canvas.fill_rect(Rect::new(0, 0, 240, 60), LIGHT.surface);
+    form.draw(&canvas);
+    check!((30..56).all(|y| (55..240).all(|x| canvas.pixel(x, y) == LIGHT.surface)) && canvas.pixel(13, 40) == LIGHT.control);
+    // Not high enough for letters: nothing.
+    form.add(Rect::new(120, 2, 100, 8), "Esc", Kind::Keys);
+    form.draw(&canvas);
+    check!((0..12).all(|y| (120..220).all(|x| canvas.pixel(x, y) == LIGHT.surface)));
+    let _ = narrow;
+    // For apps: kind 34, its text the keys.
+    let mut ui = AppUi::new();
+    let save = ui.add(34, [0, 0, 100, 24], "Ctrl+S", 0, 0).ok_or("no keys")?;
+    check_eq!((ui.form.widget(save).map(|w| w.kind), ui.text(save).as_str()), (Some(Kind::Keys), "Ctrl+S"));
+    // The gallery shows its own keys.
+    let gallery = Gallery::new();
+    check!((0..200).filter_map(|id| gallery.form.widget(id)).any(|w| w.kind == Kind::Keys && w.text == "Tab Space Esc"));
+    Ok(())
+}
+
+fn ui_note() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{mix, Form, Ink, Kind, DARK, LIGHT, NOTE_TINT};
+    let surface = Surface::new(240, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(240, 120);
+    let note = form.add(Rect::new(10, 10, 220, 60), "Words to take note of, more than fit in one row of this box.", Kind::Note);
+    let draw = |form: &mut Form| {
+        canvas.fill_rect(Rect::new(0, 0, 240, 120), form.theme.surface);
+        form.draw(&canvas);
+    };
+    // A box in a little of the accent color, with a bar of it at the left; round corners.
+    draw(&mut form);
+    let tint = mix(LIGHT.surface, LIGHT.accent, NOTE_TINT);
+    check!(tint != LIGHT.surface && tint != LIGHT.accent);
+    check_eq!((canvas.pixel(11, 40), canvas.pixel(13, 40), canvas.pixel(16, 40), canvas.pixel(225, 40)), (LIGHT.accent, LIGHT.accent, tint, tint));
+    check_eq!((canvas.pixel(10, 10), canvas.pixel(229, 69), canvas.pixel(120, 10), canvas.pixel(120, 69), canvas.pixel(8, 40), canvas.pixel(231, 40)), (LIGHT.surface, LIGHT.surface, tint, tint, LIGHT.surface, LIGHT.surface));
+    // The words in plain text, in rows inside the box: two of them here, none in its edges.
+    let ink = |rows: core::ops::Range<usize>, columns: core::ops::Range<usize>| rows.flat_map(|y| columns.clone().map(move |x| (x, y))).filter(|(x, y)| canvas.pixel(*x, *y) == LIGHT.text).count();
+    check!(ink(18..36, 24..220) > 100 && ink(36..54, 24..220) > 100);
+    check_eq!((ink(10..18, 10..230), ink(10..70, 14..24), ink(10..70, 220..230)), (0, 0, 0));
+    // Red for what went wrong, pale for what matters less; plain is the accent color again.
+    form.take_dirty();
+    form.set_ink(note, Ink::Danger);
+    check!(form.take_dirty());
+    draw(&mut form);
+    check_eq!((canvas.pixel(11, 40), canvas.pixel(225, 40)), (LIGHT.danger, mix(LIGHT.surface, LIGHT.danger, NOTE_TINT)));
+    form.set_ink(note, Ink::Muted);
+    draw(&mut form);
+    check_eq!((canvas.pixel(11, 40), canvas.pixel(225, 40)), (LIGHT.muted, mix(LIGHT.surface, LIGHT.muted, NOTE_TINT)));
+    form.set_ink(note, Ink::Text);
+    draw(&mut form);
+    check_eq!(canvas.pixel(11, 40), LIGHT.accent);
+    // In the dark theme a dark box.
+    form.set_theme(DARK);
+    draw(&mut form);
+    check_eq!((canvas.pixel(11, 40), canvas.pixel(225, 40), canvas.pixel(8, 40)), (DARK.accent, mix(DARK.surface, DARK.accent, NOTE_TINT), DARK.surface));
+    form.set_theme(LIGHT);
+    // Nothing to click, Tab passes it by. Other words with `set_text`; rows that do not fit are left out.
+    let pressed = form.pointer(100, 40, true);
+    check_eq!((pressed, form.pointer(100, 40, false), form.focus()), (None, None, None));
+    form.set_text(note, "One\ntwo\nthree\nfour\nfive\nsix");
+    draw(&mut form);
+    check_eq!((ink(64..120, 0..240), canvas.pixel(120, 69)), (0, tint));
+    // No words: the box alone. No room: no trouble.
+    form.set_text(note, "");
+    draw(&mut form);
+    check_eq!((ink(10..70, 10..230), canvas.pixel(225, 40)), (0, tint));
+    form.add(Rect::new(10, 80, 12, 10), "Tiny", Kind::Note);
+    form.add(Rect::new(0, 0, 0, 0), "None", Kind::Note);
+    form.draw(&canvas);
+    // For apps: kind 35, its text the words (long ones too); `ui_set` 10 colors it.
+    let mut ui = AppUi::new();
+    let long = "word ".repeat(40);
+    let tip = ui.add(35, [0, 0, 200, 60], &long, 0, 0).ok_or("no note")?;
+    check_eq!((ui.form.widget(tip).map(|w| w.kind), ui.text(tip).len()), (Some(Kind::Note), long.len()));
+    check!(ui.set(tip, 10, 3) && ui.form.widget(tip).is_some_and(|w| w.ink == Ink::Danger) && !ui.set(tip, 10, 4));
+    // The gallery has one.
+    let gallery = Gallery::new();
+    check!((0..200).filter_map(|id| gallery.form.widget(id)).any(|w| w.kind == Kind::Note));
     Ok(())
 }
 

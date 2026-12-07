@@ -1,0 +1,17 @@
+# A note: words in a box of their own. The gallery's page "Text and lists"
+# (its tab at 150..286, 114..144 on the screen) has one under the text
+# area, at 62..342, 362..414: a box in a little of the accent color with a
+# bar of it at the left, round at its corners.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 1
+@screenshot 1920x1080 pixels 64,388=f4f6fa
+@mouse -742 -412
+@button left down
+@button left up
+@mouse 300 500
+$ sleep 1
+@screenshot 1920x1080 pixels 64,388=3a6ea5 80,366=dae3ee 330,388=dae3ee 62,362=f4f6fa 344,388=f4f6fa 200,356=f4f6fa
+@keys esc

@@ -2070,7 +2070,16 @@ desktop.
   loses its first parts (`desktop-widgets-crumbs.scn`). An avatar
   (`Kind::Avatar`; for apps kind 32, `ui::avatar`) stands for somebody:
   a disc with the first letters of their name ("Maya Bee": MB) in a
-  color that goes with the name. A badge (`Kind::Badge`) is a number or a
+  color that goes with the name. A meter (`Kind::Meter`; for apps
+  kind 33, `ui::meter`) tells how full something is: a bar that warns
+  (amber) when three quarters are full and is red from nine tenths on
+  (`desktop-widgets-meter.scn`). Keys (`Kind::Keys`; for apps kind 34,
+  `ui::keys`) show which keys to press, each as a small cap: "Ctrl+S"
+  is two caps with a plus between them, "Tab Esc" two side by side.
+  A note (`Kind::Note`; for apps kind 35, `ui::note`) is words in a
+  box of their own with a bar of color at its left, in rows like a
+  paragraph: something to know before going on; `set_ink` makes it red
+  or pale (`desktop-widgets-note.scn`). A badge (`Kind::Badge`) is a number or a
   word in a small pill in the accent color, as wide as it needs, and
   nothing at all without text (`tasks` has one beside its heading: how
   many tasks). A chart (`Kind::Chart`) shows

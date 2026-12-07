@@ -1,0 +1,39 @@
+# A meter: how full something is. On the gallery's page "More" (its tab at
+# 350..406, 114..144 on the screen) one tells how full the shelf of twelve
+# jars is: a bar at 62..294, 401..411. With 3 jars a quarter of it is
+# filled, in the accent color.
+@usb kbd mouse
+$ layout us
+$ widgets
+the widget gallery in a new window: Esc leaves
+$ sleep 1
+@mouse -582 -412
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 66,408=3a6ea5 200,408=d3dae4 66,401=f4f6fa
+# Six clicks on the plus of the stepper (at 280,330): 9 jars, three
+# quarters full. The meter warns.
+@mouse -98 202
+@button left down
+@button left up
+@button left down
+@button left up
+@button left down
+@button left up
+@button left down
+@button left up
+@button left down
+@button left up
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 66,408=d48a00 200,408=d48a00 280,408=d3dae4
+# Two more: 11 of 12, more than nine tenths. Red.
+@button left down
+@button left up
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 66,408=c0392b 270,408=c0392b 290,408=d3dae4
+@keys esc

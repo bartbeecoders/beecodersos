@@ -314,6 +314,14 @@ pub mod ui {
         add(24, (x, y, w, h), text, 0, 0)
     }
 
+    /// Words in a box of their own with a bar of color at its left:
+    /// something to know before going on. They go on in the next row like
+    /// a paragraph's. `ink(note, RED)` for what went wrong, `PALE` for
+    /// what matters less.
+    pub fn note(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(35, (x, y, w, h), text, 0, 0)
+    }
+
     /// Words to read that go on in the next row by themselves, in whatever
     /// width the place has (a label is one line); "\n" starts a new row.
     pub fn paragraph(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
@@ -375,6 +383,19 @@ pub mod ui {
 
     pub fn slider(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
         add(6, (x, y, w, h), "", value, max)
+    }
+
+    /// Which keys to press, each as a small cap: "Ctrl+S" is two caps
+    /// with a plus between them, "Tab Esc" two caps side by side.
+    pub fn keys(x: u32, y: u32, w: u32, h: u32, keys: &str) -> Id {
+        add(34, (x, y, w, h), keys, 0, 0)
+    }
+
+    /// How full something is, a disk or a battery: a bar that warns when
+    /// three quarters are full and is red from nine tenths on.
+    /// `set_value` changes it.
+    pub fn meter(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
+        add(33, (x, y, w, h), "", value, max)
     }
 
     pub fn progress(x: u32, y: u32, w: u32, h: u32, value: u32, max: u32) -> Id {
