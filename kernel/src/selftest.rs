@@ -59,6 +59,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: clicks, drags and keys become events, and what is drawn", ui_widgets),
     ("widgets: the gallery does what its widgets say", ui_gallery),
     ("widgets: a sidebar, the places of a program at the left", ui_sidebar),
+    ("widgets: a card, a surface for what belongs together", ui_card),
     ("widgets: the control panel shows its places and the machine's numbers", ui_settings),
     ("widgets: typing in a text field, choosing and scrolling in a list", ui_field_list),
     ("widgets: tabs, hidden widgets, symbols and buttons with one", ui_tabs_symbols),
@@ -2103,7 +2104,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(37, at, "", 0, 0), None);
+    check_eq!(ui.add(38, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -6883,7 +6884,9 @@ fn ui_sidebar() -> TestResult {
 }
 
 fn ui_settings() -> TestResult {
-    use crate::settings::{share_text, Facts, Settings, ACCENTS, PLACES};
+    use crate::settings::{share_text, short_processor, Facts, Settings, ACCENTS, PLACES};
+    check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
+    check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
     let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None };
@@ -6903,12 +6906,12 @@ fn ui_settings() -> TestResult {
     // Memory: a quarter in use; no swap: "Off", and no meter for it.
     check_eq!(open(&mut s, 1), Some(true));
     check_eq!((text(&s, s.title).as_str(), s.form.value(s.heap_meter), text(&s, s.heap_text).as_str(), text(&s, s.swap_text).as_str()), ("Memory", 25, "32 MiB of 128 MiB", "Off"));
-    check!(shown(&s, s.heap_meter) && !shown(&s, s.swap_meter) && !shown(&s, s.processor));
+    check!(shown(&s, s.heap_meter) && !shown(&s, s.swap_meter) && shown(&s, s.swap_hint) && !shown(&s, s.processor));
     // With swap on: its meter, and what it is on.
     s.show_facts(&Facts { swap: Some((1 << 30, 8 << 30, String::from("sata0"))), ..facts.clone() });
-    check_eq!((shown(&s, s.swap_meter), s.form.value(s.swap_meter), text(&s, s.swap_text).as_str()), (true, 12, "1024 MiB of 8192 MiB on sata0"));
+    check_eq!((shown(&s, s.swap_meter), shown(&s, s.swap_hint), s.form.value(s.swap_meter), text(&s, s.swap_text).as_str()), (true, false, 12, "1024 MiB of 8192 MiB on sata0"));
     // The meter stays with its page.
-    check_eq!((open(&mut s, 0), shown(&s, s.swap_meter)), (Some(true), false));
+    check_eq!((open(&mut s, 0), shown(&s, s.swap_meter), shown(&s, s.swap_hint)), (Some(true), false, false));
     // Appearance: dark, and another accent color, for this window.
     check_eq!((open(&mut s, 2), text(&s, s.title).as_str(), shown(&s, s.dark)), (Some(true), "Appearance", true));
     let dark = s.dark;
@@ -6927,5 +6930,61 @@ fn ui_settings() -> TestResult {
     check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[3]), ("About", true, "About"));
     // Refresh asks for the numbers again.
     check!(s.event(Event::Clicked(s.refresh)));
+    Ok(())
+}
+
+fn ui_card() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{card_color, mix, Form, Kind, DARK, LIGHT};
+    let mut form = Form::new(LIGHT);
+    form.set_design(300, 200);
+    // A label before the card, the card at 20..220, 20..120, on it a label,
+    // a line and a check box; a label half on it, and one beside it.
+    let before = form.add(Rect::new(30, 30, 80, 20), "x", Kind::Label);
+    let card = form.add(Rect::new(20, 20, 200, 100), "", Kind::Card);
+    form.add(Rect::new(40, 60, 80, 20), "x", Kind::Label);
+    form.add(Rect::new(36, 90, 184, 1), "", Kind::Line);
+    let check = form.add(Rect::new(140, 60, 60, 20), "", Kind::Checkbox { on: false });
+    form.add(Rect::new(200, 130, 60, 20), "x", Kind::Label);
+    form.add(Rect::new(180, 100, 80, 40), "x", Kind::Label);
+    let surface = Surface::new(300, 200, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    form.draw(&canvas);
+    let sheet = card_color(&LIGHT);
+    check!(sheet != LIGHT.surface);
+    // The sheet, a thin line around it, round corners, and under it a
+    // darker line that stops short of the corners.
+    check_eq!((canvas.pixel(120, 40), canvas.pixel(120, 20), canvas.pixel(20, 60), canvas.pixel(20, 20)), (sheet, mix(LIGHT.surface, LIGHT.border, 128), mix(LIGHT.surface, LIGHT.border, 128), LIGHT.surface));
+    check_eq!((canvas.pixel(120, 119), canvas.pixel(22, 119), canvas.pixel(120, 120)), (mix(LIGHT.surface, LIGHT.border, 170), LIGHT.surface, LIGHT.surface));
+    // A widget on it is drawn on the sheet: the room around a label's
+    // letter, and around a check box. A line on it is fainter than one elsewhere.
+    check_eq!((canvas.pixel(41, 61), canvas.pixel(139, 65), canvas.pixel(100, 90)), (sheet, sheet, mix(sheet, LIGHT.border, 96)));
+    // One that is only half on it, or beside it, is on the window; so is
+    // one added before the card (the card is drawn over it).
+    check_eq!((canvas.pixel(201, 131), canvas.pixel(230, 101), canvas.pixel(31, 31)), (LIGHT.surface, LIGHT.surface, sheet));
+    // Nothing to click, and no stop for Tab: the check box on it is.
+    check_eq!((form.pointer(60, 40, true), form.pointer(60, 40, false), form.focus()), (None, None, None));
+    form.key(Key::Tab);
+    check_eq!(form.focus(), Some(check));
+    // Hidden, what was on it is on the window again; dark, the sheet is the dark one.
+    form.set_visible(card, false);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(120, 40), canvas.pixel(41, 61)), (LIGHT.surface, LIGHT.surface));
+    form.set_visible(card, true);
+    form.set_visible(before, false);
+    form.set_theme(DARK);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(120, 40), canvas.pixel(41, 61), canvas.pixel(250, 180)), (card_color(&DARK), card_color(&DARK), DARK.surface));
+    // Too small to be a sheet: nothing, and no trouble.
+    form.add(Rect::new(240, 20, 10, 10), "", Kind::Card);
+    form.add(Rect::new(240, 40, 0, 0), "", Kind::Card);
+    form.draw(&canvas);
+    check_eq!(canvas.pixel(244, 24), DARK.surface);
+    // For apps: kind 37.
+    let mut ui = AppUi::new();
+    let sheet = ui.add(37, [10, 10, 200, 100], "", 0, 0).ok_or("no card")?;
+    check_eq!(ui.form.widget(sheet).map(|w| w.kind), Some(Kind::Card));
     Ok(())
 }

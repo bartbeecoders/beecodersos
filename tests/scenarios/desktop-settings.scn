@@ -7,21 +7,22 @@ $ layout us
 $ settings
 the control panel in a new window: Esc leaves
 $ sleep 1
-# The sidebar's surface, the first row's patch, the page beside it.
-@screenshot 1920x1080 pixels 42,262=eceff5 138,82=d3ddea 138,120=eceff5 338,228=f4f6fa
+# The sidebar's surface, the first row's patch, the page beside it, and
+# on the page a card: a white sheet (254..654, 150..327) with rows.
+@screenshot 1920x1080 pixels 42,262=eceff5 138,82=d3ddea 138,120=eceff5 338,400=f4f6fa 338,162=ffffff
 # The pointer starts in the middle (960,540). A click on "Memory": its
 # row has the patch (stronger: the keys are there now), and its page the
-# meter of the kernel's memory, at 254..654, 184..196.
+# meter of the kernel's memory on its card, at 270..638, 196..204.
 @mouse -826 -411
 @button left down
 @button left up
 $ sleep 1
-@screenshot 1920x1080 pixels 138,82=eceff5 138,120=c5d3e3 258,188=3a6ea5 628,188=d3dae4
+@screenshot 1920x1080 pixels 138,82=eceff5 138,120=c5d3e3 274,200=3a6ea5 630,200=d3dae4 338,162=ffffff
 # Down with the keys: "Appearance", where Tab reaches the switch "Dark
 # theme" and Space makes the window dark.
 @keys down tab spc
 $ sleep 1
-@screenshot 1920x1080 pixels 338,228=1b2130
+@screenshot 1920x1080 pixels 338,400=1b2130 338,162=2a3347
 @keys esc
 $ settings now
 usage: settings

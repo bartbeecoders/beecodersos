@@ -51,6 +51,12 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A card (`Kind::Card`) is a surface of its own for what belongs
+//! together: lighter than the window, round at its corners, with a thin
+//! line around it and a darker one under it. Widgets added after it that
+//! lie inside it are drawn on it (their background is the card's). A
+//! panel is a frame with a name; a card is a sheet to put things on.
+//!
 //! A sidebar (`Kind::Sidebar`) is the places of a program one under the
 //! other at the window's left, on a surface of its own that is a little
 //! darker: the one that is open has a patch with some of the accent color
@@ -210,6 +216,11 @@ pub const DARK: Theme = Theme {
     track: 0x3A445C,
     danger: 0xF07167,
 };
+
+/// The color of a card: what buttons are made of.
+pub fn card_color(theme: &Theme) -> u32 {
+    theme.control
+}
 
 /// The surface of a sidebar: the window's, a little towards its lines.
 pub fn side_color(theme: &Theme) -> u32 {
@@ -500,6 +511,10 @@ pub enum Kind {
     /// A frame around other widgets, with the widget's `text` as its name
     /// in the top edge (none: a plain frame). It is not filled.
     Panel,
+    /// A surface of its own under other widgets: lighter than the window,
+    /// round at its corners. Widgets added after it that lie inside it are
+    /// drawn on it. Nothing to click.
+    Card,
     /// A thin line through the middle of its rectangle: across it, or down
     /// when the rectangle is higher than it is wide.
     Line,
@@ -584,7 +599,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend | Kind::Avatar | Kind::Meter { .. } | Kind::Keys | Kind::Note)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Card | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend | Kind::Avatar | Kind::Meter { .. } | Kind::Keys | Kind::Note)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -1936,8 +1951,15 @@ impl Form {
     pub fn draw(&mut self, canvas: &Canvas) {
         self.resize(canvas.width(), canvas.height());
         canvas.fill_rect(canvas.bounds(), self.theme.surface);
-        for (id, widget) in self.widgets.iter().enumerate().filter(|(_, widget)| widget.visible) {
-            self.draw_widget(canvas, id, widget);
+        // A widget on a card is drawn on the card's color: for as long as
+        // it is drawn, that is the surface.
+        let window = self.theme.surface;
+        for id in 0..self.widgets.len() {
+            if self.widgets[id].visible {
+                self.theme.surface = self.behind(id);
+                self.draw_widget(canvas, id, &self.widgets[id]);
+                self.theme.surface = window;
+            }
         }
         if let Some(id) = self.open {
             self.draw_menu(canvas, id, &self.widgets[id]);
@@ -1962,6 +1984,17 @@ impl Form {
             let place = Rect::new((canvas.width() - width).saturating_sub(16), canvas.height().saturating_sub(height + 16), width, height);
             round_rect(canvas, place, 8, self.theme.text, self.theme.surface);
             text_in(canvas, place, words, self.theme.surface, self.theme.text, Align::Center, 1);
+        }
+    }
+
+    /// What is behind a widget: the card it lies on (the last one added
+    /// before it that is shown and holds it whole), or the window.
+    fn behind(&self, id: usize) -> u32 {
+        let inside = |r: Rect, card: Rect| r.x >= card.x && r.y >= card.y && r.x + r.width <= card.x + card.width && r.y + r.height <= card.y + card.height;
+        let rect = self.widgets[id].rect;
+        match self.widgets[..id].iter().rev().find(|w| w.kind == Kind::Card && w.visible && inside(rect, w.rect)) {
+            Some(_) => card_color(&self.theme),
+            None => self.theme.surface,
         }
     }
 
@@ -2072,6 +2105,15 @@ impl Form {
         match w.kind {
             Kind::Label => text_in(canvas, r, &w.text, ink, t.surface, w.align, 1),
             Kind::Heading => text_in(canvas, r, &w.text, ink, t.surface, w.align, 2),
+            Kind::Card => {
+                if r.width >= 16 && r.height >= 17 {
+                    // The sheet with a thin line around it, and under it a
+                    // darker line that stops short of the corners.
+                    let sheet = Rect::new(r.x, r.y, r.width, r.height - 1);
+                    round_box(canvas, sheet, 8, card_color(t), mix(t.surface, t.border, 128), t.surface);
+                    canvas.fill_rect(Rect::new(r.x + 8, r.y + r.height - 1, r.width - 16, 1), mix(t.surface, t.border, 170));
+                }
+            }
             Kind::Panel => {
                 // The frame's top edge runs through the middle of the name's row.
                 let half = if w.text.is_empty() { 0 } else { GLYPH_HEIGHT / 2 };
@@ -2272,7 +2314,9 @@ impl Form {
             }
             Kind::Line => {
                 let line = if r.height > r.width { Rect::new(r.x + r.width / 2, r.y, 1, r.height) } else { Rect::new(r.x, r.y + r.height / 2, r.width, 1) };
-                canvas.fill_rect(line, tone(t.border));
+                // On a card (the surface is the card's, see `draw`) it parts rows: fainter.
+                let color = if t.surface == card_color(t) { mix(t.surface, t.border, 96) } else { t.border };
+                canvas.fill_rect(line, tone(color));
             }
             Kind::Button { primary } => self.draw_button(canvas, r, &w.text, w.icon, primary, w.danger, hover, pressed, &tone, t.surface),
             Kind::Select { chosen } => {
