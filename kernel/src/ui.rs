@@ -732,6 +732,9 @@ pub struct Form {
     stale: bool,
     /// Was the button down at the last `pointer`?
     down: bool,
+    /// The keys were used last, not the mouse: only then is there a line
+    /// around the widget that has the keys.
+    by_keys: bool,
     /// Where the pointer is; it moved since the last `tick`; since when
     /// (`tick`'s time) it rests.
     pointer_at: (usize, usize),
@@ -754,7 +757,7 @@ pub struct Form {
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, clicked: None, clock: 0, notice: None, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, by_keys: true, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, clicked: None, clock: 0, notice: None, dirty: true }
     }
 
     /// One more widget; returns its number.
@@ -1873,6 +1876,9 @@ impl Form {
     pub fn pointer(&mut self, x: usize, y: usize, down: bool) -> Option<Event> {
         let first = down && !self.down;
         (self.pointer_at, self.moved) = ((x, y), true);
+        if first && self.by_keys {
+            (self.by_keys, self.dirty) = (false, true);
+        }
         if self.dialog.is_some() || self.open.is_some() {
             self.hide_tip();
             let event = match self.open {
@@ -1932,6 +1938,9 @@ impl Form {
     /// or choose in a list; a text field takes what is typed.
     pub fn key(&mut self, key: Key) -> Option<Event> {
         self.hide_tip();
+        if !self.by_keys {
+            (self.by_keys, self.dirty) = (true, true);
+        }
         self.quiet = self.hover;
         if self.dialog.is_some() {
             return self.dialog_key(key);
@@ -2147,9 +2156,15 @@ impl Form {
         let middle = |height: usize| r.y + r.height.saturating_sub(height) / 2;
         let focused = self.focus == Some(id) && w.active();
         // A field and a list show it in their own border.
-        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::Area { .. } | Kind::List { .. } | Kind::Tabs { .. } | Kind::Menus { .. } | Kind::Swatches { .. } | Kind::Sidebar { .. }) {
-            // The keys go here: a line around it.
-            round_box(canvas, Rect::new(r.x.saturating_sub(3), r.y.saturating_sub(3), r.width + 6, r.height + 6), 8, t.surface, t.accent, t.surface);
+        if focused && self.by_keys && !matches!(w.kind, Kind::Field { .. } | Kind::Area { .. } | Kind::List { .. } | Kind::Tabs { .. } | Kind::Menus { .. } | Kind::Swatches { .. } | Kind::Sidebar { .. }) {
+            // The keys go here (and were used last: after a click there is
+            // no need to say where it went): a line around it. Around a
+            // switch it is round as the switch is, and leaves its name out.
+            let (around, radius) = match w.kind {
+                Kind::Switch { .. } => (Rect::new(r.x, middle(SWITCH.1), SWITCH.0, SWITCH.1), SWITCH.1 / 2 + 3),
+                _ => (r, 8),
+            };
+            round_box(canvas, Rect::new(around.x.saturating_sub(3), around.y.saturating_sub(3), around.width + 6, around.height + 6), radius, t.surface, t.accent, t.surface);
         }
         let ink = tone(match w.ink {
             Ink::Text => t.text,
@@ -2528,7 +2543,9 @@ impl Form {
             Kind::Toggle { on } => self.draw_button(canvas, r, &w.text, w.icon, on, false, hover, pressed, &tone, t.surface),
             Kind::Switch { on } => {
                 let pill = Rect::new(r.x, middle(SWITCH.1), SWITCH.0, SWITCH.1);
-                let fill = tone(if on { t.accent } else if hover { t.border } else { t.track });
+                // Off, it must show on a white card too: the color of a
+                // border, not of a track.
+                let fill = tone(if on { t.accent } else if hover { mix(t.border, t.text, 48) } else { t.border });
                 round_rect(canvas, pill, SWITCH.1 / 2, fill, t.surface);
                 let knob = SWITCH.1 - 4;
                 let x = if on { pill.x + SWITCH.0 - knob - 2 } else { pill.x + 2 };
@@ -2540,7 +2557,8 @@ impl Form {
                 let room = r.width.saturating_sub(KNOB);
                 let along = (room as u64 * value.min(max) as u64 / max.max(1) as u64) as usize;
                 let track = Rect::new(r.x + KNOB / 2, middle(4), room, 4);
-                round_rect(canvas, track, 2, tone(t.track), t.surface);
+                // What is still to go has the color of a border: one drags it, it must show.
+                round_rect(canvas, track, 2, tone(t.border), t.surface);
                 round_rect(canvas, Rect::new(track.x, track.y, along, 4), 2, tone(t.accent), t.surface);
                 let knob = Rect::new(r.x + along, middle(KNOB), KNOB, KNOB);
                 round_rect(canvas, knob, KNOB / 2, tone(t.accent), t.surface);
