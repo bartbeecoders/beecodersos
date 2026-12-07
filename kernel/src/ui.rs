@@ -601,6 +601,8 @@ pub struct Widget {
     pub kind: Kind,
     /// The lines of a list, the names of tabs.
     pub items: Vec<String>,
+    /// The symbols before a sidebar's places (none, or fewer: those rows have none).
+    pub marks: Vec<Option<Symbol>>,
     /// The symbol before a button's text, or the one an `Icon` shows.
     pub icon: Option<Symbol>,
     /// What a `Picture` shows.
@@ -752,7 +754,7 @@ impl Form {
     /// One more widget; returns its number.
     pub fn add(&mut self, rect: Rect, text: &str, kind: Kind) -> usize {
         self.stale = true;
-        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), icon: None, picture: None, tip: String::new(), align: Align::Left, ink: Ink::Text, danger: false, hint: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
+        self.widgets.push(Widget { rect, design: rect, anchor: Anchor::default(), text: String::from(text), kind, items: Vec::new(), marks: Vec::new(), icon: None, picture: None, tip: String::new(), align: Align::Left, ink: Ink::Text, danger: false, hint: String::new(), secret: false, columns: Vec::new(), sorted: None, colors: Vec::new(), menus: Vec::new(), visible: true, enabled: true });
         self.dirty = true;
         self.widgets.len() - 1
     }
@@ -1007,6 +1009,15 @@ impl Form {
     }
 
     /// The symbol on a button (before its text), or of an `Icon`.
+    /// The symbols before a sidebar's places, in their order (None: that
+    /// place has none).
+    pub fn set_marks(&mut self, id: usize, marks: Vec<Option<Symbol>>) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Sidebar { .. }) && w.marks != marks) {
+            widget.marks = marks;
+            self.dirty = true;
+        }
+    }
+
     pub fn set_icon(&mut self, id: usize, symbol: Option<Symbol>) {
         if let Some(widget) = self.widgets.get_mut(id).filter(|w| w.icon != symbol) {
             widget.icon = symbol;
@@ -2177,10 +2188,17 @@ impl Form {
                     if back != side {
                         round_rect(canvas, place, 8, back, side);
                     }
-                    if row == chosen {
-                        round_rect(canvas, Rect::new(place.x + 5, place.y + 9, 3, SIDE_ROW - 18), 1, tone(t.accent), back);
+                    // With a symbol: it stands before the name, in the
+                    // accent color for the open place, pale for the others.
+                    // Without: the open place has a bar of the accent color.
+                    let mark = w.marks.get(row).copied().flatten();
+                    match mark {
+                        Some(symbol) => symbols::draw(canvas, place.x + 10, place.y + (SIDE_ROW - symbols::SIZE) / 2, symbol, tone(if row == chosen { t.accent } else { t.muted }), 1),
+                        None if row == chosen => round_rect(canvas, Rect::new(place.x + 5, place.y + 9, 3, SIDE_ROW - 18), 1, tone(t.accent), back),
+                        None => {}
                     }
-                    let words = Rect::new(place.x + 18, place.y + 1, place.width - 24, place.height - 2);
+                    let indent = if mark.is_some() { 34 } else { 18 };
+                    let words = Rect::new(place.x + indent, place.y + 1, place.width.saturating_sub(indent + 6), place.height - 2);
                     text_in(canvas, words, name, tone(t.text), back, Align::Left, 1);
                 }
             }

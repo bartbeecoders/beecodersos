@@ -203,6 +203,10 @@ pub mod ui {
         Warning,
         Play,
         Trash,
+        Chip,
+        Memory,
+        Contrast,
+        Gear,
     }
 
     /// What the user did.
@@ -489,6 +493,14 @@ pub mod ui {
     /// one marked: `Event::Chosen`, `value` tells which.
     pub fn sidebar(x: u32, y: u32, w: u32, h: u32, places: &[&str], chosen: usize) -> Id {
         add(36, (x, y, w, h), &places.join("\n"), chosen as u32, 0)
+    }
+
+    /// A sidebar with a symbol before each place's name; the open place's
+    /// symbol has the accent color.
+    pub fn sidebar_with_symbols(x: u32, y: u32, w: u32, h: u32, places: &[(Symbol, &str)], chosen: usize) -> Id {
+        // A line for each place: its symbol's number, a tab, its name.
+        let lines: alloc::vec::Vec<String> = places.iter().map(|(symbol, name)| alloc::format!("{}\t{name}", *symbol as u32 + 1)).collect();
+        add(36, (x, y, w, h), &lines.join("\n"), chosen as u32, 0)
     }
 
     /// A handful of choices in a menu that opens under it.

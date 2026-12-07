@@ -6,12 +6,16 @@
 //! the window's thread.
 
 use crate::gfx::Rect;
+use crate::symbols::Symbol;
 use crate::input::{self, Key};
 use crate::ui::{Align, Anchor, Event, Form, Ink, Kind, Theme, DARK, LIGHT};
 use crate::{allocator, console, session, time};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+
+/// The symbols of the places in the sidebar.
+pub const SYMBOLS: [Symbol; 4] = [Symbol::Chip, Symbol::Memory, Symbol::Contrast, Symbol::Info];
 
 /// The places in the sidebar, in order.
 pub const PLACES: [&str; 4] = ["System", "Memory", "Appearance", "About"];
@@ -45,8 +49,8 @@ impl Facts {
 }
 
 /// Where the cards are, how wide, and how high a row on one is.
-const CARD_X: usize = 216;
-const CARD_WIDTH: usize = 400;
+const CARD_X: usize = 200;
+const CARD_WIDTH: usize = 416;
 const ROW: usize = 44;
 
 /// A processor's name without what every name has: "Intel(R) Core(TM)
@@ -92,11 +96,12 @@ impl Settings {
         let mut form = Form::new(LIGHT);
         // The left side: the places, from top to bottom (the window's
         // title says what this is).
-        let sidebar = form.add(Rect::new(0, 0, 192, 400), "", Kind::Sidebar { chosen: 0 });
+        let sidebar = form.add(Rect::new(0, 0, 176, 400), "", Kind::Sidebar { chosen: 0 });
         form.set_items(sidebar, PLACES.iter().map(|place| String::from(*place)).collect());
+        form.set_marks(sidebar, SYMBOLS.iter().map(|symbol| Some(*symbol)).collect());
         // The right side: the open place's name, a few words, its page.
-        let title = form.add(Rect::new(216, 16, 400, 32), PLACES[0], Kind::Heading);
-        let about = form.add(Rect::new(216, 52, 400, 20), ABOUT_PLACE[0], Kind::Label);
+        let title = form.add(Rect::new(CARD_X, 16, 280, 32), PLACES[0], Kind::Heading);
+        let about = form.add(Rect::new(CARD_X, 52, CARD_WIDTH, 20), ABOUT_PLACE[0], Kind::Label);
         form.set_ink(about, Ink::Muted);
         let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         // Cards hold what belongs together: 400 wide, 16 from their edges

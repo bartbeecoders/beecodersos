@@ -82,7 +82,7 @@ $ sleep 1
 $ sleep 1
 @screenshot 1920x1080 pixels 200,190=3a6ea5
 # The tab "Icons" at 286..350: the field is gone, and there is the plus
-# (the third symbol, twice its size at 256,166: its upright bar at 270..274).
+# (the third symbol, twice its size at 256,160: its upright bar at 270..274).
 @mouse 118 -75
 @button left down
 @button left up
