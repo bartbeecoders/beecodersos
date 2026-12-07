@@ -109,7 +109,7 @@ impl Settings {
         // left, what it is (or the widget that sets it) at the right.
         let card = |form: &mut Form, page: &mut Vec<usize>, y: usize, height: usize| page.push(form.add(Rect::new(CARD_X, y, CARD_WIDTH, height), "", Kind::Card));
         let name = |form: &mut Form, page: &mut Vec<usize>, y: usize, text: &str| page.push(form.add(Rect::new(CARD_X + 16, y + 10, 176, 24), text, Kind::Label));
-        let rule = |form: &mut Form, page: &mut Vec<usize>, y: usize| page.push(form.add(Rect::new(CARD_X + 16, y, CARD_WIDTH - 16, 1), "", Kind::Line));
+        let rule = |form: &mut Form, page: &mut Vec<usize>, y: usize| page.push(form.add(Rect::new(CARD_X + 16, y, CARD_WIDTH - 32, 1), "", Kind::Line));
         let value = |form: &mut Form, page: &mut Vec<usize>, y: usize| {
             let value = form.add(Rect::new(CARD_X + 136, y + 10, CARD_WIDTH - 152, 24), "", Kind::Label);
             form.set_align(value, Align::Right);
@@ -119,7 +119,7 @@ impl Settings {
         };
 
         // System: one card, a row for each number.
-        card(&mut form, &mut pages[0], 88, 4 * ROW + 1);
+        card(&mut form, &mut pages[0], 88, 4 * ROW + 2);
         let mut values = [0; 4];
         for (i, text) in ["Processor", "In use", "Running for", "System"].into_iter().enumerate() {
             name(&mut form, &mut pages[0], 88 + i * ROW, text);
@@ -138,7 +138,7 @@ impl Settings {
 
         // Memory: a card with a meter for the kernel's memory, one for the swap disk.
         let mut meter = |form: &mut Form, y: usize, text: &str| {
-            card(form, &mut pages[1], y, 73);
+            card(form, &mut pages[1], y, 74);
             name(form, &mut pages[1], y, text);
             let amount = value(form, &mut pages[1], y);
             let meter = form.add(Rect::new(CARD_X + 16, y + 46, CARD_WIDTH - 32, 8), "", Kind::Meter { value: 0, max: 100 });
@@ -154,7 +154,7 @@ impl Settings {
 
         // Appearance: light or dark, and the accent color; under them a
         // card of widgets to see it on.
-        card(&mut form, &mut pages[2], 88, 2 * ROW + 1);
+        card(&mut form, &mut pages[2], 88, 2 * ROW + 2);
         name(&mut form, &mut pages[2], 88, "Dark theme");
         let dark = form.add(Rect::new(CARD_X + CARD_WIDTH - 52, 98, 36, 24), "", Kind::Switch { on: false });
         rule(&mut form, &mut pages[2], 88 + ROW);
@@ -162,14 +162,14 @@ impl Settings {
         let accent = form.add_swatches(Rect::new(CARD_X + CARD_WIDTH - 198, 88 + ROW + 6, 182, 32), &ACCENTS.map(|(light, _)| light));
         let preview = form.add(Rect::new(CARD_X + 16, 194, 200, 20), "Preview", Kind::Label);
         form.set_ink(preview, Ink::Muted);
-        card(&mut form, &mut pages[2], 220, 65);
+        card(&mut form, &mut pages[2], 220, 66);
         let sample = form.add(Rect::new(CARD_X + 16, 236, 104, 32), "Button", Kind::Button { primary: true });
         let slider = form.add(Rect::new(CARD_X + 140, 240, 136, 24), "", Kind::Slider { value: 60, max: 100 });
         let check = form.add(Rect::new(CARD_X + 300, 240, 84, 24), "Check", Kind::Checkbox { on: true });
         pages[2].extend([dark, accent, preview, sample, slider, check]);
 
         // About: one card.
-        card(&mut form, &mut pages[3], 88, 201);
+        card(&mut form, &mut pages[3], 88, 202);
         let bee = form.add(Rect::new(CARD_X + 16, 104, 48, 48), "Bee Coders", Kind::Avatar);
         let os = form.add(Rect::new(CARD_X + 80, 104, 300, 24), "BeeCodersOs", Kind::Label);
         let build = form.add(Rect::new(CARD_X + 80, 128, 300, 24), &facts.version, Kind::Label);
