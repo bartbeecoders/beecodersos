@@ -2083,13 +2083,15 @@ desktop.
   9CA7B9 on dark) contrasts about 5 to 1 with what is behind it.
   A card (`Kind::Card`; for apps kind 37, `ui::card`) is a surface of
   its own for what belongs together: lighter than the window, round at
-  its corners, a thin line around it and a darker one under it. Widgets
+  its corners, a faint line around it; on a light window two rows of
+  shadow under it, on a dark one (`ui::is_dark`) a lighter top edge. Widgets
   added after it that lie inside it are drawn on it, and a line on it is
   fainter, to part rows. The control panel's pages are cards with rows:
   a name at the left, what it is or the widget that sets it at the right.
   A sidebar (`Kind::Sidebar`; for apps kind 36, `ui::sidebar`) is the
   places of a program one under the other at the window's left, on a
-  surface of its own that is a little darker: the open one has a patch
+  surface of its own that is a little darker, with a faint line at its
+  right edge: the open one has a patch
   with some of the accent color and a bar of it; a click, or Up, Down,
   Home and End, opens another (`desktop-settings.scn`). A place can have
   a symbol before its name (`Form::set_marks`; for apps

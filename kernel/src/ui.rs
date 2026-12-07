@@ -217,6 +217,12 @@ pub const DARK: Theme = Theme {
     danger: 0xF07167,
 };
 
+/// Is this a dark theme: light words on a dark window?
+pub fn is_dark(theme: &Theme) -> bool {
+    let light = |color: u32| (color >> 16 & 0xFF) + (color >> 8 & 0xFF) + (color & 0xFF);
+    light(theme.surface) < light(theme.text)
+}
+
 /// The color of a card: what buttons are made of.
 pub fn card_color(theme: &Theme) -> u32 {
     theme.control
@@ -2156,11 +2162,20 @@ impl Form {
             Kind::Heading => text_in(canvas, r, &w.text, ink, t.surface, w.align, 2),
             Kind::Card => {
                 if r.width >= 16 && r.height >= 17 {
-                    // The sheet with a thin line around it, and under it a
-                    // darker line that stops short of the corners.
-                    let sheet = Rect::new(r.x, r.y, r.width, r.height - 1);
-                    round_box(canvas, sheet, 8, card_color(t), mix(t.surface, t.border, 128), t.surface);
-                    canvas.fill_rect(Rect::new(r.x + 8, r.y + r.height - 1, r.width - 16, 1), mix(t.surface, t.border, 170));
+                    // The sheet with a faint line around it. On a light
+                    // window it lies a little above it: two rows of shadow
+                    // under it, between its corners. On a dark one a
+                    // shadow does not show: there its top edge catches light.
+                    let (sheet, card) = (Rect::new(r.x, r.y, r.width, r.height - 2), card_color(t));
+                    let between = |y: usize| Rect::new(r.x + 8, y, r.width - 16, 1);
+                    if is_dark(t) {
+                        round_box(canvas, sheet, 8, card, mix(card, t.border, 128), t.surface);
+                        canvas.fill_rect(between(r.y + 1), mix(card, 0xFFFFFF, 15));
+                    } else {
+                        round_box(canvas, sheet, 8, card, mix(card, t.border, 115), t.surface);
+                        canvas.fill_rect(between(r.y + r.height - 2), mix(t.surface, t.text, 20));
+                        canvas.fill_rect(between(r.y + r.height - 1), mix(t.surface, t.text, 10));
+                    }
                 }
             }
             Kind::Panel => {
@@ -2179,12 +2194,16 @@ impl Form {
                 // A surface of its own, a little darker than the window's.
                 let side = side_color(t);
                 canvas.fill_rect(r, side);
+                // Its right edge: a faint line between it and the page.
+                if r.width > 1 {
+                    canvas.fill_rect(Rect::new(r.x + r.width - 1, r.y, 1, r.height), mix(side, t.border, 48));
+                }
                 for (row, name) in w.items.iter().enumerate() {
                     let Some(place) = Self::side_place(w, row) else { break };
                     // The open place: a patch with a little of the accent
                     // color and a bar of it; under the pointer: a shade darker.
                     // With the keys here the patch is stronger.
-                    let back = tone(if row == chosen { mix(side, t.accent, if focused { 56 } else { 36 }) } else if self.hover_row == Some((id, row)) { mix(side, t.text, 16) } else { side });
+                    let back = tone(if row == chosen { mix(side, t.accent, if focused { 64 } else { 44 }) } else if self.hover_row == Some((id, row)) { mix(side, t.text, 16) } else { side });
                     if back != side {
                         round_rect(canvas, place, 8, back, side);
                     }

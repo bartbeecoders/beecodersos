@@ -10,9 +10,9 @@ the control panel in a new window: Esc leaves
 $ sleep 1
 # The sidebar's surface, the first row's patch, the page beside it, and
 # on the page a card: a white sheet (238..654, 150..327) with rows. The
-# chip of "System" (its top edge) in the accent color, the top bar of
+# chip of "System" (its top edge) in the accent color, the top edge of
 # "Memory" pale.
-@screenshot 1920x1080 pixels 42,262=eceff5 138,82=d3ddea 138,120=eceff5 338,400=f4f6fa 338,162=ffffff 66,85=3a6ea5 66,122=5f6b7c
+@screenshot 1920x1080 pixels 42,262=eceff5 138,82=cdd9e7 138,120=eceff5 338,400=f4f6fa 338,162=ffffff 66,85=3a6ea5 66,125=5f6b7c
 # The pointer starts in the middle (960,540). A click on "Memory": its
 # row has the patch (stronger: the keys are there now), and its page the
 # meter of the kernel's memory on its card, at 254..638, 196..204. Its
@@ -21,7 +21,7 @@ $ sleep 1
 @button left down
 @button left up
 $ sleep 1
-@screenshot 1920x1080 pixels 138,82=eceff5 138,120=c5d3e3 274,200=3a6ea5 630,200=d3dae4 338,162=ffffff 66,122=3a6ea5 66,85=5f6b7c
+@screenshot 1920x1080 pixels 138,82=eceff5 138,120=bfcfe1 274,200=3a6ea5 630,200=d3dae4 338,162=ffffff 66,125=3a6ea5 66,85=5f6b7c
 # Down with the keys: "Appearance", where Tab reaches the switch "Dark
 # theme" and Space makes the window dark.
 @keys down tab spc

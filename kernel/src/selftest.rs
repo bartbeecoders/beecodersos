@@ -6834,7 +6834,7 @@ fn ui_sidebar() -> TestResult {
     let back = side_color(&LIGHT);
     check!(back != LIGHT.surface);
     check_eq!((canvas.pixel(4, 4), canvas.pixel(4, 190), canvas.pixel(100, 60), canvas.pixel(200, 20)), (back, back, back, LIGHT.surface));
-    check_eq!((canvas.pixel(100, 20), canvas.pixel(18, 28)), (mix(back, LIGHT.accent, 36), LIGHT.accent));
+    check_eq!((canvas.pixel(100, 20), canvas.pixel(18, 28)), (mix(back, LIGHT.accent, 44), LIGHT.accent));
     // The pointer on another row: a shade darker, nothing chosen yet.
     check_eq!(form.pointer(80, 60, false), None);
     form.draw(&canvas);
@@ -6843,7 +6843,7 @@ fn ui_sidebar() -> TestResult {
     check_eq!(form.pointer(80, 60, true), Some(Event::Chosen(side, 1)));
     check_eq!((form.pointer(80, 60, false), form.pointer(80, 60, true), form.pointer(80, 60, false)), (None, None, None));
     form.draw(&canvas);
-    check_eq!((canvas.pixel(100, 20), canvas.pixel(100, 60), canvas.pixel(18, 66), form.focus()), (back, mix(back, LIGHT.accent, 56), LIGHT.accent, Some(side)));
+    check_eq!((canvas.pixel(100, 20), canvas.pixel(100, 60), canvas.pixel(18, 66), form.focus()), (back, mix(back, LIGHT.accent, 64), LIGHT.accent, Some(side)));
     // Between two rows, beside them and under the last: nothing.
     for (x, y) in [(80, 48), (80, 86), (4, 60), (158, 60), (80, 130), (80, 5)] {
         check_eq!((x, y, form.pointer(x, y, true), form.pointer(x, y, false)), (x, y, None, None));
@@ -6861,7 +6861,7 @@ fn ui_sidebar() -> TestResult {
     // In the dark theme the same, in its colors.
     form.set_theme(DARK);
     form.draw(&canvas);
-    check_eq!((canvas.pixel(4, 190), canvas.pixel(100, 20)), (side_color(&DARK), mix(side_color(&DARK), DARK.accent, 56)));
+    check_eq!((canvas.pixel(4, 190), canvas.pixel(100, 20)), (side_color(&DARK), mix(side_color(&DARK), DARK.accent, 64)));
     // Switched off: no choosing. A row that does not fit whole is not there;
     // none at all, or no room: no trouble.
     form.set_enabled(side, false);
@@ -6890,11 +6890,11 @@ fn ui_sidebar() -> TestResult {
     form.set_items(side, ["One", "Two", "Three"].map(String::from).to_vec());
     form.set_marks(side, alloc::vec![Some(Symbol::Chip), Some(Symbol::Memory)]);
     form.draw(&canvas);
-    // The chip's top edge is its row 2 (12 + 9 + 2 = 23), from 12 + 10 + 2 on; the top bar of "Memory" its row 1.
-    check!(Symbol::Chip.pixel(4, 2) && Symbol::Memory.pixel(4, 1) && !Symbol::Memory.pixel(4, 0));
-    check_eq!((canvas.pixel(26, 23), canvas.pixel(26, 50 + 9 + 1), canvas.pixel(26, 50 + 9)), (LIGHT.accent, LIGHT.muted, back));
+    // The chip's top edge is its row 2 (12 + 9 + 2 = 23), from 12 + 10 + 2 on; the top edge of "Memory" its row 4.
+    check!(Symbol::Chip.pixel(4, 2) && Symbol::Memory.pixel(4, 4) && !Symbol::Memory.pixel(4, 3));
+    check_eq!((canvas.pixel(26, 23), canvas.pixel(26, 50 + 9 + 4), canvas.pixel(26, 50 + 9 + 3)), (LIGHT.accent, LIGHT.muted, back));
     // No bar where one without a symbol has it (17..20, 21..37).
-    check_eq!(canvas.pixel(18, 22), mix(back, LIGHT.accent, 36));
+    check_eq!(canvas.pixel(18, 22), mix(back, LIGHT.accent, 44));
     form.set_value(side, 2);
     form.draw(&canvas);
     check_eq!((canvas.pixel(26, 23), canvas.pixel(18, 88 + 17)), (LIGHT.muted, LIGHT.accent));
@@ -6963,7 +6963,7 @@ fn ui_card() -> TestResult {
     use crate::appui::AppUi;
     use crate::display::PixelFormat;
     use crate::gfx::{Rect, Surface};
-    use crate::ui::{card_color, mix, Form, Kind, DARK, LIGHT};
+    use crate::ui::{card_color, is_dark, mix, Form, Kind, DARK, LIGHT};
     let mut form = Form::new(LIGHT);
     form.set_design(300, 200);
     // A label before the card, the card at 20..220, 20..120, on it a label,
@@ -6980,10 +6980,11 @@ fn ui_card() -> TestResult {
     form.draw(&canvas);
     let sheet = card_color(&LIGHT);
     check!(sheet != LIGHT.surface);
-    // The sheet, a thin line around it, round corners, and under it a
-    // darker line that stops short of the corners.
-    check_eq!((canvas.pixel(120, 40), canvas.pixel(120, 20), canvas.pixel(20, 60), canvas.pixel(20, 20)), (sheet, mix(LIGHT.surface, LIGHT.border, 128), mix(LIGHT.surface, LIGHT.border, 128), LIGHT.surface));
-    check_eq!((canvas.pixel(120, 119), canvas.pixel(22, 119), canvas.pixel(120, 120)), (mix(LIGHT.surface, LIGHT.border, 170), LIGHT.surface, LIGHT.surface));
+    // The sheet, a faint line around it, round corners, and under it two
+    // rows of shadow that stop short of the corners.
+    check_eq!((canvas.pixel(120, 40), canvas.pixel(120, 20), canvas.pixel(20, 60), canvas.pixel(20, 20)), (sheet, mix(sheet, LIGHT.border, 115), mix(sheet, LIGHT.border, 115), LIGHT.surface));
+    check_eq!((canvas.pixel(120, 117), canvas.pixel(120, 118), canvas.pixel(120, 119)), (mix(sheet, LIGHT.border, 115), mix(LIGHT.surface, LIGHT.text, 20), mix(LIGHT.surface, LIGHT.text, 10)));
+    check_eq!((canvas.pixel(22, 118), canvas.pixel(22, 119), canvas.pixel(120, 120)), (LIGHT.surface, LIGHT.surface, LIGHT.surface));
     // A widget on it is drawn on the sheet: the room around a label's
     // letter, and around a check box. A line on it is fainter than one elsewhere.
     check_eq!((canvas.pixel(41, 61), canvas.pixel(139, 65), canvas.pixel(100, 90)), (sheet, sheet, mix(sheet, LIGHT.border, 96)));
@@ -7003,6 +7004,9 @@ fn ui_card() -> TestResult {
     form.set_theme(DARK);
     form.draw(&canvas);
     check_eq!((canvas.pixel(120, 40), canvas.pixel(41, 61), canvas.pixel(250, 180)), (card_color(&DARK), card_color(&DARK), DARK.surface));
+    // On a dark window no shadow under it; its top edge catches light.
+    check!(is_dark(&DARK) && !is_dark(&LIGHT));
+    check_eq!((canvas.pixel(120, 118), canvas.pixel(120, 119), canvas.pixel(120, 21)), (DARK.surface, DARK.surface, mix(card_color(&DARK), 0xFFFFFF, 15)));
     // Too small to be a sheet: nothing, and no trouble.
     form.add(Rect::new(240, 20, 10, 10), "", Kind::Card);
     form.add(Rect::new(240, 40, 0, 0), "", Kind::Card);
