@@ -7,7 +7,7 @@
 
 use crate::gfx::Rect;
 use crate::input::{self, Key};
-use crate::ui::{Anchor, Event, Form, Ink, Kind, Theme, DARK, LIGHT};
+use crate::ui::{Align, Anchor, Event, Form, Ink, Kind, Theme, DARK, LIGHT};
 use crate::{allocator, console, session, time};
 use alloc::format;
 use alloc::string::String;
@@ -44,6 +44,19 @@ impl Facts {
     }
 }
 
+/// Where the cards are, how wide, and how high a row on one is.
+const CARD_X: usize = 216;
+const CARD_WIDTH: usize = 400;
+const ROW: usize = 44;
+
+/// A processor's name without what every name has: "Intel(R) Core(TM)
+/// i5-4590S CPU @ 3.00GHz" is "Intel Core i5-4590S".
+pub fn short_processor(name: &str) -> String {
+    let name = name.split(" @ ").next().unwrap_or("").replace("(R)", "").replace("(TM)", "").replace("(tm)", "");
+    let words: Vec<&str> = name.split_whitespace().filter(|word| !matches!(*word, "CPU" | "Processor")).collect();
+    words.join(" ")
+}
+
 /// "23 MiB of 1024 MiB".
 pub fn share_text(used: u64, all: u64) -> String {
     format!("{} MiB of {} MiB", used.div_ceil(1 << 20), all >> 20)
@@ -65,13 +78,14 @@ pub struct Settings {
     pub heap_text: usize,
     pub swap_meter: usize,
     pub swap_text: usize,
+    pub swap_hint: usize,
     swap_on: bool,
     /// The widgets of each place's page.
     pages: [Vec<usize>; 4],
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 4] = ["This machine, right now", "What is in use, and what is free", "How windows made of widgets look", "The system on this machine"];
+const ABOUT_PLACE: [&str; 4] = ["This machine, right now", "What is in use, and what is free", "How this window looks, for now", "The system on this machine"];
 
 impl Settings {
     pub fn new(facts: &Facts) -> Settings {
@@ -85,65 +99,86 @@ impl Settings {
         let about = form.add(Rect::new(216, 52, 400, 20), ABOUT_PLACE[0], Kind::Label);
         form.set_ink(about, Ink::Muted);
         let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-        // Rows of a name (pale) and what it is.
-        let row = |form: &mut Form, page: &mut Vec<usize>, y: usize, name: &str| {
-            let label = form.add(Rect::new(216, y, 112, 24), name, Kind::Label);
-            form.set_ink(label, Ink::Muted);
-            let value = form.add(Rect::new(336, y, 280, 24), "", Kind::Label);
-            page.extend([label, value]);
+        // Cards hold what belongs together: 400 wide, 16 from their edges
+        // to what is on them. A row on a card is 44 high: its name at the
+        // left, what it is (or the widget that sets it) at the right.
+        let card = |form: &mut Form, page: &mut Vec<usize>, y: usize, height: usize| page.push(form.add(Rect::new(CARD_X, y, CARD_WIDTH, height), "", Kind::Card));
+        let name = |form: &mut Form, page: &mut Vec<usize>, y: usize, text: &str| page.push(form.add(Rect::new(CARD_X + 16, y + 10, 176, 24), text, Kind::Label));
+        let rule = |form: &mut Form, page: &mut Vec<usize>, y: usize| page.push(form.add(Rect::new(CARD_X + 16, y, CARD_WIDTH - 16, 1), "", Kind::Line));
+        let value = |form: &mut Form, page: &mut Vec<usize>, y: usize| {
+            let value = form.add(Rect::new(CARD_X + 136, y + 10, CARD_WIDTH - 152, 24), "", Kind::Label);
+            form.set_align(value, Align::Right);
+            form.set_ink(value, Ink::Muted);
+            page.push(value);
             value
         };
 
-        // System.
-        let processor = row(&mut form, &mut pages[0], 96, "Processor");
-        let in_use = row(&mut form, &mut pages[0], 128, "In use");
-        let up = row(&mut form, &mut pages[0], 160, "Running for");
-        let version = row(&mut form, &mut pages[0], 192, "System");
+        // System: one card, a row for each number.
+        card(&mut form, &mut pages[0], 88, 4 * ROW + 1);
+        let mut values = [0; 4];
+        for (i, text) in ["Processor", "In use", "Running for", "System"].into_iter().enumerate() {
+            name(&mut form, &mut pages[0], 88 + i * ROW, text);
+            values[i] = value(&mut form, &mut pages[0], 88 + i * ROW);
+            if i > 0 {
+                rule(&mut form, &mut pages[0], 88 + i * ROW);
+            }
+        }
+        let [processor, in_use, up, version] = values;
         form.set_text(version, &format!("BeeCodersOs {}", facts.version));
-        let refresh = form.add(Rect::new(216, 240, 112, 32), "Refresh", Kind::Button { primary: false });
+        // Beside the place's name, out of the way.
+        let refresh = form.add(Rect::new(CARD_X + CARD_WIDTH - 104, 16, 104, 32), "Refresh", Kind::Button { primary: false });
         form.set_tip(refresh, "Read the numbers again");
+        form.set_anchor(refresh, Anchor { right: true, ..Anchor::default() });
         pages[0].push(refresh);
 
-        // Memory: a meter for the kernel's memory, one for the swap disk.
-        let heap_name = form.add(Rect::new(216, 96, 200, 20), "Kernel memory", Kind::Label);
-        let heap_text = form.add(Rect::new(416, 96, 200, 20), "", Kind::Label);
-        let heap_meter = form.add(Rect::new(216, 122, 400, 12), "", Kind::Meter { value: 0, max: 100 });
-        let swap_name = form.add(Rect::new(216, 162, 200, 20), "Disk as memory (swap)", Kind::Label);
-        let swap_text = form.add(Rect::new(416, 162, 200, 20), "", Kind::Label);
-        let swap_meter = form.add(Rect::new(216, 188, 400, 12), "", Kind::Meter { value: 0, max: 100 });
-        for text in [heap_text, swap_text] {
-            form.set_align(text, crate::ui::Align::Right);
-            form.set_ink(text, Ink::Muted);
-        }
-        let swap_note = form.add(Rect::new(216, 224, 400, 68), "Part of a disk can stand in for memory: what does not fit waits there. The command swap makes the partition and switches it on.", Kind::Note);
-        pages[1].extend([heap_name, heap_text, heap_meter, swap_name, swap_text, swap_meter, swap_note]);
+        // Memory: a card with a meter for the kernel's memory, one for the swap disk.
+        let mut meter = |form: &mut Form, y: usize, text: &str| {
+            card(form, &mut pages[1], y, 73);
+            name(form, &mut pages[1], y, text);
+            let amount = value(form, &mut pages[1], y);
+            form.set_ink(amount, Ink::Text);
+            let meter = form.add(Rect::new(CARD_X + 16, y + 46, CARD_WIDTH - 32, 8), "", Kind::Meter { value: 0, max: 100 });
+            pages[1].push(meter);
+            (amount, meter)
+        };
+        let (heap_text, heap_meter) = meter(&mut form, 88, "Kernel memory");
+        let (swap_text, swap_meter) = meter(&mut form, 177, "Disk as memory");
+        // Without a swap disk: how to get one, where its meter would be.
+        let swap_hint = form.add(Rect::new(CARD_X + 16, 177 + 40, CARD_WIDTH - 32, 20), "The command swap switches it on", Kind::Label);
+        form.set_ink(swap_hint, Ink::Muted);
+        pages[1].push(swap_hint);
 
-        // Appearance: light or dark, and the accent color.
-        let dark = form.add(Rect::new(216, 96, 200, 24), "Dark theme", Kind::Switch { on: false });
-        let accent_name = form.add(Rect::new(216, 144, 200, 20), "Accent color", Kind::Label);
-        let accent = form.add_swatches(Rect::new(216, 170, 200, 32), &ACCENTS.map(|(light, _)| light));
-        let sample_name = form.add(Rect::new(216, 222, 200, 20), "A sample", Kind::Label);
-        form.set_ink(sample_name, Ink::Muted);
-        let sample = form.add(Rect::new(216, 248, 104, 32), "Button", Kind::Button { primary: true });
-        let slider = form.add(Rect::new(340, 252, 160, 24), "", Kind::Slider { value: 60, max: 100 });
-        let check = form.add(Rect::new(520, 252, 96, 24), "Check", Kind::Checkbox { on: true });
-        let look_note = form.add(Rect::new(216, 300, 400, 52), "This changes the control panel's own window for now.", Kind::Note);
-        pages[2].extend([dark, accent_name, accent, sample_name, sample, slider, check, look_note]);
+        // Appearance: light or dark, and the accent color; under them a
+        // card of widgets to see it on.
+        card(&mut form, &mut pages[2], 88, 2 * ROW + 1);
+        name(&mut form, &mut pages[2], 88, "Dark theme");
+        let dark = form.add(Rect::new(CARD_X + CARD_WIDTH - 52, 98, 36, 24), "", Kind::Switch { on: false });
+        rule(&mut form, &mut pages[2], 88 + ROW);
+        name(&mut form, &mut pages[2], 88 + ROW, "Accent color");
+        let accent = form.add_swatches(Rect::new(CARD_X + CARD_WIDTH - 198, 88 + ROW + 6, 182, 32), &ACCENTS.map(|(light, _)| light));
+        let preview = form.add(Rect::new(CARD_X + 16, 194, 200, 20), "Preview", Kind::Label);
+        form.set_ink(preview, Ink::Muted);
+        card(&mut form, &mut pages[2], 220, 65);
+        let sample = form.add(Rect::new(CARD_X + 16, 236, 104, 32), "Button", Kind::Button { primary: true });
+        let slider = form.add(Rect::new(CARD_X + 140, 240, 136, 24), "", Kind::Slider { value: 60, max: 100 });
+        let check = form.add(Rect::new(CARD_X + 300, 240, 84, 24), "Check", Kind::Checkbox { on: true });
+        pages[2].extend([dark, accent, preview, sample, slider, check]);
 
-        // About.
-        let bee = form.add(Rect::new(216, 96, 48, 48), "Bee Coders", Kind::Avatar);
-        let name = form.add(Rect::new(280, 96, 336, 24), "BeeCodersOs", Kind::Label);
-        let build = form.add(Rect::new(280, 120, 336, 24), &facts.version, Kind::Label);
+        // About: one card.
+        card(&mut form, &mut pages[3], 88, 201);
+        let bee = form.add(Rect::new(CARD_X + 16, 104, 48, 48), "Bee Coders", Kind::Avatar);
+        let os = form.add(Rect::new(CARD_X + 80, 104, 300, 24), "BeeCodersOs", Kind::Label);
+        let build = form.add(Rect::new(CARD_X + 80, 128, 300, 24), &facts.version, Kind::Label);
         form.set_ink(build, Ink::Muted);
-        let words = form.add(Rect::new(216, 164, 400, 72), "An operating system written from scratch in Rust and assembly: its own kernel, file system, network, windows and widgets. Every pixel of this window is drawn by the kernel.", Kind::Paragraph);
-        let site = form.add(Rect::new(216, 248, 136, 24), "os.beecoders.com", Kind::Link);
+        let words = form.add(Rect::new(CARD_X + 16, 168, CARD_WIDTH - 32, 72), "An operating system written from scratch in Rust and assembly: its own kernel, file system, network, windows and widgets. Every pixel of this window is drawn by the kernel.", Kind::Paragraph);
+        let site = form.add(Rect::new(CARD_X + 16, 250, 136, 24), "os.beecoders.com", Kind::Link);
         form.set_tip(site, "Where the project lives");
-        pages[3].extend([bee, name, build, words, site]);
+        pages[3].extend([bee, os, build, words, site]);
 
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_on: false, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -154,7 +189,7 @@ impl Settings {
         let place = place.min(PLACES.len() - 1);
         for (i, widgets) in self.pages.iter().enumerate() {
             for id in widgets {
-                self.form.set_visible(*id, i == place && (*id != self.swap_meter || self.swap_on));
+                self.form.set_visible(*id, i == place && (*id != self.swap_meter || self.swap_on) && (*id != self.swap_hint || !self.swap_on));
             }
         }
         self.form.set_text(self.title, PLACES[place]);
@@ -163,7 +198,7 @@ impl Settings {
 
     /// Put the machine's numbers in the pages.
     pub fn show_facts(&mut self, facts: &Facts) {
-        self.form.set_text(self.processor, &facts.processor);
+        self.form.set_text(self.processor, &short_processor(&facts.processor));
         let (running, all) = facts.processors;
         self.form.set_text(self.in_use, &format!("{running} of {all} processor{}", if all == 1 { "" } else { "s" }));
         self.form.set_text(self.up, &time::format_duration(facts.uptime_ms));
@@ -182,7 +217,9 @@ impl Settings {
         }
         // Nothing to measure: no meter (an empty one looks broken).
         self.swap_on = facts.swap.is_some();
-        self.form.set_visible(self.swap_meter, self.swap_on && self.form.value(self.sidebar) == 1);
+        let open = self.form.value(self.sidebar) == 1;
+        self.form.set_visible(self.swap_meter, self.swap_on && open);
+        self.form.set_visible(self.swap_hint, !self.swap_on && open);
     }
 
     /// The light or the dark theme, with the accent color chosen.

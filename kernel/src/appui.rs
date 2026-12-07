@@ -138,6 +138,7 @@ impl AppUi {
             0 => self.form.add(rect, &name, Kind::Label),
             1 => self.form.add(rect, &name, Kind::Heading),
             20 => self.form.add(rect, &name, Kind::Panel),
+            37 => self.form.add(rect, "", Kind::Card),
             23 => self.form.add(rect, &name, Kind::Link),
             26 => self.form.add(rect, "", Kind::Busy),
             24 => self.form.add(rect, &name, Kind::Badge),

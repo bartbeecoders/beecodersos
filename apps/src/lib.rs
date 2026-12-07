@@ -280,6 +280,12 @@ pub mod ui {
         bars.iter().map(|(name, number)| alloc::format!("{name}\t{number}\n")).collect()
     }
 
+    /// A surface of its own for widgets that belong together: lighter than
+    /// the window, round at its corners. Add it before the widgets on it.
+    pub fn card(x: u32, y: u32, w: u32, h: u32) -> Id {
+        add(37, (x, y, w, h), "", 0, 0)
+    }
+
     /// A frame around widgets that belong together, with a name in its top
     /// edge ("": none). Add it before the widgets inside it.
     pub fn panel(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
