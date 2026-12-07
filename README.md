@@ -2077,6 +2077,10 @@ desktop.
   (`desktop-widgets-meter.scn`). Keys (`Kind::Keys`; for apps kind 34,
   `ui::keys`) show which keys to press, each as a small cap: "Ctrl+S"
   is two caps with a plus between them, "Tab Esc" two side by side.
+  A heading's letters are twice the font's size, and smoothed
+  (`ui::large_glyph`, the Scale2x rule): where a stroke slants or bends,
+  its steps are of one pixel, not two. Muted text (5F6B7C on light,
+  9CA7B9 on dark) contrasts about 5 to 1 with what is behind it.
   A card (`Kind::Card`; for apps kind 37, `ui::card`) is a surface of
   its own for what belongs together: lighter than the window, round at
   its corners, a thin line around it and a darker one under it. Widgets

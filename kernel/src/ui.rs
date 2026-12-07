@@ -160,7 +160,7 @@
 //! height (down to half the size the form was laid out for; a smaller
 //! window cuts the form off).
 
-use crate::font::{GLYPH_HEIGHT, GLYPH_WIDTH};
+use crate::font::{FONT, GLYPH_HEIGHT, GLYPH_WIDTH};
 use crate::gfx::{Canvas, Rect};
 use crate::input::Key;
 use crate::symbols::{self, Symbol};
@@ -192,7 +192,7 @@ pub struct Theme {
 pub const LIGHT: Theme = Theme {
     surface: 0xF4F6FA,
     text: 0x1B2430,
-    muted: 0x7A8698,
+    muted: 0x5F6B7C,
     accent: 0x3A6EA5,
     accent_text: 0xFFFFFF,
     control: 0xFFFFFF,
@@ -206,7 +206,7 @@ pub const LIGHT: Theme = Theme {
 pub const DARK: Theme = Theme {
     surface: 0x1B2130,
     text: 0xE8ECF2,
-    muted: 0x8490A4,
+    muted: 0x9CA7B9,
     accent: 0x5B9BE0,
     accent_text: 0x0E1420,
     control: 0x2A3347,
@@ -370,8 +370,46 @@ pub fn text_in(canvas: &Canvas, rect: Rect, text: &str, fg: u32, bg: u32, align:
     };
     let y = rect.y + (rect.height - h) / 2;
     for (i, c) in text.chars().take(count).enumerate() {
-        canvas.glyph(x + i * w, y, crate::vga::cp437(c), fg, bg, scale);
+        let code = crate::vga::cp437(c);
+        if scale == 2 {
+            // Large letters: with their slanted and round strokes smoothed.
+            for (row, bits) in large_glyph(code).iter().enumerate() {
+                let line: [u32; 2 * GLYPH_WIDTH] = core::array::from_fn(|column| if bits & (0x8000 >> column) != 0 { fg } else { bg });
+                canvas.put_row(x + i * w, y + row, &line);
+            }
+        } else {
+            canvas.glyph(x + i * w, y, code, fg, bg, scale);
+        }
     }
+}
+
+/// A character of the font at twice its size, a row of 16 pixels in each
+/// number (the leftmost is bit 15). Not every pixel simply doubled: where
+/// a stroke slants or bends, the steps of two pixels become steps of one
+/// (the Scale2x rule: a quarter of a pixel takes the color of the two
+/// neighbors at its corner when those agree and the ones opposite differ).
+pub fn large_glyph(code: u8) -> [u16; 2 * GLYPH_HEIGHT] {
+    let font = &FONT[code as usize];
+    // Beyond the character's edge: as at the edge, so that what touches it (a line, a block) stays whole.
+    let ink = |x: isize, y: isize| font[y.clamp(0, GLYPH_HEIGHT as isize - 1) as usize] & (0x80 >> x.clamp(0, GLYPH_WIDTH as isize - 1)) != 0;
+    let mut rows = [0u16; 2 * GLYPH_HEIGHT];
+    for y in 0..GLYPH_HEIGHT as isize {
+        for x in 0..GLYPH_WIDTH as isize {
+            let (here, up, down, left, right) = (ink(x, y), ink(x, y - 1), ink(x, y + 1), ink(x - 1, y), ink(x + 1, y));
+            let quarters = [
+                if left == up && left != down && up != right { up } else { here },
+                if up == right && up != left && right != down { right } else { here },
+                if down == left && down != right && left != up { left } else { here },
+                if right == down && right != up && down != left { down } else { here },
+            ];
+            for (i, on) in quarters.into_iter().enumerate() {
+                if on {
+                    rows[2 * y as usize + i / 2] |= 0x8000 >> (2 * x as usize + i % 2);
+                }
+            }
+        }
+    }
+    rows
 }
 
 /// The tick in a check box that is on: 'o' is a pixel of it.
