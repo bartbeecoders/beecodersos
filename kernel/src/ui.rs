@@ -51,6 +51,10 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A note (`Kind::Note`) is words in a box of their own, with a bar of
+//! color at its left: something to know before going on. `set_ink` makes
+//! it red, for what went wrong, or pale.
+//!
 //! Keys (`Kind::Keys`) show which keys to press, each as a small cap:
 //! "Ctrl+S" is two caps with a plus between them, "Tab Esc" two caps
 //! side by side.
@@ -227,6 +231,9 @@ pub fn corner_cover(radius: usize, x: usize, y: usize) -> u32 {
     }
     inside
 }
+
+/// How much of its color the box of a note has (of 256).
+pub const NOTE_TINT: u32 = 36;
 
 /// The keys a text names, and for each whether it is pressed together with
 /// the one before it: a plus joins keys ("Ctrl+S"), a space parts them
@@ -441,6 +448,9 @@ pub enum Kind {
     /// The widget's `text` in as many rows as it needs and its place has:
     /// a row ends after the last word that fits, and at a new line.
     Paragraph,
+    /// The widget's text in a box with a bar of color at its left, in rows
+    /// like a paragraph. Nothing to click.
+    Note,
     /// The keys named in the widget's text, each as a cap. Nothing to click.
     Keys,
     /// How full something is: a bar that warns as it fills. Nothing to click.
@@ -554,7 +564,7 @@ pub struct Widget {
 impl Widget {
     /// Can it be clicked?
     fn active(&self) -> bool {
-        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend | Kind::Avatar | Kind::Meter { .. } | Kind::Keys)
+        self.enabled && self.visible && !matches!(self.kind, Kind::Label | Kind::Heading | Kind::Progress { .. } | Kind::Icon | Kind::Panel | Kind::Line | Kind::Chart | Kind::Badge | Kind::Busy | Kind::Paragraph | Kind::Trend | Kind::Avatar | Kind::Meter { .. } | Kind::Keys | Kind::Note)
     }
 
     /// Can it get the keys (Tab stops at it)?
@@ -1055,7 +1065,7 @@ impl Form {
     /// text (without this), paler, the accent color, or red. Other widgets
     /// color their own words: for them nothing changes.
     pub fn set_ink(&mut self, id: usize, ink: Ink) {
-        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Label | Kind::Heading | Kind::Paragraph) && w.ink != ink) {
+        if let Some(widget) = self.widgets.get_mut(id).filter(|w| matches!(w.kind, Kind::Label | Kind::Heading | Kind::Paragraph | Kind::Note) && w.ink != ink) {
             widget.ink = ink;
             self.dirty = true;
         }
@@ -2087,6 +2097,29 @@ impl Form {
                     // Two pixels thick, and joined to the column before it.
                     canvas.fill_rect(Rect::new(x, y.min(before), 1, y.abs_diff(before) + 2), color);
                     before = y;
+                }
+            }
+            Kind::Note => {
+                if r.width < 24 || r.height < 16 {
+                    return;
+                }
+                // Plain is the accent color: a note is there to be seen.
+                let color = tone(match w.ink {
+                    Ink::Text | Ink::Accent => t.accent,
+                    Ink::Muted => t.muted,
+                    Ink::Danger => t.danger,
+                });
+                let fill = mix(t.surface, color, NOTE_TINT);
+                round_rect(canvas, r, 6, fill, t.surface);
+                canvas.fill_rect(Rect::new(r.x + 1, r.y + 6, 3, r.height - 12), color);
+                let chars: Vec<char> = w.text.chars().collect();
+                let inside = Rect::new(r.x + 14, r.y + 8, r.width - 24, r.height - 14);
+                let (columns, shown) = (inside.width / GLYPH_WIDTH, inside.height / AREA_ROW);
+                if columns > 0 && !chars.is_empty() {
+                    for (line, (start, count)) in Self::area_rows(&chars, columns).iter().enumerate().take(shown) {
+                        let row: String = chars[*start..start + count].iter().filter(|c| **c != '\n').collect();
+                        text_in(canvas, Rect::new(inside.x, inside.y + line * AREA_ROW, inside.width, AREA_ROW), &row, tone(t.text), fill, Align::Left, 1);
+                    }
                 }
             }
             Kind::Paragraph => {

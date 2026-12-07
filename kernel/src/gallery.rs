@@ -119,7 +119,10 @@ impl Gallery {
         form.set_hint(field, "A line for the list");
         let list = form.add_list(Rect::new(336, 100, 280, 150), &PARTS);
         let chosen = form.add(Rect::new(336, 260, 280, 20), "Chosen: Buttons", Kind::Label);
-        let area = form.add(Rect::new(24, 176, 280, 176), AREA_TEXT, Kind::Area { cursor: 0, top: 0 });
+        let area = form.add(Rect::new(24, 176, 280, 112), AREA_TEXT, Kind::Area { cursor: 0, top: 0 });
+        // Under it a note: something to know.
+        let note = form.add(Rect::new(24, 300, 280, 52), "A note: what is typed here stays in the gallery.", Kind::Note);
+        pages[1].push(note);
         let hidden = form.add(Rect::new(336, 292, 280, 20), "A password shows as stars:", Kind::Label);
         let secret = form.add(Rect::new(336, 318, 280, 32), "", Kind::Field { cursor: 0 });
         form.set_secret(secret, true);

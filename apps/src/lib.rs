@@ -314,6 +314,14 @@ pub mod ui {
         add(24, (x, y, w, h), text, 0, 0)
     }
 
+    /// Words in a box of their own with a bar of color at its left:
+    /// something to know before going on. They go on in the next row like
+    /// a paragraph's. `ink(note, RED)` for what went wrong, `PALE` for
+    /// what matters less.
+    pub fn note(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {
+        add(35, (x, y, w, h), text, 0, 0)
+    }
+
     /// Words to read that go on in the next row by themselves, in whatever
     /// width the place has (a label is one line); "\n" starts a new row.
     pub fn paragraph(x: u32, y: u32, w: u32, h: u32, text: &str) -> Id {

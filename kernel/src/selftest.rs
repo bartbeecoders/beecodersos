@@ -90,6 +90,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: an avatar, a disc with letters", ui_avatar),
     ("widgets: a meter, how full", ui_meter),
     ("widgets: keys, each a cap", ui_keys),
+    ("widgets: a note, words in a box", ui_note),
     ("sizes for people (du)", human_sizes),
     ("apps: the sandbox runs the programs that come with the OS", apps_sandbox),
     ("Tab completion: what it adds", tab_completion),
@@ -2098,7 +2099,7 @@ fn ui_for_apps() -> TestResult {
     check_eq!(ui.form.value(slider), 100); // no more than its most
     check_eq!((ui.text(list), ui.text(field), ui.text(99)), (String::from("one"), String::from("typed"), String::new()));
     // No such kind, no such symbol, a place beyond any window: refused.
-    check_eq!(ui.add(35, at, "", 0, 0), None);
+    check_eq!(ui.add(36, at, "", 0, 0), None);
     check_eq!(ui.add(12, at, "", 99, 0), None);
     check_eq!(ui.add(0, [5000, 0, 10, 10], "", 0, 0), None);
     check_eq!(ui.add(0, [0, 0, 10, u32::MAX as u64], "", 0, 0), None);
@@ -4117,6 +4118,73 @@ fn ui_keys() -> TestResult {
     // The gallery shows its own keys.
     let gallery = Gallery::new();
     check!((0..200).filter_map(|id| gallery.form.widget(id)).any(|w| w.kind == Kind::Keys && w.text == "Tab Space Esc"));
+    Ok(())
+}
+
+fn ui_note() -> TestResult {
+    use crate::appui::AppUi;
+    use crate::display::PixelFormat;
+    use crate::gallery::Gallery;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{mix, Form, Ink, Kind, DARK, LIGHT, NOTE_TINT};
+    let surface = Surface::new(240, 120, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(240, 120);
+    let note = form.add(Rect::new(10, 10, 220, 60), "Words to take note of, more than fit in one row of this box.", Kind::Note);
+    let draw = |form: &mut Form| {
+        canvas.fill_rect(Rect::new(0, 0, 240, 120), form.theme.surface);
+        form.draw(&canvas);
+    };
+    // A box in a little of the accent color, with a bar of it at the left; round corners.
+    draw(&mut form);
+    let tint = mix(LIGHT.surface, LIGHT.accent, NOTE_TINT);
+    check!(tint != LIGHT.surface && tint != LIGHT.accent);
+    check_eq!((canvas.pixel(11, 40), canvas.pixel(13, 40), canvas.pixel(16, 40), canvas.pixel(225, 40)), (LIGHT.accent, LIGHT.accent, tint, tint));
+    check_eq!((canvas.pixel(10, 10), canvas.pixel(229, 69), canvas.pixel(120, 10), canvas.pixel(120, 69), canvas.pixel(8, 40), canvas.pixel(231, 40)), (LIGHT.surface, LIGHT.surface, tint, tint, LIGHT.surface, LIGHT.surface));
+    // The words in plain text, in rows inside the box: two of them here, none in its edges.
+    let ink = |rows: core::ops::Range<usize>, columns: core::ops::Range<usize>| rows.flat_map(|y| columns.clone().map(move |x| (x, y))).filter(|(x, y)| canvas.pixel(*x, *y) == LIGHT.text).count();
+    check!(ink(18..36, 24..220) > 100 && ink(36..54, 24..220) > 100);
+    check_eq!((ink(10..18, 10..230), ink(10..70, 14..24), ink(10..70, 220..230)), (0, 0, 0));
+    // Red for what went wrong, pale for what matters less; plain is the accent color again.
+    form.take_dirty();
+    form.set_ink(note, Ink::Danger);
+    check!(form.take_dirty());
+    draw(&mut form);
+    check_eq!((canvas.pixel(11, 40), canvas.pixel(225, 40)), (LIGHT.danger, mix(LIGHT.surface, LIGHT.danger, NOTE_TINT)));
+    form.set_ink(note, Ink::Muted);
+    draw(&mut form);
+    check_eq!((canvas.pixel(11, 40), canvas.pixel(225, 40)), (LIGHT.muted, mix(LIGHT.surface, LIGHT.muted, NOTE_TINT)));
+    form.set_ink(note, Ink::Text);
+    draw(&mut form);
+    check_eq!(canvas.pixel(11, 40), LIGHT.accent);
+    // In the dark theme a dark box.
+    form.set_theme(DARK);
+    draw(&mut form);
+    check_eq!((canvas.pixel(11, 40), canvas.pixel(225, 40), canvas.pixel(8, 40)), (DARK.accent, mix(DARK.surface, DARK.accent, NOTE_TINT), DARK.surface));
+    form.set_theme(LIGHT);
+    // Nothing to click, Tab passes it by. Other words with `set_text`; rows that do not fit are left out.
+    let pressed = form.pointer(100, 40, true);
+    check_eq!((pressed, form.pointer(100, 40, false), form.focus()), (None, None, None));
+    form.set_text(note, "One\ntwo\nthree\nfour\nfive\nsix");
+    draw(&mut form);
+    check_eq!((ink(64..120, 0..240), canvas.pixel(120, 69)), (0, tint));
+    // No words: the box alone. No room: no trouble.
+    form.set_text(note, "");
+    draw(&mut form);
+    check_eq!((ink(10..70, 10..230), canvas.pixel(225, 40)), (0, tint));
+    form.add(Rect::new(10, 80, 12, 10), "Tiny", Kind::Note);
+    form.add(Rect::new(0, 0, 0, 0), "None", Kind::Note);
+    form.draw(&canvas);
+    // For apps: kind 35, its text the words (long ones too); `ui_set` 10 colors it.
+    let mut ui = AppUi::new();
+    let long = "word ".repeat(40);
+    let tip = ui.add(35, [0, 0, 200, 60], &long, 0, 0).ok_or("no note")?;
+    check_eq!((ui.form.widget(tip).map(|w| w.kind), ui.text(tip).len()), (Some(Kind::Note), long.len()));
+    check!(ui.set(tip, 10, 3) && ui.form.widget(tip).is_some_and(|w| w.ink == Ink::Danger) && !ui.set(tip, 10, 4));
+    // The gallery has one.
+    let gallery = Gallery::new();
+    check!((0..200).filter_map(|id| gallery.form.widget(id)).any(|w| w.kind == Kind::Note));
     Ok(())
 }
 
