@@ -60,6 +60,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: the gallery does what its widgets say", ui_gallery),
     ("widgets: a sidebar, the places of a program at the left", ui_sidebar),
     ("widgets: large letters are smoothed, not only doubled", ui_large_letters),
+    ("widgets: a line around what has the keys, after a key only", ui_focus_ring),
     ("widgets: a card, a surface for what belongs together", ui_card),
     ("widgets: the control panel shows its places and the machine's numbers", ui_settings),
     ("widgets: typing in a text field, choosing and scrolling in a list", ui_field_list),
@@ -1804,7 +1805,7 @@ fn ui_widgets() -> TestResult {
     form.set_value(slider, 0);
     form.set_value(check, 0);
     form.draw(&canvas);
-    check_eq!((canvas.pixel(60, 70), canvas.pixel(18, 70)), (LIGHT.track, LIGHT.control));
+    check_eq!((canvas.pixel(60, 70), canvas.pixel(18, 70)), (LIGHT.border, LIGHT.control));
     check_eq!((canvas.pixel(19, 103), canvas.pixel(19, 101)), (LIGHT.control, LIGHT.border));
     // A form larger than its window: what falls outside is not drawn.
     let small = Surface::new(40, 20, PixelFormat::Rgb565).ok_or("no memory for a picture")?;
@@ -7042,5 +7043,35 @@ fn ui_large_letters() -> TestResult {
         let (smooth, plain) = (count(&large_glyph(code)), count(&doubled(code)));
         check!(smooth.abs_diff(plain) * 4 <= plain);
     }
+    Ok(())
+}
+
+fn ui_focus_ring() -> TestResult {
+    use crate::display::PixelFormat;
+    use crate::gfx::{Rect, Surface};
+    use crate::ui::{Form, Kind, LIGHT};
+    let surface = Surface::new(200, 100, PixelFormat::Xrgb8888).ok_or("no memory for a picture")?;
+    let canvas = surface.canvas();
+    let mut form = Form::new(LIGHT);
+    form.set_design(200, 100);
+    // A button at 20..100, 20..52 and a switch (36 x 20) with a name at 20.., 62..86.
+    let button = form.add(Rect::new(20, 20, 80, 32), "Go", Kind::Button { primary: false });
+    let switch = form.add(Rect::new(20, 62, 160, 24), "Dark", Kind::Switch { on: false });
+    // Tab: the keys are at the button, and a line around it says so (3 outside it).
+    form.key(Key::Tab);
+    form.draw(&canvas);
+    check_eq!((form.focus(), canvas.pixel(60, 17), canvas.pixel(60, 60)), (Some(button), LIGHT.accent, LIGHT.surface));
+    // A click on it: the keys stay there, but nobody needs to be told. A key brings the line back.
+    form.pointer(60, 36, true);
+    form.pointer(60, 36, false);
+    form.draw(&canvas);
+    check_eq!((form.focus(), canvas.pixel(60, 17)), (Some(button), LIGHT.surface));
+    form.key(Key::Tab);
+    form.draw(&canvas);
+    // Around a switch the line is round as the switch (20..56, 64..84), and leaves its name out.
+    check_eq!((form.focus(), canvas.pixel(38, 61), canvas.pixel(17, 74), canvas.pixel(59, 74)), (Some(switch), LIGHT.accent, LIGHT.accent, LIGHT.surface));
+    check_eq!((canvas.pixel(18, 62), canvas.pixel(120, 59), canvas.pixel(183, 74)), (LIGHT.surface, LIGHT.surface, LIGHT.surface));
+    // Off, the switch has the color of a border (it shows on a white card); so has what is left of a slider.
+    check_eq!(canvas.pixel(46, 74), LIGHT.border);
     Ok(())
 }
