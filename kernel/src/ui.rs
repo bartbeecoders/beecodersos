@@ -51,6 +51,13 @@
 //! chosen: a click, or Left and Right (`Chosen`). For a handful of short
 //! words that should all be in sight; a select hides them in a menu.
 //!
+//! A sidebar (`Kind::Sidebar`) is the places of a program one under the
+//! other at the window's left, on a surface of its own that is a little
+//! darker: the one that is open has a patch with some of the accent color
+//! behind it and a bar of it at its left. A click, or Up and
+//! Down, opens another (`Chosen`). Tabs do the same for a few pages side
+//! by side; a sidebar has room for more, with longer names.
+//!
 //! A note (`Kind::Note`) is words in a box of their own, with a bar of
 //! color at its left: something to know before going on. `set_ink` makes
 //! it red, for what went wrong, or pale.
@@ -203,6 +210,11 @@ pub const DARK: Theme = Theme {
     track: 0x3A445C,
     danger: 0xF07167,
 };
+
+/// The surface of a sidebar: the window's, a little towards its lines.
+pub fn side_color(theme: &Theme) -> u32 {
+    mix(theme.surface, theme.border, 31)
+}
 
 /// `part` (0 to 255) of `over` on `under`, for each of red, green and blue.
 pub fn mix(under: u32, over: u32, part: u32) -> u32 {
@@ -400,6 +412,11 @@ pub const MAX_AREA: usize = 4000;
 /// The height of a row of a list, the room around its rows, and the width
 /// of the strip at its right where the bar is.
 const ROW: usize = 24;
+/// A sidebar's row, and the room between two.
+const SIDE_ROW: usize = 34;
+const SIDE_GAP: usize = 4;
+/// The room between a sidebar's edges and its rows.
+const SIDE_PAD: usize = 12;
 const LIST_PAD: usize = 3;
 const LIST_BAR: usize = 10;
 
@@ -469,6 +486,9 @@ pub enum Kind {
     /// The widget's `items` side by side in one frame, each as wide as
     /// the others; one of them is chosen.
     Segments { chosen: usize },
+    /// The widget's `items` one under the other, each a row to click; one
+    /// of them is chosen: the places of a program, at the window's left.
+    Sidebar { chosen: usize },
     /// The widget's `text` in a pill in the accent color, as wide as the
     /// text needs; nothing when there is no text. Nothing to click.
     Badge,
@@ -975,6 +995,7 @@ impl Form {
                 Kind::List { .. } => Kind::List { chosen: 0, top: 0 },
                 Kind::Tabs { .. } => Kind::Tabs { chosen: 0 },
                 Kind::Segments { .. } => Kind::Segments { chosen: 0 },
+                Kind::Sidebar { .. } => Kind::Sidebar { chosen: 0 },
                 Kind::Select { .. } => Kind::Select { chosen: 0 },
                 Kind::Chart => Kind::Chart,
                 Kind::Trend => Kind::Trend,
@@ -1001,7 +1022,7 @@ impl Form {
         match self.widgets.get(id).map(|w| w.kind) {
             Some(Kind::Slider { value, .. } | Kind::Progress { value, .. } | Kind::Meter { value, .. } | Kind::Stepper { value, .. } | Kind::Rating { value, .. }) => value,
             Some(Kind::Checkbox { on } | Kind::Switch { on } | Kind::Toggle { on } | Kind::Radio { on, .. }) => on as u32,
-            Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Swatches { chosen } | Kind::Segments { chosen }) => chosen as u32,
+            Some(Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Swatches { chosen } | Kind::Segments { chosen } | Kind::Sidebar { chosen }) => chosen as u32,
             _ => 0,
         }
     }
@@ -1013,7 +1034,7 @@ impl Form {
             self.choose(id, new as usize);
             return;
         }
-        if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. })) {
+        if matches!(self.widgets.get(id).map(|w| w.kind), Some(Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. } | Kind::Sidebar { .. })) {
             self.choose_tab(id, new as usize);
             return;
         }
@@ -1106,6 +1127,11 @@ impl Form {
                 self.forget(id);
             }
         }
+    }
+
+    /// The colors it is drawn in now.
+    pub fn theme(&self) -> Theme {
+        self.theme
     }
 
     pub fn set_theme(&mut self, theme: Theme) {
@@ -1323,14 +1349,30 @@ impl Form {
         (0..count).map(|i| Rect::new(r.x + i * r.width / count, r.y, (i + 1) * r.width / count - i * r.width / count, r.height)).collect()
     }
 
-    /// Choose a tab, a segment, or a choice of a select (the last one, for a number too large).
+    /// Where a sidebar's row is: inside its edges, one under the other.
+    /// None: not a sidebar, or no room for the whole row.
+    fn side_place(w: &Widget, row: usize) -> Option<Rect> {
+        let (r, y) = (w.rect, SIDE_PAD + row * (SIDE_ROW + SIDE_GAP));
+        (matches!(w.kind, Kind::Sidebar { .. }) && row < w.items.len() && y + SIDE_ROW <= r.height && r.width >= 2 * SIDE_PAD + 32)
+            .then(|| Rect::new(r.x + SIDE_PAD, r.y + y, r.width - 2 * SIDE_PAD, SIDE_ROW))
+    }
+
+    /// The row of a sidebar at this place, if any (between two rows, or
+    /// beside them: none).
+    fn side_row(w: &Widget, x: usize, y: usize) -> Option<usize> {
+        let row = y.checked_sub(w.rect.y + SIDE_PAD)? / (SIDE_ROW + SIDE_GAP);
+        Self::side_place(w, row).filter(|p| x >= p.x && x < p.x + p.width && y >= p.y && y < p.y + p.height).map(|_| row)
+    }
+
+    /// Choose a tab, a segment, a row of a sidebar, or a choice of a select (the last one, for a number too large).
     fn choose_tab(&mut self, id: usize, tab: usize) -> Option<Event> {
         let w = self.widgets.get_mut(id)?;
-        let (Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Segments { chosen }) = w.kind else { return None };
+        let (Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Segments { chosen } | Kind::Sidebar { chosen }) = w.kind else { return None };
         let tab = tab.min(w.items.len().checked_sub(1)?);
         w.kind = match w.kind {
             Kind::Tabs { .. } => Kind::Tabs { chosen: tab },
             Kind::Segments { .. } => Kind::Segments { chosen: tab },
+            Kind::Sidebar { .. } => Kind::Sidebar { chosen: tab },
             _ => Kind::Select { chosen: tab },
         };
         self.dirty |= tab != chosen;
@@ -1672,6 +1714,7 @@ impl Form {
                 let segment = Self::segment_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)?;
                 self.choose_tab(id, segment)
             }
+            Kind::Sidebar { .. } if first => Self::side_row(w, x, y).and_then(|row| self.choose_tab(id, row)),
             Kind::Crumbs if first => Self::crumb_at(w, x).map(|part| Event::Chosen(id, part)),
             Kind::Swatches { .. } if first => {
                 let swatch = Self::swatch_rects(w).iter().position(|r| x >= r.x && x < r.x + r.width)?;
@@ -1797,7 +1840,7 @@ impl Form {
         self.hover = at.filter(|id| self.pressed.is_none_or(|p| p == *id));
         self.hover_row = self.hover.filter(|_| !self.scrolling).and_then(|id| {
             let w = &self.widgets[id];
-            let place = if matches!(w.kind, Kind::Tabs { .. } | Kind::Menus { .. }) { Self::tab_at(w, x) } else if w.kind == Kind::Crumbs { Self::crumb_at(w, x) } else { (!Self::on_list_bar(w, x)).then(|| Self::list_row(w, y)).flatten() };
+            let place = if matches!(w.kind, Kind::Tabs { .. } | Kind::Menus { .. }) { Self::tab_at(w, x) } else if w.kind == Kind::Crumbs { Self::crumb_at(w, x) } else if matches!(w.kind, Kind::Sidebar { .. }) { Self::side_row(w, x, y) } else { (!Self::on_list_bar(w, x)).then(|| Self::list_row(w, y)).flatten() };
             place.map(|place| (id, place))
         });
         self.dirty |= event.is_some() || before != (self.hover, self.pressed, self.focus, self.hover_row);
@@ -1864,8 +1907,10 @@ impl Form {
                 self.dirty |= other != shown;
                 None
             }
-            (Key::Up, Kind::Select { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
-            (Key::Down, Kind::Select { chosen }) => self.choose_tab(id, chosen + 1),
+            (Key::Up, Kind::Select { chosen } | Kind::Sidebar { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
+            (Key::Down, Kind::Select { chosen } | Kind::Sidebar { chosen }) => self.choose_tab(id, chosen + 1),
+            (Key::Home, Kind::Sidebar { .. }) => self.choose_tab(id, 0),
+            (Key::End, Kind::Sidebar { .. }) => self.choose_tab(id, usize::MAX),
             (Key::Left, Kind::Swatches { chosen }) => self.choose_swatch(id, chosen.saturating_sub(1)),
             (Key::Right, Kind::Swatches { chosen }) => self.choose_swatch(id, chosen + 1),
             (Key::Left, Kind::Tabs { chosen } | Kind::Segments { chosen }) => self.choose_tab(id, chosen.saturating_sub(1)),
@@ -2014,7 +2059,7 @@ impl Form {
         let middle = |height: usize| r.y + r.height.saturating_sub(height) / 2;
         let focused = self.focus == Some(id) && w.active();
         // A field and a list show it in their own border.
-        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::Area { .. } | Kind::List { .. } | Kind::Tabs { .. } | Kind::Menus { .. } | Kind::Swatches { .. }) {
+        if focused && !matches!(w.kind, Kind::Field { .. } | Kind::Area { .. } | Kind::List { .. } | Kind::Tabs { .. } | Kind::Menus { .. } | Kind::Swatches { .. } | Kind::Sidebar { .. }) {
             // The keys go here: a line around it.
             round_box(canvas, Rect::new(r.x.saturating_sub(3), r.y.saturating_sub(3), r.width + 6, r.height + 6), 8, t.surface, t.accent, t.surface);
         }
@@ -2037,6 +2082,26 @@ impl Form {
                 if half > 0 && name.width > 12 {
                     canvas.fill_rect(name, t.surface);
                     text_in(canvas, Rect::new(name.x + 6, name.y, name.width - 12, name.height), &w.text, tone(t.muted), t.surface, Align::Left, 1);
+                }
+            }
+            Kind::Sidebar { chosen } => {
+                // A surface of its own, a little darker than the window's.
+                let side = side_color(t);
+                canvas.fill_rect(r, side);
+                for (row, name) in w.items.iter().enumerate() {
+                    let Some(place) = Self::side_place(w, row) else { break };
+                    // The open place: a patch with a little of the accent
+                    // color and a bar of it; under the pointer: a shade darker.
+                    // With the keys here the patch is stronger.
+                    let back = tone(if row == chosen { mix(side, t.accent, if focused { 56 } else { 36 }) } else if self.hover_row == Some((id, row)) { mix(side, t.text, 16) } else { side });
+                    if back != side {
+                        round_rect(canvas, place, 8, back, side);
+                    }
+                    if row == chosen {
+                        round_rect(canvas, Rect::new(place.x + 5, place.y + 9, 3, SIDE_ROW - 18), 1, tone(t.accent), back);
+                    }
+                    let words = Rect::new(place.x + 18, place.y + 1, place.width - 24, place.height - 2);
+                    text_in(canvas, words, name, tone(t.text), back, Align::Left, 1);
                 }
             }
             Kind::Segments { chosen } => {

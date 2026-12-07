@@ -153,6 +153,11 @@ pub fn open_widgets() -> Result<usize, &'static str> {
     open("Widgets", "widgets", false, crate::gallery::run)
 }
 
+/// Open the control panel (`settings`): this machine, and how it looks.
+pub fn open_settings() -> Result<usize, &'static str> {
+    open("Settings", "settings", false, crate::settings::run)
+}
+
 /// Open the system monitor in a window.
 pub fn open_monitor() -> Result<usize, &'static str> {
     open("Monitor", "monitor", false, crate::monitor::run)

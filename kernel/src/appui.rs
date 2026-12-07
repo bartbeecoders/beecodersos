@@ -175,6 +175,12 @@ impl AppUi {
                 self.form.set_value(id, a);
                 id
             }
+            36 => {
+                let id = self.form.add(rect, "", Kind::Sidebar { chosen: 0 });
+                self.form.set_items(id, choices.iter().map(|choice| String::from(*choice)).collect());
+                self.form.set_value(id, a);
+                id
+            }
             11 => self.form.add_select(rect, &choices),
             12 => self.form.add_icon(rect, symbols::ALL.get(a as usize)?.0),
             13 if self.pictures < MAX_PICTURES => {
@@ -302,7 +308,7 @@ impl AppUi {
         match self.form.widget(id).map(|w| w.kind) {
             Some(Kind::List { .. }) if self.form.widget(id).is_some_and(|w| !w.columns.is_empty()) => self.form.set_items(id, rows(text)),
             Some(Kind::Chart) => self.form.set_items(id, rows(text)),
-            Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. } | Kind::Trend | Kind::Crumbs) => self.form.set_items(id, lines(text)),
+            Some(Kind::List { .. } | Kind::Tabs { .. } | Kind::Select { .. } | Kind::Segments { .. } | Kind::Sidebar { .. } | Kind::Trend | Kind::Crumbs) => self.form.set_items(id, lines(text)),
             Some(Kind::Area { .. } | Kind::Paragraph) => self.form.set_text(id, &long(text)),
             Some(Kind::Menus { .. }) => self.form.set_menus(id, menus(text)),
             Some(_) => self.form.set_text(id, &short(text)),
@@ -315,7 +321,7 @@ impl AppUi {
     pub fn text(&self, id: usize) -> String {
         let Some(widget) = self.form.widget(id) else { return String::new() };
         match widget.kind {
-            Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Segments { chosen } => widget.items.get(chosen).cloned().unwrap_or_default(),
+            Kind::List { chosen, .. } | Kind::Tabs { chosen } | Kind::Select { chosen } | Kind::Segments { chosen } | Kind::Sidebar { chosen } => widget.items.get(chosen).cloned().unwrap_or_default(),
             _ => widget.text.clone(),
         }
     }

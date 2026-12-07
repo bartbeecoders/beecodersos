@@ -379,7 +379,7 @@ they agree (`tab-complete.scn`).
 **Commands:** `help`, `whoami`, `users`, `useradd`, `userdel`, `passwd`, `login`, `logout`, `clear`, `echo`, `ls`, `cd`, `pwd`,
 `cat`, `head`, `tail`, `wc`, `grep`, `touch`, `mkdir`, `rm`, `mv`, `cp`, `tree`, `df`, `layout`, `history`,
 `mem`, `swap`, `about`, `calc`, `date`, `timezone`, `uptime`, `log`, `wish`, `feedback`, `ask`, `explain`, `do`, `ai`,
-`llm`, `slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `widgets`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
+`llm`, `slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `widgets`, `settings`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
 
 **Text tools** (`kernel/src/textops.rs`, self-tested; `text-tools.scn`):
 `head` / `tail [-n N | -N] FILE` show the first or last lines (10 unless N
@@ -2077,6 +2077,11 @@ desktop.
   (`desktop-widgets-meter.scn`). Keys (`Kind::Keys`; for apps kind 34,
   `ui::keys`) show which keys to press, each as a small cap: "Ctrl+S"
   is two caps with a plus between them, "Tab Esc" two side by side.
+  A sidebar (`Kind::Sidebar`; for apps kind 36, `ui::sidebar`) is the
+  places of a program one under the other at the window's left, on a
+  surface of its own that is a little darker: the open one has a patch
+  with some of the accent color and a bar of it; a click, or Up, Down,
+  Home and End, opens another (`desktop-settings.scn`).
   A note (`Kind::Note`; for apps kind 35, `ui::note`) is words in a
   box of their own with a bar of color at its left, in rows like a
   paragraph: something to know before going on; `set_ink` makes it red
@@ -2121,6 +2126,13 @@ desktop.
   `desktop-widgets-more.scn`) (a line typed in its field goes
   into its list, a select changes the accent color, "Reset" asks first);
   Esc leaves, and **q** too while no text field has the keys.
+  `settings` opens the control panel (`kernel/src/settings.rs`): a real
+  program made of the widgets, with a sidebar for its places (System,
+  Memory, Appearance, About), the machine's numbers, a meter for the
+  kernel's memory and one for the swap disk, and the theme and accent
+  color of its own window. New widgets are tried there, and a critic (an
+  AI agent that gets its screenshots) says each round what looks dated;
+  `desktop-settings.scn`.
   `desktop-widgets.scn` hovers, drags the slider, flips the theme, opens
   the menu, answers the question, changes tabs, chooses in the list and
   types in the field with a USB mouse and keyboard. Not there yet: menu

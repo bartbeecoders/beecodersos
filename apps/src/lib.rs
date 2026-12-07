@@ -478,6 +478,13 @@ pub mod ui {
         add(25, (x, y, w, h), &choices.join("\n"), chosen as u32, 0)
     }
 
+    /// The places of a program one under the other, for the window's left
+    /// side: a row each (38 pixels with the room between two), the open
+    /// one marked: `Event::Chosen`, `value` tells which.
+    pub fn sidebar(x: u32, y: u32, w: u32, h: u32, places: &[&str], chosen: usize) -> Id {
+        add(36, (x, y, w, h), &places.join("\n"), chosen as u32, 0)
+    }
+
     /// A handful of choices in a menu that opens under it.
     pub fn select(x: u32, y: u32, w: u32, h: u32, choices: &[&str]) -> Id {
         add(11, (x, y, w, h), &choices.join("\n"), 0, 0)
