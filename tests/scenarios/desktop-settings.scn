@@ -1,23 +1,27 @@
 # The control panel: a window with a sidebar at its left (its own surface,
 # a little darker) and the open place's page at the right. Its content is
-# at 38,62 on the screen; the sidebar's rows are 168 wide from 50, the
-# first at 74..108, the second at 112..146.
+# at 38,62 on the screen; the sidebar's rows are 152 wide from 50, the
+# first at 74..108, the second at 112..146. Before each name a symbol
+# (16 x 16 from 60 on): the open place's in the accent color, the others' pale.
 @usb kbd mouse
 $ layout us
 $ settings
 the control panel in a new window: Esc leaves
 $ sleep 1
 # The sidebar's surface, the first row's patch, the page beside it, and
-# on the page a card: a white sheet (254..654, 150..327) with rows.
-@screenshot 1920x1080 pixels 42,262=eceff5 138,82=d3ddea 138,120=eceff5 338,400=f4f6fa 338,162=ffffff
+# on the page a card: a white sheet (238..654, 150..327) with rows. The
+# chip of "System" (its top edge) in the accent color, the top bar of
+# "Memory" pale.
+@screenshot 1920x1080 pixels 42,262=eceff5 138,82=d3ddea 138,120=eceff5 338,400=f4f6fa 338,162=ffffff 66,85=3a6ea5 66,122=5f6b7c
 # The pointer starts in the middle (960,540). A click on "Memory": its
 # row has the patch (stronger: the keys are there now), and its page the
-# meter of the kernel's memory on its card, at 270..638, 196..204.
+# meter of the kernel's memory on its card, at 254..638, 196..204. Its
+# symbol has the accent color now, the chip is pale.
 @mouse -826 -411
 @button left down
 @button left up
 $ sleep 1
-@screenshot 1920x1080 pixels 138,82=eceff5 138,120=c5d3e3 274,200=3a6ea5 630,200=d3dae4 338,162=ffffff
+@screenshot 1920x1080 pixels 138,82=eceff5 138,120=c5d3e3 274,200=3a6ea5 630,200=d3dae4 338,162=ffffff 66,122=3a6ea5 66,85=5f6b7c
 # Down with the keys: "Appearance", where Tab reaches the switch "Dark
 # theme" and Space makes the window dark.
 @keys down tab spc

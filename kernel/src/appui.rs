@@ -38,6 +38,8 @@
 //!          16 radio button (a: on, b: its group: one of a group is on),
 //!          15 menu bar (text: a line for each title, and under it a line
 //!          that starts with a space for each entry of its menu)
+//!          36 sidebar (text: a line for each place, which may begin with
+//!          a symbol's number (its place in `symbols::ALL` + 1) and a tab; a: the open one),
 //!   set:   0 value, 1 enabled, 2 visible, 3 symbol (its place + 1; 0: none),
 //!          7 a field is secret (what is typed shows as stars),
 //!          8 where a label's or heading's words stand: 0 left, 1 middle, 2 right,
@@ -178,7 +180,12 @@ impl AppUi {
             }
             36 => {
                 let id = self.form.add(rect, "", Kind::Sidebar { chosen: 0 });
-                self.form.set_items(id, choices.iter().map(|choice| String::from(*choice)).collect());
+                // A place may have a symbol: its number (its place in
+                // `symbols::ALL` + 1) and a tab before the name.
+                let places = rows(text);
+                let symbol = |place: &str| place.split_once('\t').and_then(|(number, _)| symbols::ALL.get(number.parse::<usize>().ok()?.checked_sub(1)?)).map(|(symbol, _)| *symbol);
+                self.form.set_marks(id, places.iter().map(|place| symbol(place)).collect());
+                self.form.set_items(id, places.iter().map(|place| short(place.split_once('\t').map_or(place.as_str(), |(_, name)| name))).collect());
                 self.form.set_value(id, a);
                 id
             }

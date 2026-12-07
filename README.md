@@ -2091,7 +2091,10 @@ desktop.
   places of a program one under the other at the window's left, on a
   surface of its own that is a little darker: the open one has a patch
   with some of the accent color and a bar of it; a click, or Up, Down,
-  Home and End, opens another (`desktop-settings.scn`).
+  Home and End, opens another (`desktop-settings.scn`). A place can have
+  a symbol before its name (`Form::set_marks`; for apps
+  `ui::sidebar_with_symbols`): the open place's has the accent color,
+  the others' are pale, and there is no bar then.
   A note (`Kind::Note`; for apps kind 35, `ui::note`) is words in a
   box of their own with a bar of color at its left, in rows like a
   paragraph: something to know before going on; `set_ink` makes it red
@@ -2110,9 +2113,10 @@ desktop.
   lines than rows it has a bar at the right to drag. Tabs are a row of
   names, one chosen (a click, or Left and Right): the program shows that
   page's widgets and hides the others with `set_visible` (hidden widgets
-  are not drawn and take no clicks or keys). `kernel/src/symbols.rs` has 14
+  are not drawn and take no clicks or keys). `kernel/src/symbols.rs` has 18
   symbols of 16 x 16 pixels in one color (check, cross, plus, minus,
-  folder, file, search, home, star, heart, info, warning, play, trash),
+  folder, file, search, home, star, heart, info, warning, play, trash,
+  chip, memory, contrast, gear),
   drawn in the source as text; a button may carry one before its text
   (`set_icon`), and `add_icon` shows one by itself, twice as large where
   there is room. Two things lie over the other widgets: a select shows one

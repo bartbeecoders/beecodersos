@@ -6818,6 +6818,7 @@ fn ui_sidebar() -> TestResult {
     use crate::appui::AppUi;
     use crate::display::PixelFormat;
     use crate::gfx::{Rect, Surface};
+    use crate::symbols::Symbol;
     use crate::ui::{mix, side_color, Event, Form, Kind, DARK, LIGHT};
     let names = |lines: &[&str]| lines.iter().map(|line| String::from(*line)).collect::<Vec<_>>();
     let mut form = Form::new(LIGHT);
@@ -6881,6 +6882,30 @@ fn ui_sidebar() -> TestResult {
     check_eq!((ui.form.widget(places).map(|w| w.kind), ui.text(places).as_str()), (Some(Kind::Sidebar { chosen: 1 }), "Files"));
     check!(ui.set_text(places, "X\nY\n"));
     check_eq!(ui.text(places).as_str(), "X");
+    // Symbols before the names: the open place's in the accent color, the
+    // others' pale, and no bar. A row without one keeps its bar when open.
+    let mut form = Form::new(LIGHT);
+    form.set_design(300, 200);
+    let side = form.add(Rect::new(0, 0, 160, 200), "", Kind::Sidebar { chosen: 0 });
+    form.set_items(side, ["One", "Two", "Three"].map(String::from).to_vec());
+    form.set_marks(side, alloc::vec![Some(Symbol::Chip), Some(Symbol::Memory)]);
+    form.draw(&canvas);
+    // The chip's top edge is its row 2 (12 + 9 + 2 = 23), from 12 + 10 + 2 on; the top bar of "Memory" its row 1.
+    check!(Symbol::Chip.pixel(4, 2) && Symbol::Memory.pixel(4, 1) && !Symbol::Memory.pixel(4, 0));
+    check_eq!((canvas.pixel(26, 23), canvas.pixel(26, 50 + 9 + 1), canvas.pixel(26, 50 + 9)), (LIGHT.accent, LIGHT.muted, back));
+    // No bar where one without a symbol has it (17..20, 21..37).
+    check_eq!(canvas.pixel(18, 22), mix(back, LIGHT.accent, 36));
+    form.set_value(side, 2);
+    form.draw(&canvas);
+    check_eq!((canvas.pixel(26, 23), canvas.pixel(18, 88 + 17)), (LIGHT.muted, LIGHT.accent));
+    // Not for other widgets; and for apps a number and a tab before a name.
+    let label = form.add(Rect::new(200, 0, 80, 20), "x", Kind::Label);
+    form.set_marks(label, alloc::vec![Some(Symbol::Gear)]);
+    check!(form.widget(label).is_some_and(|w| w.marks.is_empty()));
+    let mut ui = AppUi::new();
+    let places = ui.add(36, [0, 0, 160, 200], "15\tOne\nTwo\n99\tThree\nx\tFour", 1, 0).ok_or("no sidebar")?;
+    let w = ui.form.widget(places).ok_or("no widget")?;
+    check_eq!((w.items.clone(), w.marks.clone()), (["One", "Two", "Three", "Four"].map(String::from).to_vec(), alloc::vec![Some(Symbol::Chip), None, None, None]));
     Ok(())
 }
 
