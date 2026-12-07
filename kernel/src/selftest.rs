@@ -59,6 +59,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("widgets: clicks, drags and keys become events, and what is drawn", ui_widgets),
     ("widgets: the gallery does what its widgets say", ui_gallery),
     ("widgets: a sidebar, the places of a program at the left", ui_sidebar),
+    ("widgets: large letters are smoothed, not only doubled", ui_large_letters),
     ("widgets: a card, a surface for what belongs together", ui_card),
     ("widgets: the control panel shows its places and the machine's numbers", ui_settings),
     ("widgets: typing in a text field, choosing and scrolling in a list", ui_field_list),
@@ -6986,5 +6987,31 @@ fn ui_card() -> TestResult {
     let mut ui = AppUi::new();
     let sheet = ui.add(37, [10, 10, 200, 100], "", 0, 0).ok_or("no card")?;
     check_eq!(ui.form.widget(sheet).map(|w| w.kind), Some(Kind::Card));
+    Ok(())
+}
+
+fn ui_large_letters() -> TestResult {
+    use crate::font::{FONT, GLYPH_HEIGHT, GLYPH_WIDTH};
+    use crate::ui::large_glyph;
+    // Every pixel doubled, the way it was: what smoothing is compared with.
+    let doubled = |code: u8| -> [u16; 2 * GLYPH_HEIGHT] {
+        core::array::from_fn(|row| (0..GLYPH_WIDTH).filter(|x| FONT[code as usize][row / 2] & (0x80 >> x) != 0).fold(0, |bits, x| bits | 0xC000 >> (2 * x)))
+    };
+    // Nothing stays nothing, a full block stays full.
+    check!(large_glyph(b' ').iter().all(|row| *row == 0) && large_glyph(0xDB).iter().all(|row| *row == 0xFFFF));
+    // Straight strokes only (a line across, the block's halves): doubled, no more.
+    for code in [b'-', b'_', b'=', 0xDC, 0xDD] {
+        check_eq!(large_glyph(code), doubled(code));
+    }
+    // A slanted stroke: steps of one pixel now, so the two rows of a font row differ somewhere.
+    let slash = large_glyph(b'/');
+    check!(slash != doubled(b'/') && (0..GLYPH_HEIGHT).any(|y| slash[2 * y] != slash[2 * y + 1]));
+    // No letter, digit or sign gains or loses much: its ink is within a
+    // quarter of the doubled one's (a full stop is all corners: 4 pixels of 16).
+    let count = |rows: &[u16; 2 * GLYPH_HEIGHT]| rows.iter().map(|row| row.count_ones()).sum::<u32>();
+    for code in b'!'..=b'~' {
+        let (smooth, plain) = (count(&large_glyph(code)), count(&doubled(code)));
+        check!(smooth.abs_diff(plain) * 4 <= plain);
+    }
     Ok(())
 }

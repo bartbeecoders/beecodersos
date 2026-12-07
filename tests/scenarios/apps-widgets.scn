@@ -19,7 +19,7 @@ $ sleep 1
 # would begin at the left (342) there is nothing.
 @screenshot 1920x1080 pixels 550,410=1b2430 550,414=1b2430 651,414=1b2430 342,410=f4f6fa 343,414=f4f6fa 548,412=f4f6fa
 # In the empty field a hint, pale: the upright of its first letter, "W".
-@screenshot 1920x1080 pixels 70,130=b1b8c2 70,134=b1b8c2 72,130=ffffff
+@screenshot 1920x1080 pixels 70,130=a1a8b2 70,134=a1a8b2 72,130=ffffff
 # A click in the field, a task typed, Enter: it is the list's first line, chosen.
 @mouse -760 -406
 @button left down

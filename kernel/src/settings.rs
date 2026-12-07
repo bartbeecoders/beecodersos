@@ -136,7 +136,6 @@ impl Settings {
             card(form, &mut pages[1], y, 73);
             name(form, &mut pages[1], y, text);
             let amount = value(form, &mut pages[1], y);
-            form.set_ink(amount, Ink::Text);
             let meter = form.add(Rect::new(CARD_X + 16, y + 46, CARD_WIDTH - 32, 8), "", Kind::Meter { value: 0, max: 100 });
             pages[1].push(meter);
             (amount, meter)
