@@ -67,10 +67,10 @@ pub fn layout(disk_sectors: u64) -> Option<[Part; 3]> {
 
 /// The first sector of the installed disk: the image's boot code, and the
 /// partition table for this disk (the boot partition is the active one).
-pub fn first_sector(image_sector: &Block, parts: &[Part; 3]) -> Block {
+pub fn first_sector(image_sector: &Block, parts: &[Part]) -> Block {
     let mut sector = *image_sector;
     sector[446..510].fill(0);
-    for (i, &(kind, start, len)) in parts.iter().enumerate() {
+    for (i, &(kind, start, len)) in parts.iter().take(4).enumerate() {
         let e = &mut sector[446 + i * 16..462 + i * 16];
         e[0] = if i == 0 { 0x80 } else { 0 };
         // Cylinder/head/sector fields: "use the sector numbers" (as bootdisk.py writes them).
@@ -210,7 +210,7 @@ pub fn inspect<D: BlockDevice>(disk: &mut D) -> Result<Contents, FsError> {
         return Ok(Contents::Other(String::from("data without a partition table")));
     }
     let ours = parts[0] == (FAT_TYPE, BOOT_START, BOOT_SECTORS)
-        && parts.iter().skip(1).all(|p| p.0 == BEEFS_PARTITION_TYPE || p.0 == DATA_PARTITION_TYPE)
+        && parts.iter().skip(1).all(|p| [BEEFS_PARTITION_TYPE, DATA_PARTITION_TYPE, crate::swap::PARTITION_TYPE].contains(&p.0))
         && parts.iter().any(|p| p.0 == BEEFS_PARTITION_TYPE);
     if ours {
         // The slot state is near the start of the boot partition: look for it there.
@@ -223,6 +223,9 @@ pub fn inspect<D: BlockDevice>(disk: &mut D) -> Result<Contents, FsError> {
             }
         }
         return Ok(Contents::Installed { build, data: parts.iter().any(|p| p.0 == DATA_PARTITION_TYPE) });
+    }
+    if parts.iter().all(|p| p.0 == crate::swap::PARTITION_TYPE) {
+        return Ok(Contents::Other(String::from("swap space of BeeCodersOs")));
     }
     let kinds: Vec<String> = parts.iter().map(|p| format!("{:02x}", p.0)).collect();
     let what = if parts.iter().any(|p| p.0 == 0xEE) { "a GPT partition table" } else { "partitions of another system" };
@@ -520,6 +523,9 @@ pub fn reinstall<D: BlockDevice>(disk: &mut D, image: &[u8], mut step: impl FnMu
         }
     }
     step("writing the boot code (the partition table stays as it is)");
-    disk.write_block(0, &first_sector(sector(0), &[table[0], os, data])).and_then(|_| disk.flush()).map_err(|e| fail("writing the first sector", e))?;
+    // (a swap partition, which `swap create` adds behind them, stays too)
+    let mut parts = alloc::vec![table[0], os, data];
+    parts.extend(table.iter().copied().filter(|p| p.0 == crate::swap::PARTITION_TYPE));
+    disk.write_block(0, &first_sector(sector(0), &parts)).and_then(|_| disk.flush()).map_err(|e| fail("writing the first sector", e))?;
     Ok(())
 }

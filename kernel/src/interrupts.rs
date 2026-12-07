@@ -194,6 +194,11 @@ pub fn wait_until(ready: impl Fn() -> bool) {
 extern "C" fn interrupt_dispatch(frame: &mut InterruptFrame) {
     let vector = frame.vector as u8;
     if vector < IRQ_BASE {
+        // A page fault on memory that lives on a disk is no crash: swap.rs
+        // brings the page in, and the processor tries again.
+        if vector == 14 && crate::swap::page_fault(crate::paging::fault_address()) {
+            return;
+        }
         exception(frame);
     }
     let irq = vector - IRQ_BASE;

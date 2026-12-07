@@ -49,12 +49,13 @@ impl Shell {
         for (name, size) in &models {
             match loaded.as_ref().filter(|l| l.name == *name) {
                 Some(l) => println!(
-                    "  {name:<10} {:>10}  loaded: {} (looks back {} tokens, {} in use; {} of memory)",
+                    "  {name:<10} {:>10}  loaded: {} (looks back {} tokens, {} in use; {} of memory{})",
                     human_size(*size),
                     l.title,
                     l.context,
                     l.used,
-                    human_size(l.memory as u64)
+                    human_size(l.memory as u64),
+                    if l.swapped { ", its file on the swap disk" } else { "" }
                 ),
                 None => println!("  {name:<10} {:>10}", human_size(*size)),
             }
@@ -212,7 +213,8 @@ impl Shell {
         }
         if let Some(l) = llm::info() {
             let ms = time::uptime_ms() - start;
-            println!("loaded {}: {} (looks back {} tokens; {} of memory) in {}.{} s", l.name, l.title, l.context, human_size(l.memory as u64), ms / 1000, ms % 1000 / 100);
+            let swapped = if l.swapped { ", its file on the swap disk: slower" } else { "" };
+            println!("loaded {}: {} (looks back {} tokens; {} of memory{swapped}) in {}.{} s", l.name, l.title, l.context, human_size(l.memory as u64), ms / 1000, ms % 1000 / 100);
         }
         true
     }

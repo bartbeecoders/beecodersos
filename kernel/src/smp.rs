@@ -226,6 +226,25 @@ pub fn busy_cycles() -> Vec<u64> {
     (1..running()).map(|i| BUSY_CYCLES[i].load(SeqCst)).collect()
 }
 
+/// Per processor, by the number its local APIC has: which one it is here
+/// (0: the first one, which runs the kernel; the others as `ap_entry`
+/// counted them).
+static SLOT_OF: [AtomicUsize; 256] = [const { AtomicUsize::new(0) }; 256];
+
+/// The local APIC number of the processor this runs on.
+fn apic_id() -> usize {
+    (cpu::cpuid(1, 0).1 >> 24) as usize
+}
+
+/// Which processor this runs on: 0 for the first one, 1 and up for the
+/// ones `start` started.
+pub fn slot() -> usize {
+    if running() == 1 {
+        return 0;
+    }
+    SLOT_OF[apic_id()].load(SeqCst)
+}
+
 /// How many processors run this OS now (1 until `start`).
 pub fn running() -> usize {
     1 + ONLINE.load(SeqCst)
@@ -316,6 +335,7 @@ extern "C" fn ap_entry() -> ! {
     }
     let mwait = setup.mwait;
     let me = ONLINE.fetch_add(1, SeqCst) + 1;
+    SLOT_OF[apic_id()].store(me, SeqCst);
     let mut seen = 0;
     loop {
         // Sleep until a job is announced.
@@ -333,7 +353,8 @@ extern "C" fn ap_entry() -> ! {
         }
         seen = JOBS.load(SeqCst);
         let start = crate::time::rdtsc();
-        work();
+        work(me);
+        crate::swap::asleep(me);
         if let Some(busy) = BUSY_CYCLES.get(me) {
             busy.fetch_add(crate::time::rdtsc().wrapping_sub(start), SeqCst);
         }
@@ -353,10 +374,13 @@ static BUSY: AtomicUsize = AtomicUsize::new(0);
 /// The job's function, as the two words of a `&dyn Fn(usize)`.
 static JOB: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 
-/// Take pieces of the current job until none are left.
-fn work() {
+/// Take pieces of the current job until none are left. `slot` is this
+/// processor's number.
+fn work(slot: usize) {
     BUSY.fetch_add(1, SeqCst);
     loop {
+        // Between two pieces this processor holds no address of swap memory.
+        crate::swap::keep_up(slot);
         let piece = NEXT.load(SeqCst);
         if piece >= TOTAL.load(SeqCst) {
             break;
@@ -413,13 +437,15 @@ pub fn run(count: usize, job: &(dyn Fn(usize) + Sync)) {
     NEXT.store(0, SeqCst);
     TOTAL.store(count, SeqCst);
     JOBS.fetch_add(1, SeqCst); // wakes the others
-    work();
+    work(0);
     while DONE.load(SeqCst) < count {
+        crate::swap::keep_up(0);
         core::hint::spin_loop();
     }
     // No more pieces; wait for latecomers that are still looking.
     TOTAL.store(0, SeqCst);
     while BUSY.load(SeqCst) != 0 {
+        crate::swap::keep_up(0);
         core::hint::spin_loop();
     }
     ACTIVE.store(false, SeqCst);

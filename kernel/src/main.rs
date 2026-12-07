@@ -81,6 +81,7 @@ mod serial;
 mod session;
 mod shell;
 mod storage;
+mod swap;
 mod testmode;
 mod thread;
 mod time;
@@ -172,6 +173,7 @@ pub extern "C" fn kernel_main(multiboot_magic: u32, multiboot_info: u32) -> ! {
     shell.load_desktop();
     shell.load_wallpaper();
     shell.load_cpus();
+    shell.load_swap();
     shell.load_timezone();
     clock::start();
     shell.load_network();

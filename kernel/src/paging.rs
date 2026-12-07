@@ -100,3 +100,87 @@ pub fn write_combine(addr: u64, len: u64) -> Result<(), &'static str> {
     }
     Ok(())
 }
+
+// --- small pages, for memory that lives on a disk (swap.rs) ------------------------------
+//
+// boot.s maps the first 4 GiB (the first entry of the top table) and
+// nothing else. Memory kept on a disk appears far above that, in small
+// (4 KiB) pages that come and go one by one. The tables for them are made
+// here, from the kernel heap; the boot tables for the first 4 GiB are not
+// changed.
+
+pub const PAGE: u64 = 4096;
+pub const WRITABLE: u64 = 1 << 1;
+pub const ACCESSED: u64 = 1 << 5;
+pub const DIRTY: u64 = 1 << 6;
+pub const PAGE_PRESENT: u64 = PRESENT;
+
+/// Where `addr` is found in the four levels of tables, top first.
+pub fn indexes(addr: u64) -> [usize; 4] {
+    [39, 30, 21, 12].map(|shift| (addr >> shift) as usize & 511)
+}
+
+/// Is `addr` one the processor accepts (48 bits, the rest a copy of bit 47)?
+pub fn canonical(addr: u64) -> bool {
+    let top = addr >> 47;
+    top == 0 || top == 0x1FFFF
+}
+
+fn top_table() -> *mut u64 {
+    let cr3: u64;
+    unsafe { asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
+    (cr3 & ADDR_MASK) as *mut u64
+}
+
+/// The entry that maps the small page at `addr`. With `make`, tables that
+/// are missing on the way are made (from the heap, never given back);
+/// without it nothing is allocated, so it is safe where the heap may be
+/// busy (a page fault). None: no table there, no memory for one, or the
+/// address belongs to a large page.
+pub fn entry(addr: u64, make: bool) -> Option<*mut u64> {
+    if !canonical(addr) {
+        return None;
+    }
+    let mut table = top_table();
+    let path = indexes(addr);
+    for index in &path[..3] {
+        // SAFETY: tables are identity-mapped kernel memory; entries are
+        // read and written whole.
+        unsafe {
+            let slot = table.add(*index);
+            let mut value = slot.read_volatile();
+            if value & PRESENT == 0 {
+                if !make {
+                    return None;
+                }
+                let layout = alloc::alloc::Layout::from_size_align(PAGE as usize, PAGE as usize).ok()?;
+                let page = alloc::alloc::alloc_zeroed(layout);
+                if page.is_null() {
+                    return None;
+                }
+                value = page as u64 | PRESENT | WRITABLE;
+                slot.write_volatile(value);
+            } else if value & LARGE != 0 {
+                return None;
+            }
+            table = (value & ADDR_MASK) as *mut u64;
+        }
+    }
+    Some(unsafe { table.add(path[3]) })
+}
+
+/// Make this processor forget every address it has looked up.
+pub fn forget_all() {
+    unsafe {
+        let cr3: u64;
+        asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags));
+        asm!("mov cr3, {}", in(reg) cr3, options(nomem, nostack, preserves_flags));
+    }
+}
+
+/// The address the last page fault was about.
+pub fn fault_address() -> u64 {
+    let cr2: u64;
+    unsafe { asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags)) };
+    cr2
+}

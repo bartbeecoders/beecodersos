@@ -1,0 +1,17 @@
+# `install` leaves a disk alone while it is in use as swap memory: the
+# pager writes where the swap partition was when it was switched on.
+@sata
+@blank-disk 64
+@install-medium
+$ swap create sata0 32
+sata0 has a swap partition of 32 MiB now ('swap on' uses it)
+$ swap on
+~ ^swap is on: 32 MiB of sata0 as memory
+$ install sata0
+install: sata0 is in use as swap memory: 'swap off' first
+$ swap off
+~ ^swap is off
+$ install sata0
+Disk sata0: 64 MiB, "QEMU HARDDISK"
+  now:   swap space of BeeCodersOs
+install: sata0 is not empty. To erase everything on it: install sata0 --erase
