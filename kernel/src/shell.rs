@@ -33,6 +33,8 @@ const WALLPAPER_FILE: &str = "/system/wallpaper";
 const TIMEZONE_FILE: &str = "/system/timezone";
 /// "auto off": the other processors are not started at boot.
 const CPU_FILE: &str = "/system/cpu";
+/// "on": the swap partition is used from boot on (`swap on`).
+const SWAP_FILE: &str = "/system/swap";
 /// Contains "off" when the AI features are switched off (`ai off`).
 const AI_SWITCH: &str = "/system/ai";
 /// The network link to beehive (`ai connect`): host, port, this machine's
@@ -938,6 +940,94 @@ impl Shell {
     }
 
     /// At boot: start the other processors, unless that was switched off.
+    /// At boot: use the swap partition again if `swap on` was saved.
+    pub fn load_swap(&mut self) {
+        let saved = self.storage.fs().read_file(SWAP_FILE).ok();
+        if saved.as_deref().map(|d| d.trim_ascii()) != Some(b"on".as_slice()) {
+            return;
+        }
+        match crate::swap::find_disk().ok_or_else(|| String::from("no disk has a swap partition")).and_then(crate::swap::on_disk) {
+            Ok(mib) => println!("[swap] {mib} MiB of disk as memory ('swap' for details)"),
+            Err(why) => println!("[swap] off: {why}"),
+        }
+    }
+
+    /// Remember `swap on` / `swap off` for the next boot; how that went.
+    fn save_swap(&mut self, state: &str) -> &'static str {
+        let mut fs = self.storage.fs();
+        let saved = fs.mkdir_all("/system").and_then(|_| fs.write_file(SWAP_FILE, format!("{state}\n").as_bytes()));
+        drop(fs);
+        match (saved, self.storage.persistent) {
+            (Ok(()), true) => "saved",
+            (Ok(()), false) => "RAM disk: not kept after reboot",
+            (Err(_), _) => "could not save",
+        }
+    }
+
+    fn swap_status(&mut self) {
+        let Some(swap) = crate::swap::status() else {
+            println!("swap is off: no part of a disk is used as memory");
+            for index in 0..disks::count() {
+                let Some(disk) = disks::get(index) else { continue };
+                let mut sector: beefs::Block = [0; beefs::BLOCK_SIZE];
+                if beefs::BlockDevice::read_block(&mut DiskRef(index), 0, &mut sector).is_err() {
+                    continue;
+                }
+                match crate::swap::find_partition(&sector, disk.sectors) {
+                    Some((_, sectors)) => println!("  {}: a swap partition of {} MiB ('swap on' uses it)", disk.name, sectors / 2048),
+                    None => println!("  {}: no swap partition ('swap create {}' makes one in unused space)", disk.name, disk.name),
+                }
+            }
+            return;
+        };
+        println!("swap is on: {} MiB of {} as memory", swap.size >> 20, swap.name);
+        println!("in use: {} MiB, in {} piece{}; {} KiB of it in memory now", swap.taken >> 20, swap.memories, if swap.memories == 1 { "" } else { "s" }, swap.in_ram / 1024);
+        println!("pages: {} brought in, {} of them read from the disk, {} written to it", swap.counts.faults, swap.counts.read, swap.counts.written);
+    }
+
+    /// `swap create DISK [MIB]`: a swap partition in space nobody uses.
+    fn swap_create(&mut self, name: &str, mib: Option<u64>) {
+        let Some(index) = disks::find(name) else {
+            return error(&format!("swap create: no disk called {name} ('install' lists the disks)"));
+        };
+        match crate::swap::create(index, mib) {
+            Ok(mib) => println!("{name} has a swap partition of {mib} MiB now ('swap on' uses it)"),
+            Err(why) => error(&format!("swap create: {why}")),
+        }
+    }
+
+    fn swap_on(&mut self, name: Option<&str>) {
+        let index = match name {
+            Some(name) => match disks::find(name) {
+                Some(index) => index,
+                None => return error(&format!("swap on: no disk called {name} ('install' lists the disks)")),
+            },
+            None => match crate::swap::find_disk() {
+                Some(index) => index,
+                None => return error("swap on: no disk has a swap partition ('swap create DISK' makes one)"),
+            },
+        };
+        match crate::swap::on_disk(index) {
+            Ok(mib) => {
+                let name = disks::get(index).map(|d| d.name.clone()).unwrap_or_default();
+                println!("swap is on: {mib} MiB of {name} as memory ({})", self.save_swap("on"));
+            }
+            Err(why) => error(&format!("swap on: {why}")),
+        }
+    }
+
+    /// `swap test [MIB]`: memory four times the RAM it gets, written and read back.
+    fn swap_test(&mut self, mib: usize) {
+        match crate::swap::test(mib << 20) {
+            Ok(counts) => {
+                let processors = crate::smp::running();
+                println!("{mib} MiB written and read back through {} MiB of memory, on {processors} processor{}: all the same", mib / 4, if processors == 1 { "" } else { "s" });
+                println!("pages: {} brought in, {} of them read from the disk, {} written to it", counts.faults, counts.read, counts.written);
+            }
+            Err(why) => error(&format!("swap test: {why}")),
+        }
+    }
+
     pub fn load_cpus(&mut self) {
         let data = self.storage.fs().read_file(CPU_FILE).ok();
         let saved = data.as_deref().and_then(|d| core::str::from_utf8(d).ok());
@@ -1272,11 +1362,30 @@ impl Shell {
                     println!("{:>4}  {}", i + 1, h);
                 }
             }
-            ("mem", []) => println!(
-                "heap: {} KiB used of {} KiB",
-                allocator::used() / 1024,
-                allocator::heap_size() / 1024
-            ),
+            ("mem", []) => {
+                println!("heap: {} KiB used of {} KiB", allocator::used() / 1024, allocator::heap_size() / 1024);
+                if let Some(swap) = crate::swap::status() {
+                    println!("swap: {} KiB used of {} KiB on {} ({} KiB of it in memory now)", swap.taken / 1024, swap.size / 1024, swap.name, swap.in_ram / 1024);
+                }
+            }
+            ("swap", []) => self.swap_status(),
+            ("swap", ["create", disk]) => self.swap_create(disk, None),
+            ("swap", ["create", disk, mib]) => match mib.parse() {
+                Ok(mib) => self.swap_create(disk, Some(mib)),
+                Err(_) => error("swap create: the size is a number of MiB"),
+            },
+            ("swap", ["on"]) => self.swap_on(None),
+            ("swap", ["on", disk]) => self.swap_on(Some(disk)),
+            ("swap", ["off"]) => match crate::swap::off() {
+                Ok(()) => println!("swap is off ({})", self.save_swap("off")),
+                Err(why) => error(&format!("swap off: {why}")),
+            },
+            ("swap", ["test"]) => self.swap_test(8),
+            ("swap", ["test", mib]) => match mib.parse() {
+                Ok(mib @ 1..=65536) => self.swap_test(mib),
+                _ => error("swap test: the size is a number of MiB"),
+            },
+            ("swap", _) => error("usage: swap [create DISK [MIB] | on [DISK] | off | test [MIB]]"),
             ("cpu", []) => {
                 let processors = crate::cpu::processors();
                 println!("processor: {}", crate::cpu::name());
@@ -2988,6 +3097,10 @@ impl Shell {
         };
         let Some(disk) = disks::get(index) else { return };
         let (sectors, model) = (disk.sectors, disk.model.clone());
+        // The pager writes where the swap partition was when it was switched on.
+        if crate::swap::status().is_some_and(|swap| swap.name == name) {
+            return error(&format!("install: {name} is in use as swap memory: 'swap off' first"));
+        }
         let contents = match install::inspect(&mut DiskRef(index)) {
             Ok(contents) => contents,
             Err(e) => return error(&format!("install: {name} cannot be read: {e}")),
@@ -3630,6 +3743,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("layout [us|be]", "show / change the keyboard layout"),
     ("history", "previous commands (Up/Down to recall)"),
     ("mem, about", "memory usage, system info"),
+    ("swap [create DISK [MIB] | on [DISK] | off | test]", "part of a disk as memory: make the partition, use it (saved), try it"),
     ("calc EXPR", "integer arithmetic: + - * / % ( )"),
     ("date, uptime", "current date and time (in the time zone, and UTC), time since boot"),
     ("timezone [ZONE]", "the time zone for date and the desktop clock: UTC, CET, +HH:MM (saved)"),

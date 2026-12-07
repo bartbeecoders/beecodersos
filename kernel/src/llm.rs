@@ -40,6 +40,8 @@ const MAX_CONTEXT: usize = 2048;
 /// Memory that stays free for the rest of the OS when a model loads.
 const KEEP_FREE: usize = 48 << 20;
 const READ_CHUNK: usize = 1 << 20;
+/// A model on the swap disk wants at least this much of its file in memory.
+const SWAP_MIN_ROOM: usize = 8 << 20;
 
 /// A model `llm install NAME` knows where to get.
 pub struct Offer {
@@ -223,6 +225,10 @@ pub struct Loaded {
     system: usize,
     /// The model's last answer still needs its closing mark.
     open: bool,
+    /// The model's file, when it lives on the swap disk (swap.rs) because
+    /// it did not fit in memory. `model` reads from it, so it is the last
+    /// field: fields are dropped in this order, and the model must go first.
+    swapped: Option<crate::swap::Memory>,
 }
 
 /// The loaded model. While a conversation runs it is taken out (`BUSY`):
@@ -238,6 +244,8 @@ pub struct Info {
     pub context: usize,
     pub used: usize,
     pub memory: usize,
+    /// Its file lives on the swap disk.
+    pub swapped: bool,
 }
 
 pub fn info() -> Option<Info> {
@@ -247,6 +255,7 @@ pub fn info() -> Option<Info> {
         context: l.model.context(),
         used: l.model.history().len(),
         memory: l.model.file_len() + l.model.working_memory(),
+        swapped: l.swapped.is_some(),
     })
 }
 
@@ -276,20 +285,37 @@ pub fn load(storage: &mut Storage, name: &str, progress: &mut dyn FnMut(u64, u64
     *LOADED.get() = None;
     let free = allocator::heap_size().saturating_sub(allocator::used());
     // The file, the scales of its weights (an eighth more) and room to talk.
-    let needed = size + size / 8 + (16 << 20);
+    let beside = size / 8 + (16 << 20);
+    let needed = size + beside;
+    // A file that does not fit goes to the swap disk when there is one,
+    // with as much of it in memory as there is room for.
+    let mut swapped = None;
     if free < needed + KEEP_FREE {
-        return Err(format!("{name} needs about {} MiB of memory; {} MiB is free", (needed + KEEP_FREE) >> 20, free >> 20));
+        let room = free.saturating_sub(beside + KEEP_FREE);
+        if crate::swap::largest_free() >= size as u64 && room >= SWAP_MIN_ROOM {
+            swapped = Some(crate::swap::Memory::new(size, room).map_err(|why| format!("{name} does not fit in memory, and on the swap disk: {why}"))?);
+        } else {
+            let hint = if crate::swap::is_on() { "" } else { " ('swap on' lets a disk stand in for memory)" };
+            return Err(format!("{name} needs about {} MiB of memory; {} MiB is free{hint}", (needed + KEEP_FREE) >> 20, free >> 20));
+        }
     }
     let mut file = Vec::new();
-    file.try_reserve_exact(size).map_err(|_| String::from("not enough memory in one piece: restart and load the model first"))?;
-    file.resize(size, 0);
+    // In memory: the file itself. On the swap disk: one piece at a time
+    // (the file system must not write into swap memory, see swap.rs).
+    let buffer = if swapped.is_some() { READ_CHUNK.min(size) } else { size };
+    file.try_reserve_exact(buffer).map_err(|_| String::from("not enough memory in one piece: restart and load the model first"))?;
+    file.resize(buffer, 0);
     let mut at = 0;
     while at < size {
         let end = (at + READ_CHUNK).min(size);
         // (the disk is held for one piece at a time: others get their turn)
-        let got = storage.fs().read_at(&path, at as u64, &mut file[at..end]).map_err(|e| format!("{path}: {e}"))?;
+        let piece = if swapped.is_some() { &mut file[..end - at] } else { &mut file[at..end] };
+        let got = storage.fs().read_at(&path, at as u64, piece).map_err(|e| format!("{path}: {e}"))?;
         if got == 0 {
             return Err(format!("{path}: the file ends early"));
+        }
+        if let Some(memory) = swapped.as_mut() {
+            memory.as_mut_slice()[at..at + got].copy_from_slice(&file[..got]);
         }
         at += got;
         if !progress(at as u64, size as u64) {
@@ -297,10 +323,19 @@ pub fn load(storage: &mut Storage, name: &str, progress: &mut dyn FnMut(u64, u64
         }
         thread::yield_now();
     }
+    let file: alloc::borrow::Cow<'static, [u8]> = match swapped.as_ref() {
+        Some(memory) => {
+            // SAFETY: the bytes stay where they are until `swapped` is
+            // dropped, which `Loaded` does after the model that reads them.
+            alloc::borrow::Cow::Borrowed(unsafe { core::slice::from_raw_parts(memory.as_slice().as_ptr(), memory.len()) })
+        }
+        None => file.into(),
+    };
     let free = allocator::heap_size().saturating_sub(allocator::used());
     let memory = free.saturating_sub(size / 8 + KEEP_FREE);
-    let model = Model::load(file.into(), memory, MAX_CONTEXT).map_err(|why| format!("{path}: {why}"))?;
-    *LOADED.get() = Some(Loaded { name: String::from(name), model, system: 0, open: false });
+    // (on a mistake the model does not exist, and `swapped` is dropped here)
+    let model = Model::load(file, memory, MAX_CONTEXT).map_err(|why| format!("{path}: {why}"))?;
+    *LOADED.get() = Some(Loaded { name: String::from(name), model, system: 0, open: false, swapped });
     Ok(())
 }
 

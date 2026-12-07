@@ -1,0 +1,61 @@
+# Part of a disk as memory: a swap partition on an empty SATA disk, memory
+# four times as large as the RAM it gets, written and read back; the choice
+# is kept in /system/swap (here on the RAM disk, so not after a restart).
+@sata
+@blank-disk 64
+$ swap
+swap is off: no part of a disk is used as memory
+  sata0: no swap partition ('swap create sata0' makes one in unused space)
+$ swap on
+swap on: no disk has a swap partition ('swap create DISK' makes one)
+$ swap test
+swap test: swap is off
+$ swap create nodisk
+swap create: no disk called nodisk ('install' lists the disks)
+$ swap create sata0 100
+swap create: too large: 63 MiB is free on the disk
+@disk-untouched
+$ swap create sata0 32
+sata0 has a swap partition of 32 MiB now ('swap on' uses it)
+$ swap create sata0
+swap create: the disk has a swap partition already ('swap on' uses it)
+$ swap
+swap is off: no part of a disk is used as memory
+  sata0: a swap partition of 32 MiB ('swap on' uses it)
+$ install
+~ ^  sata0 +64 MiB  "QEMU HARDDISK": swap space of BeeCodersOs$
+$ swap on
+swap is on: 32 MiB of sata0 as memory (RAM disk: not kept after reboot)
+$ swap on
+swap on: swap is on already
+$ mem
+~ ^heap: \d+ KiB used of \d+ KiB$
+swap: 0 KiB used of 32768 KiB on sata0 (0 KiB of it in memory now)
+$ swap test
+8 MiB written and read back through 2 MiB of memory, on 1 processor: all the same
+~ ^pages: \d+ brought in, \d+ of them read from the disk, \d+ written to it$
+$ swap test 100
+swap test: not enough free swap space
+$ swap
+swap is on: 32 MiB of sata0 as memory
+in use: 0 MiB, in 0 pieces; 0 KiB of it in memory now
+~ ^pages: [1-9]\d+ brought in, [1-9]\d+ of them read from the disk, [1-9]\d+ written to it$
+$ cat /system/swap
+on
+$ swap off
+swap is off (RAM disk: not kept after reboot)
+$ swap bogus
+usage: swap [create DISK [MIB] | on [DISK] | off | test [MIB]]
+
+# The partition is on the disk: still there after a restart, and nothing
+# uses it until it is switched on again.
+$ swap on
+swap is on: 32 MiB of sata0 as memory (RAM disk: not kept after reboot)
+@reboot
+$ swap
+swap is off: no part of a disk is used as memory
+  sata0: a swap partition of 32 MiB ('swap on' uses it)
+$ swap on sata0
+swap is on: 32 MiB of sata0 as memory (RAM disk: not kept after reboot)
+$ swap test 16
+16 MiB written and read back through 4 MiB of memory, on 1 processor: all the same

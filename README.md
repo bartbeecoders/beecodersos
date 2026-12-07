@@ -228,7 +228,8 @@ kernel/
   src/bootfb.rs        display driver for the framebuffer the bootloader set up (any card, fixed mode)
   src/fbcon.rs         framebuffer console: text drawn as pixels, for any resolution
   src/font.rs          the 8x16 console font (Spleen, BSD license), generated table
-  src/paging.rs        page table changes after boot: write-combining for the framebuffer
+  src/paging.rs        page table changes after boot: write-combining for the framebuffer; small pages for swap memory
+  src/swap.rs          part of a disk as memory: the swap partition, the pager behind the page fault, `swap::Memory`
   src/gfx.rs           drawing on a framebuffer: rectangles and characters, always clipped
   src/wm.rs            window system: desktop background, window frames, order and focus
   src/desk.rs          the extra windows: their shells and programs, keys for the focused window
@@ -377,7 +378,7 @@ they agree (`tab-complete.scn`).
 
 **Commands:** `help`, `whoami`, `users`, `useradd`, `userdel`, `passwd`, `login`, `logout`, `clear`, `echo`, `ls`, `cd`, `pwd`,
 `cat`, `head`, `tail`, `wc`, `grep`, `touch`, `mkdir`, `rm`, `mv`, `cp`, `tree`, `df`, `layout`, `history`,
-`mem`, `about`, `calc`, `date`, `timezone`, `uptime`, `log`, `wish`, `feedback`, `ask`, `explain`, `do`, `ai`,
+`mem`, `swap`, `about`, `calc`, `date`, `timezone`, `uptime`, `log`, `wish`, `feedback`, `ask`, `explain`, `do`, `ai`,
 `llm`, `slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `widgets`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
 
 **Text tools** (`kernel/src/textops.rs`, self-tested; `text-tools.scn`):
@@ -2256,6 +2257,84 @@ share when each touches only a part of its own. Tests: self-tests (names, featur
 tables cut off anywhere; every piece of a job runs exactly once), `cpu.scn`
 `cpu-many.scn`, `cpu-auto.scn` and `display-many.scn` (a 4-processor VM: `@cpus 4`).
 
+## Part of a disk as memory: `swap` ✅ in QEMU
+
+```
+bee:/$ swap create sata0 4096
+sata0 has a swap partition of 4096 MiB now ('swap on' uses it)
+bee:/$ swap on
+swap is on: 4096 MiB of sata0 as memory (saved)
+bee:/$ swap test 64
+64 MiB written and read back through 16 MiB of memory, on 4 processors: all the same
+pages: 49152 brought in, 32768 of them read from the disk, 16384 written to it
+bee:/$ mem
+heap: 15532 KiB used of 158596 KiB
+swap: 0 KiB used of 4194304 KiB on sata0 (0 KiB of it in memory now)
+```
+
+A disk can stand in for memory: what does not fit in RAM waits on the disk
+and comes back when it is touched.
+
+- **`swap create DISK [MIB]`** makes a swap partition (MBR type `0x7D`) in
+  space nobody uses: behind the partitions of an installed BeeCodersOs
+  (`install` uses at most 4.4 GiB of a disk, the rest is free), or on an
+  empty disk (all of it). Without a size: what is free, 16 GiB at most.
+  Only the partition table is written; any other disk is refused, and
+  nothing that exists is moved or made smaller. `install` knows the
+  partition (an upgrade keeps it) and leaves a disk alone while it is in
+  use as swap.
+- **`swap on [DISK]`** / **`swap off`** use it or stop (saved in
+  `/system/swap`: on again at the next boot, `[swap]` in the boot
+  messages). `swap` alone shows the state and what the pager did, `mem`
+  has a line for it, `swap test [MIB]` writes and reads back memory four
+  times the RAM it gets, the second time on every processor at once.
+- **What uses it**: not everything. The kernel's own memory (the heap,
+  stacks, drivers) stays in RAM. Swap memory is asked for by name
+  (`swap::Memory::new(bytes, bytes_in_ram)`), and the first user is the
+  language model: `llm load` puts a model file that does not fit in memory
+  on the swap disk, with as much of it in RAM as there is room for
+  ("its file on the swap disk: slower"). So a model larger than memory
+  loads and answers. Slower it is: every token reads all the weights, so
+  what is not in RAM is read from the disk for every token (SmolLM2 135M
+  with 60 of its 138 MiB in RAM, in QEMU: 0.6 tokens a second instead of
+  257).
+- **How** (`kernel/src/swap.rs`, `paging.rs`): the kernel has run without
+  virtual memory so far: `boot.s` maps the first 4 GiB one to one, and a
+  page fault was always a crash. Swap memory appears far above that
+  (from 1 TiB on), in 4 KiB pages. Page N of the swap partition is always
+  at address `WINDOW + N * 4096`, so one number says where a page is in
+  memory and on the disk. A `Memory` has a fixed number of RAM pages from
+  the heap. Touching a page that is not there is a page fault:
+  `interrupts.rs` asks `swap::page_fault` before it calls it a crash; the
+  pager takes a free page of RAM, or first sends pages that were not used
+  lately to the disk (only those that were written since they came from
+  there), fills it from the disk, or with zeros if the page was never
+  written, and the processor tries again.
+- **Rules** (at the top of `swap.rs`): nothing allocates while a fault is
+  served (it may have interrupted the heap itself); a fault in the middle
+  of a disk command is not served (so swap memory is never handed straight
+  to a disk driver; reading a file into it through BeeFS is fine);
+  interrupt handlers do not touch swap memory. A fault at an address that
+  is nobody's is still a crash, with the usual report.
+- **More processors**: pieces of a job (`smp::run`) may use swap memory. A
+  processor remembers where a page was (its TLB), so before a page of RAM
+  gets other contents every processor at work must have forgotten: the
+  pager asks, and they answer between two pieces of a job or while they
+  wait for the pager themselves; sleeping processors forget when they wake.
+- **Privacy**: what is on the swap partition is a plain copy of memory
+  (today: model files), not encrypted, and not wiped at shutdown.
+- **Tests**: self-tests (where a page is in the tables, where a partition
+  may go and that a table from a disk is not trusted, the pager itself on
+  a disk in memory: 512 pages on 16 pages of RAM, pages in use and at rest
+  mixed, two memories side by side, everything given back), `swap.scn`
+  (create, on, test, restart), `swap-processors.scn` (four processors, IDE
+  disk), `swap-install.scn`.
+- **Not there yet**: a disk on USB (there is no USB disk driver yet; the
+  pager only needs a block device, so it will be `swap on usb0`), GPT
+  disks, reading several pages per fault (one page is one disk command
+  now, which is most of the slowness), RAM above 4 GiB, and swap for more
+  than what asks for it (app memory, the conversation cache).
+
 ## USB: keyboard and mouse (xHCI) ✅ (the HP's keyboard and mouse)
 
 ```
@@ -2554,8 +2633,9 @@ you> ...
 - **Memory.** The model's file plus an eighth (the scales) plus the cache:
   245 MiB for `smol`, 573 MiB for `smol360` with a conversation of 2,048
   tokens; with less memory free the cache is made shorter, and a model that
-  does not fit is refused before it is read. 48 MiB stay free for the rest
-  of the OS. The model stays loaded until `llm unload`.
+  does not fit is refused before it is read, unless a swap disk is on
+  (`swap`, above): then its file goes there, with what fits of it in
+  memory. 48 MiB stay free for the rest of the OS. The model stays loaded until `llm unload`.
 - **One conversation at a time.** While the model answers in one terminal,
   another is told it is busy. `llm ask` starts a new conversation every
   time; `llm chat` keeps one, and starts anew (saying so) when it has grown
@@ -2666,4 +2746,5 @@ Following `Docs/self-improving-os-plan.html`: the rest of phase 9 (the
 sandbox, files, a window and apps written by the AI are there; next, the
 mouse and sound for apps, and AI-written apps that draw). Other candidates: the
 next display phases (`Docs/display-driver-plan.html`), more layouts (Belgian
-Comma, French, …), physical memory manager / paging.
+Comma, French, …), a physical memory manager (RAM above 4 GiB; paging has a
+start: `swap`).

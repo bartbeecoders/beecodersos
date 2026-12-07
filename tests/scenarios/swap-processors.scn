@@ -1,0 +1,14 @@
+# Swap memory used by four processors at once: each reads pages the others
+# bring in and send away, on the legacy IDE disk this time.
+@cpus 4
+@blank-disk 32
+$ swap create ide0
+ide0 has a swap partition of 31 MiB now ('swap on' uses it)
+$ swap on ide0
+~ ^swap is on: 30 MiB of ide0 as memory
+$ swap test 4
+4 MiB written and read back through 1 MiB of memory, on 4 processors: all the same
+$ swap test 4
+4 MiB written and read back through 1 MiB of memory, on 4 processors: all the same
+$ llm test
+!~ FAILED

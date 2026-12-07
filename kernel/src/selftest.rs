@@ -47,6 +47,8 @@ macro_rules! check_eq {
 }
 
 const TESTS: &[(&str, fn() -> TestResult)] = &[
+    ("swap: where a page is in the tables, and where a swap partition may go", swap_plan),
+    ("swap: memory four times its RAM keeps what was written", swap_pager),
     ("llm: the tiny model computes what the reference does, in every kind of arithmetic", llm_engine),
     ("llm: model names, addresses, and what a processor can do", llm_names),
     ("llm: an answer's words stay whole at the edge of the terminal", llm_wrap),
@@ -6661,5 +6663,149 @@ fn vnc_pin() -> TestResult {
     check_eq!(LOCK_MS, 600_000);
     // Guessing all 10,000 then takes at least 2,000 locks: about two weeks.
     check!(10_000 / WRONG_BEFORE_LOCK as u64 * LOCK_MS > 13 * 24 * 3600 * 1000);
+    Ok(())
+}
+
+fn swap_plan() -> TestResult {
+    use crate::install::Contents;
+    use crate::paging::{canonical, indexes};
+    use crate::swap::{find_partition, plan, with_partition, PARTITION_TYPE, WINDOW};
+    // Four levels of nine bits each, above the twelve of the page itself.
+    check_eq!(indexes(0), [0, 0, 0, 0]);
+    check_eq!(indexes(WINDOW), [2, 0, 0, 0]);
+    check_eq!(indexes(WINDOW + (5 << 30) + (7 << 21) + (9 << 12) + 123), [2, 5, 7, 9]);
+    check_eq!(indexes(0xFFFF_FFFF_FFFF_F000), [511, 511, 511, 511]);
+    check!(canonical(0) && canonical(WINDOW) && canonical(0x7FFF_FFFF_FFFF) && canonical(0xFFFF_8000_0000_0000));
+    check!(!canonical(0x8000_0000_0000) && !canonical(0xFFFF_0000_0000_0000));
+
+    const MIB: u64 = 2048;
+    let empty = [0u8; 512];
+    // An empty disk: all of it but the first MiB, or the size asked for.
+    check_eq!(plan(&Contents::Empty, &empty, 64 * MIB, None), Ok((0, MIB, 63 * MIB)));
+    check_eq!(plan(&Contents::Empty, &empty, 64 * MIB + 77, Some(16)), Ok((0, MIB, 16 * MIB)));
+    check!(plan(&Contents::Empty, &empty, 64 * MIB, Some(64)).is_err()); // more than is free
+    check!(plan(&Contents::Empty, &empty, 64 * MIB, Some(1)).is_err()); // too small
+    check!(plan(&Contents::Empty, &empty, 3 * MIB, None).is_err());
+    // Without a size: not more than 16 GiB.
+    check_eq!(plan(&Contents::Empty, &empty, 100 * 1024 * MIB, None), Ok((0, MIB, 16 * 1024 * MIB)));
+    // An installed disk: the free entry, behind the last partition.
+    let parts = crate::install::layout(8192 * MIB).ok_or("layout")?;
+    let installed = crate::install::first_sector(&empty, &parts);
+    let state = Contents::Installed { build: None, data: true };
+    let behind = parts[2].1 + parts[2].2;
+    check_eq!(plan(&state, &installed, 8192 * MIB, Some(100)), Ok((3, behind, 100 * MIB)));
+    check_eq!(plan(&state, &installed, 8192 * MIB, None), Ok((3, behind, 8192 * MIB - behind)));
+    // A disk the install filled has no room.
+    let full = crate::install::first_sector(&empty, &crate::install::layout(96 * MIB).ok_or("layout")?);
+    check!(plan(&state, &full, 96 * MIB, None).is_err());
+    // Anything else is left alone.
+    check!(plan(&Contents::BeeFsDisk, &empty, 64 * MIB, None).is_err());
+    check!(plan(&Contents::Other(String::from("x")), &empty, 64 * MIB, None).is_err());
+    check!(plan(&Contents::Unfinished, &empty, 64 * MIB, None).is_err());
+
+    // The table with the new partition: the others and the boot code stay.
+    let mut boot = installed;
+    boot[..3].copy_from_slice(&[0xEB, 0x3C, 0x90]);
+    let sector = with_partition(&boot, 3, behind, 100 * MIB);
+    check_eq!(sector[..446 + 48], boot[..446 + 48]);
+    check_eq!(beefs::mbr_partitions(&sector).map(|p| p[3]), Some((PARTITION_TYPE, behind, 100 * MIB)));
+    check_eq!(find_partition(&sector, 8192 * MIB), Some((behind, 100 * MIB)));
+    // Once is enough.
+    check!(plan(&state, &sector, 8192 * MIB, None).is_err());
+    // An upgrade writes the table again, the swap partition included.
+    let again = crate::install::first_sector(&empty, &[parts[0], parts[1], parts[2], (PARTITION_TYPE, behind, 100 * MIB)]);
+    check_eq!(beefs::mbr_partitions(&again), beefs::mbr_partitions(&sector));
+    // `install` still sees its own disk, and a disk with swap only is not empty.
+    let mut disk = RamDisk::new(1 << 20);
+    disk.write_block(0, &sector).map_err(|e| format!("{e}"))?;
+    check!(matches!(crate::install::inspect(&mut disk), Ok(Contents::Installed { .. })));
+    disk.write_block(0, &with_partition(&empty, 0, MIB, 63 * MIB)).map_err(|e| format!("{e}"))?;
+    check_eq!(crate::install::inspect(&mut disk), Ok(Contents::Other(String::from("swap space of BeeCodersOs"))));
+    // A table from a disk is not trusted: the partition must lie on the disk.
+    check_eq!(find_partition(&sector, behind + 100 * MIB - 1), None);
+    check_eq!(find_partition(&with_partition(&empty, 0, 0, 100 * MIB), 8192 * MIB), None);
+    check_eq!(find_partition(&with_partition(&empty, 0, u32::MAX as u64, u32::MAX as u64), u64::MAX), Some((u32::MAX as u64, u32::MAX as u64)));
+    check_eq!(find_partition(&with_partition(&empty, 0, MIB, MIB), 8192 * MIB), None); // too small to be one
+    check_eq!(find_partition(&empty, 8192 * MIB), None);
+    check_eq!(find_partition(&installed, 8192 * MIB), None);
+    Ok(())
+}
+
+fn swap_pager() -> TestResult {
+    use crate::swap::{self, Memory};
+    if swap::is_on() {
+        return Ok(()); // a real swap disk is in use: not the moment
+    }
+    const PAGE: usize = 4096;
+    // 8 MiB of "disk" (in memory), from its block 16 on.
+    let blocks = (8 << 20) / 512;
+    check_eq!(swap::on_device(Box::new(RamDisk::new(8 << 20)), 16, blocks - 16, "test"), Ok(6));
+    check!(swap::on_device(Box::new(RamDisk::new(8 << 20)), 0, blocks, "test").is_err());
+    // (the page tables for the area are made at the first use, and stay)
+    drop(Memory::new(6 << 20, 0).map_err(String::from)?);
+    let heap = allocator::used();
+    {
+        // 2 MiB of memory with 64 KiB of RAM: 512 pages on 16 frames.
+        let mut memory = Memory::new(2 << 20, 64 << 10).map_err(String::from)?;
+        check_eq!(memory.len(), 2 << 20);
+        check!(memory.as_slice().iter().step_by(PAGE / 2).all(|b| *b == 0)); // it starts as zeros
+        let mark = |page: usize| (page as u8).wrapping_mul(31) ^ 0x5A;
+        for (page, bytes) in memory.as_mut_slice().chunks_mut(PAGE).enumerate() {
+            bytes[0] = mark(page);
+            bytes[PAGE - 1] = !mark(page);
+        }
+        let status = swap::status().ok_or("status")?;
+        check_eq!((status.size, status.taken, status.memories), (6 << 20, 2 << 20, 1));
+        check_eq!(status.in_ram, 64 << 10);
+        // Nearly every page went to the disk on the way: only 16 fit.
+        check!(status.counts.written >= 512 - 16 && status.counts.read == 0);
+        for (page, bytes) in memory.as_slice().chunks(PAGE).enumerate() {
+            check_eq!((page, bytes[0], bytes[PAGE - 1], bytes[1]), (page, mark(page), !mark(page), 0));
+        }
+        let counts = swap::status().ok_or("status")?.counts;
+        check!(counts.read >= 512 - 16);
+        // Pages that were only read are not written again.
+        check!(counts.written <= status.counts.written + 16);
+        // A second memory beside it; each keeps its own.
+        let mut other = Memory::new(3 << 20, 0).map_err(String::from)?;
+        other.as_mut_slice().fill(7);
+        check!(other.as_slice().iter().all(|b| *b == 7));
+        check_eq!(memory.as_slice()[5 * PAGE], mark(5));
+        check_eq!(swap::status().ok_or("status")?.taken, 6 << 20);
+        // The area is full now, and cannot be switched off while in use.
+        check!(Memory::new(1, 0).is_err());
+        check_eq!(swap::off(), Err("swap memory is in use"));
+        check_eq!(swap::largest_free(), 0);
+    }
+    // Given back: the place and the RAM, and what was there is gone.
+    check_eq!(swap::status().ok_or("status")?.taken, 0);
+    check_eq!(swap::largest_free(), 6 << 20);
+    check_eq!(allocator::used(), heap);
+    let memory = Memory::new(2 << 20, 64 << 10).map_err(String::from)?;
+    check!(memory.as_slice().iter().all(|b| *b == 0));
+    drop(memory);
+    // Pages in use and pages at rest, mixed: every page has a number, a few
+    // "hot" ones are read all the time while the rest is walked through.
+    // (Sending pages away must pick each frame once, whatever was used.)
+    let mut memory = Memory::new(2 << 20, 256 << 10).map_err(String::from)?;
+    let number = |page: usize| (page as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let at = memory.as_mut_slice().as_mut_ptr() as *mut u64;
+    let word = |page: usize| unsafe { at.add(page * PAGE / 8) };
+    (0..512).for_each(|page| unsafe { word(page).write(number(page)) });
+    for round in 0..6 {
+        for page in 0..512 {
+            for hot in (round..512).step_by(37) {
+                check_eq!((hot, unsafe { word(hot).read() }), (hot, number(hot)));
+            }
+            check_eq!((page, unsafe { word(page).read() }), (page, number(page)));
+        }
+    }
+    drop(memory);
+    // The same through `swap test`, which also reads on every processor.
+    let counts = swap::test(1 << 20)?;
+    check!(counts.faults >= 256 && counts.written > 0 && counts.read > 0);
+    check_eq!(swap::off(), Ok(()));
+    check_eq!(swap::off(), Err("swap is off"));
+    check!(swap::status().is_none() && Memory::new(4096, 0).is_err());
     Ok(())
 }
