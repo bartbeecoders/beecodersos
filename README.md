@@ -2449,7 +2449,8 @@ usb3: "Samsung PSSD T7", 465 GiB: disk "backup" at /disks/backup
   chosen. "Format" is switched off until the name is a name and, on a disk
   that is not empty, "Erase everything on it" is ticked; then it asks once
   more ("Erase and format" / "Cancel") and shows a progress bar. "Leave it
-  alone" changes nothing and is remembered. For a disk in use the window
+  alone" changes nothing and is remembered: the console does not ask
+  again, but the window still opens whenever the disk is plugged in. For a disk in use the window
   shows each of its disks with how full it is, "Open files" (the file
   manager there), "Eject", and the switch of its memory extension. It
   follows the disk: formatted, ejected, unplugged (the window closes).

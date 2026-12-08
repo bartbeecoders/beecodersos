@@ -371,7 +371,14 @@ fn look(uid: u32, quiet: bool) {
                 QUESTIONS.get().push_back(uid);
             }
         }
-        State::Left(_) => notice("left", format!("USB disk {name} ({what}) is not a BeeCodersOs disk and is left alone ('usbdisk format {name}' asks again)")),
+        State::Left(_) => {
+            notice("left", format!("USB disk {name} ({what}) is not a BeeCodersOs disk and is left alone ('usbdisk format {name}' asks again)"));
+            // Plugged in by somebody at the desktop: its window shows it all the
+            // same (at boot, and at the console, a disk left alone stays quiet).
+            if hot && console::desktop_on() {
+                let _ = crate::desk::open_disk_dialog(uid);
+            }
+        }
         State::Failed(why) => notice("failed", format!("USB disk {name} ({what}) cannot be used: {why}")),
         _ => {}
     }
