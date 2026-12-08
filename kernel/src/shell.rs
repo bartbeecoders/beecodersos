@@ -997,6 +997,13 @@ impl Shell {
     }
 
     fn swap_on(&mut self, name: Option<&str>) {
+        // A USB disk's memory extension: on until it is unplugged or switched off (not saved).
+        if let Some((name, uid)) = name.and_then(|name| Some((name, crate::usbdisk::find(name)?))) {
+            return match crate::usbdisk::memory_on(uid) {
+                Ok(mib) => println!("swap is on: {mib} MiB of {name} as memory (until it is unplugged)"),
+                Err(why) => error(&format!("swap on: {why}")),
+            };
+        }
         let index = match name {
             Some(name) => match disks::find(name) {
                 Some(index) => index,
@@ -1929,15 +1936,19 @@ impl Shell {
                 Some(uid) => crate::usbdisk::ask(uid),
                 None => error(&format!("usbdisk: no USB disk called {disk} ('usbdisk' lists them)")),
             },
+            ("usbdisk", ["open", disk]) => match crate::usbdisk::find(disk).ok_or("no such USB disk ('usbdisk' lists them)").and_then(crate::desk::open_disk_dialog) {
+                Ok(_) => println!("the disk in a new window"),
+                Err(why) => error(&format!("usbdisk: {why}")),
+            },
             ("usbdisk", ["eject", disk]) => match crate::usbdisk::eject(disk) {
-                Ok(name) => println!("Disk \"{name}\" can be unplugged now."),
+                Ok(names) => println!("Disk{} \"{}\" can be unplugged now.", if names.len() == 1 { "" } else { "s" }, names.join("\", \"")),
                 Err(why) => error(&format!("usbdisk: {why}")),
             },
             ("usbdisk", ["mount", disk]) => match crate::usbdisk::mount(disk) {
                 Ok(done) => println!("{done}"),
                 Err(why) => error(&format!("usbdisk: {why}")),
             },
-            ("usbdisk", _) => error("usage: usbdisk [format DISK | eject DISK | mount DISK | wait]   (usbdisk alone lists the disks)"),
+            ("usbdisk", _) => error("usage: usbdisk [open DISK | format DISK | eject DISK | mount DISK | wait]   (usbdisk alone lists the disks)"),
             ("timers", []) => {
                 let all = crate::timer::list();
                 if all.is_empty() {
@@ -3815,7 +3826,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("timers", "the running timers and alarms, and what is left of them"),
     ("cal [MONTH YEAR]", "a month's calendar, weeks from Monday, today in [brackets]"),
     ("lsusb", "USB controller and devices"),
-    ("usbdisk", "USB disks: list, format DISK, eject DISK, mount DISK"),
+    ("usbdisk", "USB disks: list, open DISK (its window), format DISK, eject DISK, mount DISK"),
     ("camera [raw|log]", "USB cameras: the picture formats and sizes they offer ('raw': the description as the camera gave it; 'log': what the driver noted)"),
     ("camera timelapse FILE.avi SECS [MIN]", "a time-lapse video: a picture every SECS seconds, played back at 10 a second"),
     ("camera watch FOLDER [MIN]", "a security camera: saves a picture in FOLDER whenever something moves (Ctrl+C stops)"),

@@ -22,8 +22,9 @@ pub fn busy() -> bool {
     BUSY.load(Ordering::SeqCst) > 0
 }
 
-/// Run one disk command, counted in `BUSY` while it lasts.
-fn command<T>(run: impl FnOnce() -> T) -> T {
+/// Run one disk command, counted in `BUSY` while it lasts. (USB disks
+/// count theirs here too: see xhci.rs.)
+pub fn command<T>(run: impl FnOnce() -> T) -> T {
     BUSY.fetch_add(1, Ordering::SeqCst);
     let result = run();
     BUSY.fetch_sub(1, Ordering::SeqCst);

@@ -210,7 +210,8 @@ kernel/
   src/bootmods.rs      files the bootloader loaded with the kernel (the install image)
   src/xhci.rs          USB host controller (xHCI): rings, ports, devices; polled by the usb thread
   src/usb.rs           USB descriptors, keyboard and mouse boot protocol (`lsusb`), cameras (`camera`)
-  src/usbdisk.rs       USB disks: mounted at /disks/NAME when plugged in, the question for a new disk (`usbdisk`)
+  src/usbdisk.rs       USB disks: mounted at /disks/NAME when plugged in, formatting, partitions, memory extension (`usbdisk`)
+  src/diskui.rs        The window of a USB disk: set it up (name, disks for files, memory extension), or see and eject it
   src/e1000.rs         Intel network cards: e1000, e1000e, I217 (descriptor rings; interrupt + poll)
   src/net.rs           card + beenet stack: polling, settings, TCP streams, HTTP / time / TFTP transfers
   src/thread.rs        cooperative kernel threads: stacks, switching, waiting
@@ -2362,8 +2363,9 @@ and comes back when it is touched.
   mixed, two memories side by side, everything given back), `swap.scn`
   (create, on, test, restart), `swap-processors.scn` (four processors, IDE
   disk), `swap-install.scn`.
-- **Not there yet**: a disk on USB (the pager only needs a block device,
-  and USB disks have a driver now, so it can become `swap on usb0`), GPT
+- **A USB disk** can be the swap area too: its "memory extension" (see
+  "USB disks and sticks"), `swap on usbN`.
+- **Not there yet**: GPT
   disks, reading several pages per fault (one page is one disk command
   now, which is most of the slowness), RAM above 4 GiB, and swap for more
   than what asks for it (app memory, the conversation cache).
@@ -2431,19 +2433,42 @@ usb3: "Samsung PSSD T7", 465 GiB: disk "backup" at /disks/backup
   console says what happened at its next prompt (`[usb] ...`).
 - **A disk the system does not know** (anything that is not BeeFS) is never
   written to by itself. The first time it is plugged in the user is asked
-  whether it may be formatted and what to call it: in a window ("New disk")
-  on the desktop, at the console otherwise. An empty disk takes a `yes`; a
-  disk with something on it takes the sentence that names it (`erase 465 GiB
-  Samsung PSSD T7`), as `install` does. "No" is remembered in
-  `/system/usbdisks` (maker, product, serial number, size), so the same disk
-  is not asked about again; `usbdisk format usbN` asks whenever wanted.
+  whether it may be formatted and what to call it: in a window on the
+  desktop (below), at the console otherwise. At the console an empty disk
+  takes a `yes`; a disk with something on it takes the sentence that names
+  it (`erase 465 GiB Samsung PSSD T7`), as `install` does. "No" is
+  remembered in `/system/usbdisks` (maker, product, serial number, size), so
+  the same disk is not asked about again; `usbdisk format usbN` asks
+  whenever wanted.
+- **The disk's window** (`kernel/src/diskui.rs`, made of the widgets; opens
+  by itself when a disk is plugged in on the desktop, and with `usbdisk open
+  DISK`). For a new disk it shows what is on it and three choices: the
+  **name**, the number of **disks for files** (1 to 3 partitions of the same
+  size: `NAME`, `NAME-2`, `NAME-3`) and the **memory extension** (a slider:
+  none up to half the disk). A bar shows the division in colors as it is
+  chosen. "Format" is switched off until the name is a name and, on a disk
+  that is not empty, "Erase everything on it" is ticked; then it asks once
+  more ("Erase and format" / "Cancel") and shows a progress bar. "Leave it
+  alone" changes nothing and is remembered. For a disk in use the window
+  shows each of its disks with how full it is, "Open files" (the file
+  manager there), "Eject", and the switch of its memory extension. It
+  follows the disk: formatted, ejected, unplugged (the window closes).
+- **Memory extension:** a swap partition (type 0x7D, at the end of the
+  disk) that the switch in the window or `swap on usbN` uses as memory for
+  large programs (see "Swap"), until `swap off`, `usbdisk eject` or the
+  disk is unplugged. It is not switched on by itself at boot. Unplugging
+  the disk while a program has memory on it makes that program fail, as
+  pulling out a disk with open files does: the console says so. Swap is on
+  one disk at a time.
 - **The name** (1 to 16 of a-z, 0-9, `-`, `_`) is kept on the disk itself,
-  in the sector after the partition table, so the disk has it on every
-  machine. Formatting makes one BeeFS partition (type 0x7F, from 1 MiB on)
-  over the whole disk, up to 2 TiB; the table is taken away first and
-  written last, so a disk pulled out halfway is a disk without a table. A
-  BeeFS disk without a name (made elsewhere) is `usbN`, after its port.
-- **`usbdisk`** lists the disks; `usbdisk eject NAME` lets go of one so that
+  in the sector after the partition table (one name for each partition),
+  so the disk has it on every machine. Formatting makes BeeFS partitions
+  (type 0x7F, from 1 MiB on, in whole MiB) over the disk, up to 2 TiB; the
+  console's question makes one. The table is taken away first and written
+  last, so a disk pulled out halfway is a disk without a table. A BeeFS
+  disk without a name (made elsewhere) is `usbN`, after its port.
+- **`usbdisk`** lists the disks; `usbdisk open NAME` shows one in its
+  window; `usbdisk eject NAME` lets go of one (all its partitions) so that
   it can be pulled out (after telling the disk to write what it holds in
   memory); `usbdisk mount usbN` brings it back; `usbdisk format usbN`.
   Pulling a disk out without `eject` is safe when nothing is being written:
@@ -2458,15 +2483,20 @@ usb3: "Samsung PSSD T7", 465 GiB: disk "backup" at /disks/backup
   unplugging. A disk that stops answering is given up on (`lsusb` says
   why): every later command fails at once instead of hanging the machine.
 - **Not there yet:** disks behind a hub, disks with 4096-byte blocks, card
-  readers with several slots (the first is used), `install` and `swap` on a
-  USB disk, FAT sticks from other systems (they are recognised and left
-  alone), a notice on the desktop when a known disk is plugged in.
+  readers with several slots (the first is used), `install` on a USB disk,
+  partitions of different sizes, changing a disk's partitions without
+  formatting it, FAT sticks from other systems (they are recognised and
+  left alone).
 - **Tests:** unit tests for the messages and descriptors, also cut short
   (`beenet/src/msc.rs`); self-tests for names, the label, the partition
-  table, formatting and paths; scenarios `usb-disk.scn` and
-  `usb-disk-foreign.scn` plug QEMU disks in and out while the system runs
-  (`@plug`, `@unplug`), answer the question, restart with the disk in, and
-  `usb-other.scn` has a disk without a size.
+  table, layouts, formatting (also two disks and memory) and paths, and for
+  the window's pages; scenarios `usb-disk.scn` and `usb-disk-foreign.scn`
+  plug QEMU disks in and out while the system runs (`@plug`, `@unplug`),
+  answer the question, restart with the disk in; `usb-disk-window.scn` and
+  `usb-disk-window-foreign.scn` work the window with the keyboard, check
+  its colors on the screen, use the memory extension (`swap test` through
+  the USB disk) and pull the disk out; `usb-other.scn` has a disk without
+  a size.
 
 ## USB camera (UVC) ✅ works on the HP (1bcf:2281 webcam, up to 1280x720)
 

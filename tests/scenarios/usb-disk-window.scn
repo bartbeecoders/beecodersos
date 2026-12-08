@@ -1,15 +1,73 @@
-# On the desktop a window asks about a new disk; the console only says so.
+# On the desktop a new disk gets a window made of the widgets (diskui.rs):
+# a name, how many disks for files, how much memory extension, a bar that
+# shows the division, and the button that formats it. The console only
+# says that the disk is there.
 @usb
 @plug stick 64
 $ usbdisk wait
 ~ ^\[usb\]  new USB disk usb\d \("QEMU QEMU HARDDISK", 64 MiB\); on it now: nothing \(it is empty\)$
 $ threads
 ~ usbdisk
-@keys y e s ret
-@keys p h o t o s ret
+# The window is 560 x 432 at 680,234. Its card with the three choices is
+# white; the button "Format" (784..896 wide, 610..642) is red.
+@screenshot 1920x1080 pixels 800,640=f4f6fa 800,420=ffffff 1200,614=c0392b
+# Tab: the name ("usb1" at first). Then two disks for files (Right on the
+# stepper) and one step of memory extension (4 MiB on this small disk).
+@keys tab backspace backspace backspace backspace p h o t o s tab right tab right
+# The bar under the card: two blues for the files, purple for the memory.
+@screenshot 1920x1080 pixels 760,553=3a6ea5 1040,553=5b9be0 1205,553=8e5bb5
+# "Leave it alone", "Format": it asks once more; Enter is "Erase and format".
+@keys tab tab ret
+$ usbdisk
+~ new, holds nothing
+@keys ret
 $ sleep 2
 $ usbdisk
-~ ^usb\d: "QEMU QEMU HARDDISK", 64 MiB: disk "photos" at /disks/photos$
+~ ^usb\d: "QEMU QEMU HARDDISK", 64 MiB: disks "photos", "photos-2" at /disks/photos, /disks/photos-2; memory extension of 4 MiB \(not in use: 'swap on usb\d'\)$
 $ echo saved > /disks/photos/a.txt
+$ echo other > /disks/photos-2/a.txt
 $ cat /disks/photos/a.txt
 saved
+$ cat /disks/photos-2/a.txt
+other
+# The window shows the disk now: a white card for each of its disks, the
+# button "Open files" (704..832 wide) in the accent color.
+@screenshot 1920x1080 pixels 800,350=ffffff 800,426=ffffff 800,600=f4f6fa 826,614=3a6ea5
+# Tab: the switch of the memory extension. Space switches it on.
+@keys tab spc
+$ sleep 1
+$ swap
+~ ^swap is on: 4 MiB of usb\d as memory$
+$ usbdisk
+~ memory extension of 4 MiB \(in use\)$
+$ swap test 2
+~ ^2 MiB written and read back through .* all the same$
+# Unplugged: the memory extension is off, the disks are gone, and so is the window.
+@unplug stick
+$ sleep 2
+~ ^\[usb\]  the memory extension on usb\d is off: its disk was unplugged$
+~ ^\[usb\]  disks "photos", "photos-2" were unplugged$
+$ swap
+~ ^swap is off
+$ sleep 1
+$ threads
+!~ usbdisk
+# Plugged in again: it is known, mounted by itself, and its window shows it.
+@plug stick 64
+$ usbdisk wait
+~ ^\[usb\]  disks "photos", "photos-2" \("QEMU QEMU HARDDISK", 64 MiB\) are at /disks/photos, /disks/photos-2$
+$ cat /disks/photos-2/a.txt
+other
+$ threads
+~ usbdisk
+# The disk can be named by any of its names (its port may be another now).
+$ swap on photos
+~ ^swap is on: 4 MiB of photos as memory \(until it is unplugged\)$
+$ usbdisk eject photos-2
+Disks "photos", "photos-2" can be unplugged now.
+$ swap
+~ ^swap is off
+$ usbdisk mount photos
+usbdisk: no USB disk called photos ('usbdisk' lists them)
+$ usbdisk open nothing
+usbdisk: no such USB disk ('usbdisk' lists them)
