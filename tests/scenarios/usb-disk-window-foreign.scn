@@ -36,3 +36,20 @@ $ usbdisk
 ~ left alone, holds partitions of another system
 $ threads
 !~ usbdisk
+# Plugged in again: left alone still (nothing asks at the console), but
+# on the desktop its window is there, where it can be formatted after all.
+@unplug other
+$ sleep 2
+~ was unplugged
+@plug other 64 foreign
+$ usbdisk wait
+~ is left alone
+$ threads
+~ usbdisk
+# Name, stepper, slider, the tick box; "Leave it alone", "Format", the question.
+@keys tab tab tab tab spc tab tab ret
+$ sleep 1
+@keys ret
+$ sleep 2
+$ usbdisk
+~ disk "usb\d" at /disks/usb\d$
