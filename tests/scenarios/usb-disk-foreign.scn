@@ -1,0 +1,43 @@
+# A disk with somebody else's files is only formatted after the sentence
+# that names it was typed. "No" leaves it untouched, and is remembered.
+@disk
+@usb
+@args desktop=off
+@plug other 32 foreign
+$& usbdisk wait
+> yes
+$wait
+~ ^\[usb\]  new USB disk usb\d \("QEMU QEMU HARDDISK", 32 MiB\); on it now: partitions of another system \(1 partition, type 83\)$
+~ ^To format it, type exactly:  erase 32 MiB QEMU QEMU HARDDISK$
+Nothing was changed: the disk is left alone.
+~ ^'usbdisk format usb\d' asks again\.$
+$ usbdisk
+~ ^usb\d: "QEMU QEMU HARDDISK", 32 MiB: left alone, holds partitions of another system
+$ ls /disks
+!~ usb
+# The next time it is plugged in nobody asks.
+@unplug other
+$ usbdisk wait
+~ ^\[usb\]  USB disk usb\d was unplugged$
+@plug other 32 foreign
+$ usbdisk wait
+~ ^\[usb\]  USB disk (usb\d) \("QEMU QEMU HARDDISK", 32 MiB\) is not a BeeCodersOs disk and is left alone
+@capture disk USB disk (usb\d)
+# Asked for: the sentence, a name that cannot be one, then a good one.
+$& usbdisk format {disk}
+> ERASE 32 mib  qemu qemu harddisk
+> My Disk!
+> work_2
+$wait
+~ That cannot be a name
+~ ^Formatting:.* 100%$
+Disk "work_2" is ready: /disks/work_2
+$ echo mine now > /disks/work_2/a.txt
+$ cat /disks/work_2/a.txt
+mine now
+# Its name is on the disk itself: it comes back under it after a restart.
+@reboot
+$ usbdisk
+~ ^usb\d: "QEMU QEMU HARDDISK", 32 MiB: disk "work_2" at /disks/work_2$
+$ cat /disks/work_2/a.txt
+mine now

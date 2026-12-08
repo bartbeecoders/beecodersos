@@ -168,6 +168,8 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("usb: what devices say about themselves, also cut short", usb_descriptors),
     ("camera: pictures to pixels, the mirror, saved JPEGs", camera_pictures),
     ("usb: keyboard reports become key presses, mouse reports movement", usb_reports),
+    ("usb disks: names, the label, the partition table, the list of disks left alone", usbdisk_parts),
+    ("usb disks: formatting gives a named disk; paths under /disks find it", usbdisk_format_and_paths),
     ("usb: xHCI rings and requests", xhci_rings),
     ("desktop: mouse pointer, dragging a window, repairing the screen", wm_mouse),
     ("desktop: rectangles and drawing stay inside the screen", gfx_canvas),
@@ -4499,6 +4501,127 @@ fn usb_descriptors() -> TestResult {
     check_eq!(config.classes, vec![(0x0E, 1, 0), (0x0E, 2, 0), (1, 1, 0)]);
     check!(config.interfaces.is_empty());
     check_eq!(class_name(0x0E, 1, 0), "camera");
+    Ok(())
+}
+
+fn usbdisk_parts() -> TestResult {
+    use crate::usbdisk::*;
+    check_eq!(handle(3), "usb3");
+    for good in ["backup", "a", "2024-photos", "work_2", "0123456789abcdef"] {
+        check!(valid_name(good));
+    }
+    for bad in ["", "Backup", "my disk", "-x", "_x", "a/b", "..", "0123456789abcdefg", "caf\u{e9}", "a.b"] {
+        check!(!valid_name(bad));
+    }
+    // The name travels in a sector of its own; anything else there is no name.
+    let label = label_encode("backup");
+    check_eq!(label_decode(&label), Some(String::from("backup")));
+    check_eq!(label_decode(&[0u8; 512]), None);
+    let mut bad = label;
+    bad[8] = 200; // a length that lies
+    check_eq!(label_decode(&bad), None);
+    let mut bad = label;
+    bad[9] = b'/';
+    check_eq!(label_decode(&bad), None);
+    let mut bad = label;
+    bad[0] = b'X';
+    check_eq!(label_decode(&bad), None);
+    bad = label;
+    bad[8] = 0;
+    check_eq!(label_decode(&bad), None);
+    // One BeeFS partition, a megabyte in.
+    let sector = table(100_000);
+    check_eq!(beefs::find_beefs_partition(&sector), Some((2048, 100_000)));
+    check_eq!(beefs::mbr_partitions(&sector).map(|p| p[1]), Some((0, 0, 0)));
+    check_eq!(partition_len(2048 + 100_000), Some(100_000));
+    check_eq!(partition_len(4095), None); // under a megabyte of room
+    check_eq!(partition_len(100), None);
+    check_eq!(partition_len(1 << 40), Some(u32::MAX)); // BeeFS and the table count in 32 bits
+    check_eq!(free_name("usb1", |_| false), Some(String::from("usb1")));
+    check_eq!(free_name("usb1", |n| n == "usb1" || n == "usb1-2"), Some(String::from("usb1-3")));
+    check_eq!(free_name("usb1", |_| true), None);
+    // The disks left alone: one per line, no doubles, the oldest go first.
+    let list = known_add("", "046d:c34b:S1:1000");
+    check_eq!(list, "046d:c34b:S1:1000\n");
+    check!(known_has(&list, "046d:c34b:S1:1000") && !known_has(&list, "046d:c34b:S1:100") && !known_has(&list, ""));
+    let list = known_add(&known_add(&list, "b"), "046d:c34b:S1:1000");
+    check_eq!(list, "b\n046d:c34b:S1:1000\n");
+    check_eq!(known_add(&list, ""), list);
+    check_eq!(known_add(&list, "two\nlines"), list);
+    check_eq!(known_remove(&list, "b"), "046d:c34b:S1:1000\n");
+    check_eq!(known_remove(&list, "nothing"), list);
+    let mut long = String::new();
+    for n in 0..100 {
+        long = known_add(&long, &format!("disk{n}"));
+    }
+    check_eq!(long.lines().count(), 64);
+    check!(known_has(&long, "disk99") && !known_has(&long, "disk35") && known_has(&long, "disk36"));
+    Ok(())
+}
+
+fn usbdisk_format_and_paths() -> TestResult {
+    use crate::storage::{disk_dir, disk_route};
+    use crate::usbdisk::{format_blocks, format_device, label_decode, PART_START};
+    use alloc::rc::Rc;
+    use beefs::Partition;
+    use core::cell::RefCell;
+
+    /// A disk in memory that can be handed out twice, as a USB disk can.
+    #[derive(Clone)]
+    struct Shared(Rc<RefCell<RamDisk>>, Rc<RefCell<(u32, u32)>>);
+    impl BlockDevice for Shared {
+        fn block_count(&self) -> u64 {
+            self.0.borrow().block_count()
+        }
+        fn read_block(&mut self, index: u64, buf: &mut beefs::Block) -> Result<(), beefs::FsError> {
+            self.0.borrow_mut().read_block(index, buf)
+        }
+        fn write_block(&mut self, index: u64, buf: &beefs::Block) -> Result<(), beefs::FsError> {
+            self.1.borrow_mut().0 += 1;
+            self.0.borrow_mut().write_block(index, buf)
+        }
+        fn write_blocks(&mut self, first: u64, bufs: &[beefs::Block]) -> Result<(), beefs::FsError> {
+            self.1.borrow_mut().1 += 1;
+            self.0.borrow_mut().write_blocks(first, bufs)
+        }
+    }
+    let counts = Rc::new(RefCell::new((0, 0)));
+    let mut disk = Shared(Rc::new(RefCell::new(RamDisk::new(3 * 1024 * 1024))), counts.clone());
+    // Somebody's old partition table: gone afterwards.
+    let mut old = [0xEEu8; 512];
+    (old[510], old[511]) = (0x55, 0xAA);
+    check!(disk.write_block(0, &old).is_ok());
+    *counts.borrow_mut() = (0, 0);
+    let mut steps = Vec::new();
+    check!(format_device(disk.clone(), "backup", |percent| steps.push(percent)).is_ok());
+    check_eq!(steps.last().copied(), Some(100));
+    check!(steps.windows(2).all(|w| w[0] < w[1]));
+    // The tables went to the disk in runs, not block by block.
+    let (single, runs) = *counts.borrow();
+    check!(runs >= 1 && (single as u64) < format_blocks(4096) && single <= 12);
+    let mut sector = [0u8; 512];
+    check!(disk.read_block(1, &mut sector).is_ok());
+    check_eq!(label_decode(&sector), Some(String::from("backup")));
+    let (part, partitioned) = Partition::beefs_or_whole(disk.clone()).map_err(|_| "no partition")?;
+    check!(partitioned && part.start() == PART_START && part.block_count() == 3 * 2048 - PART_START);
+    let mut fs = FileSystem::mount(part).map_err(|_| "it does not mount")?;
+    check!(fs.write_file("/hello.txt", b"hi").is_ok());
+    check_eq!(fs.read_file("/hello.txt").ok(), Some(b"hi".to_vec()));
+    // Too small for a partition: refused before anything is written.
+    let mut tiny = Shared(Rc::new(RefCell::new(RamDisk::new(1024 * 1024 + 4096))), counts.clone());
+    check!(tiny.write_block(0, &old).is_ok());
+    check_eq!(format_device(tiny.clone(), "x", |_| {}), Err(beefs::FsError::DeviceTooSmall));
+    check!(tiny.read_block(0, &mut sector).is_ok() && sector == old);
+    // Paths: what is under /disks/NAME is on that disk.
+    check_eq!(disk_dir("backup"), "/disks/backup");
+    check_eq!(disk_route("/disks/backup"), Some((String::from("backup"), String::from("/"))));
+    check_eq!(disk_route("/disks/backup/a/b.txt"), Some((String::from("backup"), String::from("/a/b.txt"))));
+    check_eq!(disk_route("/disks/backup/a/../../other/x"), Some((String::from("other"), String::from("/x"))));
+    check_eq!(disk_route("/disks/backup/.."), None);
+    check_eq!(disk_route("/disks"), None);
+    check_eq!(disk_route("/disks/"), None);
+    check_eq!(disk_route("/diskspace/x"), None);
+    check_eq!(disk_route("/data/disks/x"), None);
     Ok(())
 }
 

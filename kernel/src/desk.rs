@@ -117,6 +117,21 @@ pub fn open_timer_alert(id: u32, text: &str) -> Result<usize, &'static str> {
     })
 }
 
+/// A disk nobody knows was plugged in: a window that asks whether it may be
+/// formatted, and under what name (usbdisk.rs).
+pub fn open_disk_question(uid: u32) -> Result<usize, &'static str> {
+    open_with("New disk", "usbdisk", true, Some((78, 16)), move |window| {
+        crate::usbdisk::ask(uid);
+        println!("\nAny key closes this window.");
+        while console::pane_exists(window) {
+            thread::wait_until(|| crate::input::pending() || !console::pane_exists(window));
+            if crate::input::pending() && !matches!(crate::input::read_key(), Key::Resized) {
+                break;
+            }
+        }
+    })
+}
+
 /// The launcher (Super+Space): the programs to start, by name.
 pub fn open_launcher() -> Result<usize, &'static str> {
     // Floating in the middle, over the (maybe tiled) windows, as on Omarchy.

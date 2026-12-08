@@ -210,6 +210,7 @@ kernel/
   src/bootmods.rs      files the bootloader loaded with the kernel (the install image)
   src/xhci.rs          USB host controller (xHCI): rings, ports, devices; polled by the usb thread
   src/usb.rs           USB descriptors, keyboard and mouse boot protocol (`lsusb`), cameras (`camera`)
+  src/usbdisk.rs       USB disks: mounted at /disks/NAME when plugged in, the question for a new disk (`usbdisk`)
   src/e1000.rs         Intel network cards: e1000, e1000e, I217 (descriptor rings; interrupt + poll)
   src/net.rs           card + beenet stack: polling, settings, TCP streams, HTTP / time / TFTP transfers
   src/thread.rs        cooperative kernel threads: stacks, switching, waiting
@@ -379,7 +380,7 @@ they agree (`tab-complete.scn`).
 **Commands:** `help`, `whoami`, `users`, `useradd`, `userdel`, `passwd`, `login`, `logout`, `clear`, `echo`, `ls`, `cd`, `pwd`,
 `cat`, `head`, `tail`, `wc`, `grep`, `touch`, `mkdir`, `rm`, `mv`, `cp`, `tree`, `df`, `layout`, `history`,
 `mem`, `swap`, `about`, `calc`, `date`, `timezone`, `uptime`, `log`, `wish`, `feedback`, `ask`, `explain`, `do`, `ai`,
-`llm`, `slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `widgets`, `settings`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
+`llm`, `slots`, `install`, `update`, `display`, `desktop`, `terminal`, `edit`, `files`, `browse`, `sleep`, `run`, `apps`, `cpu`, `monitor`, `widgets`, `settings`, `view`, `screenshot`, `record`, `sound`, `beep`, `play`, `tune`, `timer`, `alarm`, `timers`, `cal`, `lsusb`, `usbdisk`, `camera`, `ai connect`, `net`, `ping`, `nslookup`, `nc`, `wget`, `ntp`, `tftp`, `httpd`, `fileserver`, `remote`, `vnc`, `arp`, `lspci [-v]`, `threads`, `find`, `du`, `sort`, `selftest`, `crash panic|exception|hang`, `reboot`, `shutdown`. `help` in the OS describes each one. Paths can be relative; `"quotes"` group words.
 
 **Text tools** (`kernel/src/textops.rs`, self-tested; `text-tools.scn`):
 `head` / `tail [-n N | -N] FILE` show the first or last lines (10 unless N
@@ -2361,8 +2362,8 @@ and comes back when it is touched.
   mixed, two memories side by side, everything given back), `swap.scn`
   (create, on, test, restart), `swap-processors.scn` (four processors, IDE
   disk), `swap-install.scn`.
-- **Not there yet**: a disk on USB (there is no USB disk driver yet; the
-  pager only needs a block device, so it will be `swap on usb0`), GPT
+- **Not there yet**: a disk on USB (the pager only needs a block device,
+  and USB disks have a driver now, so it can become `swap on usb0`), GPT
   disks, reading several pages per fault (one page is one disk command
   now, which is most of the slowness), RAM above 4 GiB, and swap for more
   than what asks for it (app memory, the conversation cache).
@@ -2394,8 +2395,8 @@ port 6: 0627:0001 mouse, high speed (in use, 2 reports)
 - The boot waits for the first look at the ports (at most 3 s), so a USB
   keyboard works when the prompt appears.
 - **Not supported:** hubs (also the ones inside keyboards and monitors),
-  sticks and disks, tablets and other devices without the boot protocol,
-  EHCI-only machines, controllers with registers above 4 GiB.
+  tablets and other devices without the boot protocol, EHCI-only machines,
+  controllers with registers above 4 GiB. (Disks and sticks: next section.)
 - **Way back:** the boot flag `usb=off` leaves the controller to the firmware
   (which then keeps imitating a PS/2 keyboard in legacy BIOS boot). The ISO's
   boot menu has an entry for it: "without the USB driver".
@@ -2404,6 +2405,68 @@ port 6: 0627:0001 mouse, high speed (in use, 2 reports)
   dragging. Scenarios `usb*.scn` attach QEMU's USB keyboard, mouse, tablet,
   hub and stick, type on the USB keyboard and move the mouse through QEMU
   (`@usb`, `@keys`, `@mouse`, `@button`) and check the screen.
+
+## USB disks and sticks ✅ (on the HP: a SanDisk Extreme SSD is found and read)
+
+```
+[usb]  new USB disk usb3 ("Samsung PSSD T7", 465 GiB); on it now: nothing (it is empty)
+USB disk usb3: "Samsung PSSD T7", 465 GiB
+  on it now: nothing (it is empty)
+BeeCodersOs can use it once it is formatted.
+Formatting ERASES EVERYTHING on it: there is no undo.
+Format it? Type yes to go on: yes
+A name for the disk (a-z, 0-9, - and _; Enter: usb3): backup
+Formatting: 10% 20% 30% 40% 50% 60% 70% 80% 90% 100%
+Disk "backup" is ready: /disks/backup
+bee:/$ cp notes.txt /disks/backup/
+bee:/$ usbdisk
+usb3: "Samsung PSSD T7", 465 GiB: disk "backup" at /disks/backup
+```
+
+- **Plug in, pull out:** a USB disk or stick that holds BeeFS is mounted at
+  `/disks/NAME` the moment it is plugged in (and at boot), and let go of when
+  it is pulled out; its folder in `/disks` comes and goes with it. `df`
+  lists it, and every command and program uses it through plain paths
+  (`kernel/src/storage.rs` sends a path to the file system it is on). The
+  console says what happened at its next prompt (`[usb] ...`).
+- **A disk the system does not know** (anything that is not BeeFS) is never
+  written to by itself. The first time it is plugged in the user is asked
+  whether it may be formatted and what to call it: in a window ("New disk")
+  on the desktop, at the console otherwise. An empty disk takes a `yes`; a
+  disk with something on it takes the sentence that names it (`erase 465 GiB
+  Samsung PSSD T7`), as `install` does. "No" is remembered in
+  `/system/usbdisks` (maker, product, serial number, size), so the same disk
+  is not asked about again; `usbdisk format usbN` asks whenever wanted.
+- **The name** (1 to 16 of a-z, 0-9, `-`, `_`) is kept on the disk itself,
+  in the sector after the partition table, so the disk has it on every
+  machine. Formatting makes one BeeFS partition (type 0x7F, from 1 MiB on)
+  over the whole disk, up to 2 TiB; the table is taken away first and
+  written last, so a disk pulled out halfway is a disk without a table. A
+  BeeFS disk without a name (made elsewhere) is `usbN`, after its port.
+- **`usbdisk`** lists the disks; `usbdisk eject NAME` lets go of one so that
+  it can be pulled out (after telling the disk to write what it holds in
+  memory); `usbdisk mount usbN` brings it back; `usbdisk format usbN`.
+  Pulling a disk out without `eject` is safe when nothing is being written:
+  BeeFS finishes every operation on the disk before the command returns.
+- **The driver** (`kernel/src/xhci.rs`, messages in `beenet/src/msc.rs`): USB
+  mass storage, "bulk-only" transport with SCSI commands (what every stick
+  and nearly every disk enclosure speaks; UAS-only devices are not
+  supported), up to 64 KiB per command, USB 2 and USB 3 speeds. A file
+  system is used from any thread and may not wait for another one, so a
+  disk's transfers report on a second event ring of the controller that
+  only the disk code reads; the usb thread still does the plugging and
+  unplugging. A disk that stops answering is given up on (`lsusb` says
+  why): every later command fails at once instead of hanging the machine.
+- **Not there yet:** disks behind a hub, disks with 4096-byte blocks, card
+  readers with several slots (the first is used), `install` and `swap` on a
+  USB disk, FAT sticks from other systems (they are recognised and left
+  alone), a notice on the desktop when a known disk is plugged in.
+- **Tests:** unit tests for the messages and descriptors, also cut short
+  (`beenet/src/msc.rs`); self-tests for names, the label, the partition
+  table, formatting and paths; scenarios `usb-disk.scn` and
+  `usb-disk-foreign.scn` plug QEMU disks in and out while the system runs
+  (`@plug`, `@unplug`), answer the question, restart with the disk in, and
+  `usb-other.scn` has a disk without a size.
 
 ## USB camera (UVC) ✅ works on the HP (1bcf:2281 webcam, up to 1280x720)
 
