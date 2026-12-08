@@ -1,0 +1,38 @@
+# A disk with somebody else's partitions, on the desktop: the window does
+# not format it before "Erase everything on it" is ticked, and "Leave it
+# alone" is remembered.
+@usb
+@plug stick 64 foreign
+$ usbdisk wait
+~ on it now: partitions of another system
+# Enter in the name: nothing happens, "Format" is switched off (pale red).
+@keys tab ret ret
+$ sleep 1
+$ usbdisk
+~ new, holds partitions of another system
+# Name, stepper, slider, the tick box (Space), "Leave it alone", "Format",
+# and "Erase and format" in the question.
+@keys tab tab tab spc tab tab ret
+$ sleep 1
+$ usbdisk
+~ new, holds partitions of another system
+@keys ret
+$ sleep 2
+$ usbdisk
+~ ^usb\d: "QEMU QEMU HARDDISK", 64 MiB: disk "usb\d" at /disks/usb\d$
+$ ls /disks
+~ usb\d
+@unplug stick
+$ sleep 2
+~ was unplugged
+# Another one: "Leave it alone" (the fifth stop of Tab) changes nothing
+# and closes the window; the disk is not asked about again.
+@plug other 64 foreign
+$ usbdisk wait
+~ on it now: partitions of another system
+@keys tab tab tab tab tab ret
+$ sleep 1
+$ usbdisk
+~ left alone, holds partitions of another system
+$ threads
+!~ usbdisk

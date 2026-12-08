@@ -1488,14 +1488,25 @@ impl UsbDisk {
     /// The last step of a command: how it went.
     fn status(&mut self) -> Result<msc::Status, Fail> {
         let left = self.bulk(false, self.small.addr(), msc::CSW_LEN as u32)?;
-        let answer = self.small.bytes(msc::CSW_LEN.saturating_sub(left as usize));
-        let (status, _) = msc::csw(&answer, self.tag).ok_or(Fail::Protocol)?;
+        // Copied without the heap: this also runs inside a page fault (swap.rs).
+        let mut answer = [0u8; msc::CSW_LEN];
+        let got = msc::CSW_LEN.saturating_sub(left as usize);
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
+        for (i, byte) in answer.iter_mut().take(got).enumerate() {
+            *byte = unsafe { self.small.0.add(i).read_volatile() };
+        }
+        let (status, _) = msc::csw(&answer[..got], self.tag).ok_or(Fail::Protocol)?;
         thread::still_working(); // a command that ends is progress, however many follow
         Ok(status)
     }
 
     /// One SCSI command, its data at `data`: how it went, and how many bytes of data moved.
     fn scsi(&mut self, command: &msc::Command, data: u64) -> Result<(msc::Status, usize), Fail> {
+        // Counted as a disk command: the pager (swap.rs) starts none inside another.
+        crate::disks::command(|| self.scsi_steps(command, data))
+    }
+
+    fn scsi_steps(&mut self, command: &msc::Command, data: u64) -> Result<(msc::Status, usize), Fail> {
         let len = command.data_len.min(EVENT_BYTES as u32);
         self.tag = self.tag.wrapping_add(1);
         self.small.write_bytes(&msc::cbw(self.tag, command));

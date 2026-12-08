@@ -26,3 +26,8 @@ opt-level = 2
 # up an address of a crash report, build once with
 # `cargo build --release --config 'profile.release.strip=false'`.
 strip = "symbols"
+# The whole kernel as one unit: the compiler then sees every copy of a
+# function and what is never called, which made the kernel file 16%
+# smaller (b523: 4.24 MiB was over the 4 MiB slot, 3.6 MiB after) for a
+# build that takes about twice as long.
+codegen-units = 1

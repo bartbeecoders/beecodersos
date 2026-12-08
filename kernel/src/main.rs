@@ -90,6 +90,7 @@ mod uart;
 mod update;
 mod usb;
 mod usbdisk;
+mod diskui;
 mod vga;
 mod wm;
 mod xhci;

@@ -117,19 +117,11 @@ pub fn open_timer_alert(id: u32, text: &str) -> Result<usize, &'static str> {
     })
 }
 
-/// A disk nobody knows was plugged in: a window that asks whether it may be
-/// formatted, and under what name (usbdisk.rs).
-pub fn open_disk_question(uid: u32) -> Result<usize, &'static str> {
-    open_with("New disk", "usbdisk", true, Some((78, 16)), move |window| {
-        crate::usbdisk::ask(uid);
-        println!("\nAny key closes this window.");
-        while console::pane_exists(window) {
-            thread::wait_until(|| crate::input::pending() || !console::pane_exists(window));
-            if crate::input::pending() && !matches!(crate::input::read_key(), Key::Resized) {
-                break;
-            }
-        }
-    })
+/// A USB disk was plugged in: its window (diskui.rs). For a disk nobody
+/// knows it asks how to set it up; for a known one it shows what is on it.
+pub fn open_disk_dialog(uid: u32) -> Result<usize, &'static str> {
+    let (cols, rows) = crate::diskui::SIZE;
+    open_with("Disk", "usbdisk", false, Some((cols, rows)), move |window| crate::diskui::run(window, uid))
 }
 
 /// The launcher (Super+Space): the programs to start, by name.

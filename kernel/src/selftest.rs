@@ -170,6 +170,7 @@ const TESTS: &[(&str, fn() -> TestResult)] = &[
     ("usb: keyboard reports become key presses, mouse reports movement", usb_reports),
     ("usb disks: names, the label, the partition table, the list of disks left alone", usbdisk_parts),
     ("usb disks: formatting gives a named disk; paths under /disks find it", usbdisk_format_and_paths),
+    ("usb disks: the window's pages ask before they format, and say what they make", diskui_pages),
     ("usb: xHCI rings and requests", xhci_rings),
     ("desktop: mouse pointer, dragging a window, repairing the screen", wm_mouse),
     ("desktop: rectangles and drawing stay inside the screen", gfx_canvas),
@@ -4513,30 +4514,66 @@ fn usbdisk_parts() -> TestResult {
     for bad in ["", "Backup", "my disk", "-x", "_x", "a/b", "..", "0123456789abcdefg", "caf\u{e9}", "a.b"] {
         check!(!valid_name(bad));
     }
-    // The name travels in a sector of its own; anything else there is no name.
-    let label = label_encode("backup");
-    check_eq!(label_decode(&label), Some(String::from("backup")));
-    check_eq!(label_decode(&[0u8; 512]), None);
+    // The names travel in a sector of their own, one for each entry of
+    // the table; anything else there is no name.
+    let none: [Option<String>; 4] = [None, None, None, None];
+    let names = [String::from("backup"), String::from("backup-2")];
+    let label = label_encode(&names);
+    check_eq!(label_decode(&label), [Some(String::from("backup")), Some(String::from("backup-2")), None, None]);
+    check_eq!(label_decode(&[0u8; 512]), none);
     let mut bad = label;
-    bad[8] = 200; // a length that lies
-    check_eq!(label_decode(&bad), None);
+    bad[16] = 200; // a length that lies: that name is none, the other stays
+    check_eq!(label_decode(&bad), [None, Some(String::from("backup-2")), None, None]);
     let mut bad = label;
-    bad[9] = b'/';
-    check_eq!(label_decode(&bad), None);
+    bad[17] = b'/';
+    check_eq!(label_decode(&bad)[0], None);
     let mut bad = label;
     bad[0] = b'X';
-    check_eq!(label_decode(&bad), None);
-    bad = label;
-    bad[8] = 0;
-    check_eq!(label_decode(&bad), None);
-    // One BeeFS partition, a megabyte in.
-    let sector = table(100_000);
-    check_eq!(beefs::find_beefs_partition(&sector), Some((2048, 100_000)));
+    check_eq!(label_decode(&bad), none);
+    // The longest name with "-3" fits; a disk of b517 (one name) still reads.
+    let long = part_names("0123456789abcdef", 3);
+    check_eq!(long[2], "0123456789abcdef-3");
+    check_eq!(label_decode(&label_encode(&long))[2], Some(long[2].clone()));
+    let mut old = [0u8; 512];
+    old[..8].copy_from_slice(b"BEEDISK1");
+    old[8] = 6;
+    old[9..15].copy_from_slice(b"backup");
+    check_eq!(label_decode(&old), [Some(String::from("backup")), None, None, None]);
+    old[8] = 17;
+    check_eq!(label_decode(&old), none);
+    check_eq!(part_names("a", 1), [String::from("a")]);
+    check_eq!(part_names("a", 3), [String::from("a"), String::from("a-2"), String::from("a-3")]);
+    // One partition for files over all of it, a megabyte in, in whole megabytes.
+    let one = layout(2048 + 100_000, 1, 0).ok_or("no layout")?;
+    check_eq!(one.parts, [(0x7F, 2048, 98_304)]);
+    let sector = table(&one);
+    check_eq!(beefs::find_beefs_partition(&sector), Some((2048, 98_304)));
     check_eq!(beefs::mbr_partitions(&sector).map(|p| p[1]), Some((0, 0, 0)));
-    check_eq!(partition_len(2048 + 100_000), Some(100_000));
-    check_eq!(partition_len(4095), None); // under a megabyte of room
-    check_eq!(partition_len(100), None);
-    check_eq!(partition_len(1 << 40), Some(u32::MAX)); // BeeFS and the table count in 32 bits
+    // Three for files and 64 MiB of memory at the end: nothing overlaps, nothing is past the end.
+    let sectors = 1000 * 2048 + 77;
+    let four = layout(sectors, 3, 64).ok_or("no layout")?;
+    check_eq!(four.parts.len(), 4);
+    check_eq!(four.files().count(), 3);
+    check_eq!(four.parts[3], (crate::swap::PARTITION_TYPE, 1000 * 2048 - 64 * 2048, 64 * 2048));
+    check!(four.parts.windows(2).all(|w| w[0].1 + w[0].2 <= w[1].1));
+    check!(four.parts.iter().all(|p| p.1 % 2048 == 0 && p.2 % 2048 == 0 && p.1 + p.2 <= sectors));
+    check_eq!(four.parts[0], (0x7F, 2048, 311 * 2048));
+    let sector = table(&four);
+    check_eq!(crate::swap::find_partition(&sector, sectors), Some((936 * 2048, 64 * 2048)));
+    check_eq!(beefs::mbr_partitions(&sector).map(|p| p[2]), Some((0x7F, 2048 + 2 * 311 * 2048, 311 * 2048)));
+    // What does not fit, or is not asked properly.
+    check_eq!(layout(4095, 1, 0), None); // under a megabyte of room
+    check_eq!(layout(100, 1, 0), None);
+    check_eq!(layout(sectors, 0, 0), None);
+    check_eq!(layout(sectors, 4, 0), None);
+    check_eq!(layout(sectors, 1, 3), None); // swap needs 4 MiB
+    check_eq!(layout(sectors, 1, 999), None);
+    check_eq!(layout(sectors, 3, 997), None);
+    check!(layout(sectors, 1, 998).is_some());
+    check_eq!(layout(sectors, 1, u64::MAX), None);
+    // BeeFS and the table count in 32 bits: 2 TiB of a larger disk.
+    let huge = layout(1 << 40, 1, 0).ok_or("no layout")?;
+    check_eq!(huge.parts[0].1 + huge.parts[0].2, (u32::MAX as u64) / 2048 * 2048);
     check_eq!(free_name("usb1", |_| false), Some(String::from("usb1")));
     check_eq!(free_name("usb1", |n| n == "usb1" || n == "usb1-2"), Some(String::from("usb1-3")));
     check_eq!(free_name("usb1", |_| true), None);
@@ -4559,9 +4596,91 @@ fn usbdisk_parts() -> TestResult {
     Ok(())
 }
 
+fn diskui_pages() -> TestResult {
+    use crate::diskui::{bar, memory_steps, Act, Ready, Setup};
+    use crate::input::Key;
+    use crate::ui::Event;
+    use crate::usbdisk::{State, View};
+    // Memory extension in steps: half the disk at most, a GiB a step on a large one.
+    check_eq!(memory_steps(64 * 2048), (4, 8));
+    check_eq!(memory_steps(256 * 2048), (8, 16));
+    check_eq!(memory_steps(931 * 1024 * 2048), (1024, 64));
+    check_eq!(memory_steps(6 * 2048), (4, 0));
+    check_eq!(memory_steps(0), (4, 0));
+    // The bar: every part shows, however small; the gap has the window's color.
+    let pixels = bar(&[(1_000_000, 0x111111), (1, 0x222222), (500_000, 0x333333)], 200, 10, 0xFFFFFF);
+    check_eq!(pixels.len(), 2000);
+    let row = &pixels[5 * 200..6 * 200];
+    check_eq!(row.iter().filter(|p| **p == 0x222222).count(), 6);
+    check_eq!(row.iter().filter(|p| **p == 0xFFFFFF).count(), 4);
+    check!(row[0] == 0x111111 && row[199] == 0x333333);
+    check!(row.iter().filter(|p| **p == 0x111111).count() > row.iter().filter(|p| **p == 0x333333).count());
+    check_eq!(pixels[0], 0xFFFFFF); // a round corner
+    check!(bar(&[], 200, 10, 7).iter().all(|p| *p == 7));
+    check!(bar(&[(0, 1)], 200, 10, 7).iter().all(|p| *p == 7));
+    check!(bar(&[(1, 1), (1, 2)], 10, 10, 7).iter().all(|p| *p == 7));
+    // The set-up page of a disk with something on it: nothing is asked
+    // for before the box is ticked and the name is a name.
+    let mut view = View {
+        uid: 1,
+        port: 3,
+        model: String::from("Stick"),
+        sectors: 256 * 2048,
+        state: State::New(String::from("partitions of another system")),
+        parts: Vec::new(),
+        memory_mib: None,
+        memory_on: false,
+        memory_elsewhere: false,
+        empty: false,
+    };
+    let mut setup = Setup::new(&view);
+    check_eq!(setup.choice(), (String::from("usb3"), 1, 0));
+    check!(!setup.ready());
+    check_eq!(setup.event(Event::Clicked(setup.format)), Act::Nothing);
+    check!(!setup.form.popup());
+    let agree = setup.agree.ok_or("no box to tick")?;
+    setup.form.set_value(agree, 1);
+    check!(setup.ready());
+    setup.form.set_value(setup.files, 3);
+    setup.form.set_value(setup.memory, 2);
+    setup.form.set_text(setup.name, " Photos ");
+    check_eq!(setup.choice(), (String::from("photos"), 3, 16));
+    // The legend names what will be made.
+    check_eq!(setup.event(Event::Edited(setup.name)), Act::Nothing);
+    let legend = setup.form.widget(setup.legend).map(|w| w.text.clone()).unwrap_or_default();
+    check!(legend.contains("photos-3") && legend.contains("memory 16 MiB"));
+    // "Format" asks first; only "Erase and format" (the second button) does it.
+    check_eq!(setup.event(Event::Clicked(setup.format)), Act::Nothing);
+    check!(setup.form.popup());
+    check_eq!(setup.form.key(Key::Escape), Some(Event::Answered(0)));
+    check_eq!(setup.event(Event::Answered(0)), Act::Nothing);
+    check_eq!(setup.event(Event::Answered(1)), Act::Format { name: String::from("photos"), files: 3, memory_mib: 16 });
+    setup.form.set_text(setup.name, "my disk");
+    check!(!setup.ready());
+    check_eq!(setup.event(Event::Clicked(setup.format)), Act::Nothing);
+    check_eq!(setup.event(Event::Clicked(setup.leave)), Act::Leave);
+    // An empty disk has no box to tick.
+    view.empty = true;
+    let setup = Setup::new(&view);
+    check!(setup.agree.is_none() && setup.ready());
+    // A disk in use: its files, its memory extension.
+    view.state = State::Mounted(alloc::vec![String::from("photos")]);
+    view.parts = alloc::vec![(String::from("photos"), beefs::FsStats { block_size: 512, total_blocks: 1000, free_blocks: 400, total_inodes: 10, free_inodes: 9 })];
+    view.memory_mib = Some(16);
+    let mut ready = Ready::new(&view);
+    check_eq!(ready.event(Event::Clicked(ready.open)), Act::Open(String::from("/disks/photos")));
+    check_eq!(ready.event(Event::Clicked(ready.eject)), Act::Eject);
+    check_eq!(ready.event(Event::Clicked(ready.close)), Act::Close);
+    let switch = ready.memory.ok_or("no switch")?;
+    check_eq!(ready.event(Event::Toggled(switch, true)), Act::Memory(true));
+    view.memory_mib = None;
+    check!(Ready::new(&view).memory.is_none());
+    Ok(())
+}
+
 fn usbdisk_format_and_paths() -> TestResult {
     use crate::storage::{disk_dir, disk_route};
-    use crate::usbdisk::{format_blocks, format_device, label_decode, PART_START};
+    use crate::usbdisk::{format_blocks, format_device, label_decode, layout, part_names, PART_START};
     use alloc::rc::Rc;
     use beefs::Partition;
     use core::cell::RefCell;
@@ -4593,7 +4712,9 @@ fn usbdisk_format_and_paths() -> TestResult {
     check!(disk.write_block(0, &old).is_ok());
     *counts.borrow_mut() = (0, 0);
     let mut steps = Vec::new();
-    check!(format_device(disk.clone(), "backup", |percent| steps.push(percent)).is_ok());
+    let names = [String::from("backup")];
+    let one = layout(3 * 2048, 1, 0).ok_or("no layout")?;
+    check!(format_device(disk.clone(), &names, &one, |percent| steps.push(percent)).is_ok());
     check_eq!(steps.last().copied(), Some(100));
     check!(steps.windows(2).all(|w| w[0] < w[1]));
     // The tables went to the disk in runs, not block by block.
@@ -4601,16 +4722,47 @@ fn usbdisk_format_and_paths() -> TestResult {
     check!(runs >= 1 && (single as u64) < format_blocks(4096) && single <= 12);
     let mut sector = [0u8; 512];
     check!(disk.read_block(1, &mut sector).is_ok());
-    check_eq!(label_decode(&sector), Some(String::from("backup")));
+    check_eq!(label_decode(&sector)[0], Some(String::from("backup")));
     let (part, partitioned) = Partition::beefs_or_whole(disk.clone()).map_err(|_| "no partition")?;
     check!(partitioned && part.start() == PART_START && part.block_count() == 3 * 2048 - PART_START);
     let mut fs = FileSystem::mount(part).map_err(|_| "it does not mount")?;
     check!(fs.write_file("/hello.txt", b"hi").is_ok());
     check_eq!(fs.read_file("/hello.txt").ok(), Some(b"hi".to_vec()));
-    // Too small for a partition: refused before anything is written.
+    drop(fs);
+    // Again, as two disks for files and 4 MiB of memory: each mounts and
+    // keeps its own files; the memory's sectors are not written to.
+    let mut big = Shared(Rc::new(RefCell::new(RamDisk::new(9 * 1024 * 1024))), counts.clone());
+    let mark = [0xA5u8; 512];
+    check!(big.write_block(5 * 2048, &mark).is_ok() && big.write_block(9 * 2048 - 1, &mark).is_ok());
+    let two = layout(9 * 2048, 2, 4).ok_or("no layout")?;
+    check_eq!(two.parts, [(0x7F, 2048, 2 * 2048), (0x7F, 3 * 2048, 2 * 2048), (crate::swap::PARTITION_TYPE, 5 * 2048, 4 * 2048)]);
+    let names = part_names("work", 2);
+    steps.clear();
+    check!(format_device(big.clone(), &names, &two, |percent| steps.push(percent)).is_ok());
+    check_eq!(steps.last().copied(), Some(100));
+    check!(steps.windows(2).all(|w| w[0] < w[1]));
+    check!(big.read_block(1, &mut sector).is_ok());
+    check_eq!(label_decode(&sector), [Some(String::from("work")), Some(String::from("work-2")), None, None]);
+    check!(big.read_block(0, &mut sector).is_ok());
+    check_eq!(crate::swap::find_partition(&sector, 9 * 2048), Some((5 * 2048, 4 * 2048)));
+    for (n, (first, len)) in two.files().enumerate() {
+        let part = Partition::new(big.clone(), first, len).map_err(|_| "no partition")?;
+        let mut fs = FileSystem::mount(part).map_err(|_| "a partition does not mount")?;
+        check!(fs.write_file("/which.txt", &[b'0' + n as u8]).is_ok());
+    }
+    for (n, (first, len)) in two.files().enumerate() {
+        let part = Partition::new(big.clone(), first, len).map_err(|_| "no partition")?;
+        let mut fs = FileSystem::mount(part).map_err(|_| "a partition does not mount")?;
+        check_eq!(fs.read_file("/which.txt").ok(), Some(alloc::vec![b'0' + n as u8]));
+    }
+    check!(big.read_block(5 * 2048, &mut sector).is_ok() && sector == mark);
+    check!(big.read_block(9 * 2048 - 1, &mut sector).is_ok() && sector == mark);
+    // A layout for a larger disk, or names that do not match it: refused
+    // before anything is written.
     let mut tiny = Shared(Rc::new(RefCell::new(RamDisk::new(1024 * 1024 + 4096))), counts.clone());
     check!(tiny.write_block(0, &old).is_ok());
-    check_eq!(format_device(tiny.clone(), "x", |_| {}), Err(beefs::FsError::DeviceTooSmall));
+    check_eq!(format_device(tiny.clone(), &names[..1], &one, |_| {}), Err(beefs::FsError::DeviceTooSmall));
+    check_eq!(format_device(big.clone(), &names[..1], &two, |_| {}), Err(beefs::FsError::DeviceTooSmall));
     check!(tiny.read_block(0, &mut sector).is_ok() && sector == old);
     // Paths: what is under /disks/NAME is on that disk.
     check_eq!(disk_dir("backup"), "/disks/backup");
