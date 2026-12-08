@@ -1,0 +1,15 @@
+# On the desktop a window asks about a new disk; the console only says so.
+@usb
+@plug stick 64
+$ usbdisk wait
+~ ^\[usb\]  new USB disk usb\d \("QEMU QEMU HARDDISK", 64 MiB\); on it now: nothing \(it is empty\)$
+$ threads
+~ usbdisk
+@keys y e s ret
+@keys p h o t o s ret
+$ sleep 2
+$ usbdisk
+~ ^usb\d: "QEMU QEMU HARDDISK", 64 MiB: disk "photos" at /disks/photos$
+$ echo saved > /disks/photos/a.txt
+$ cat /disks/photos/a.txt
+saved

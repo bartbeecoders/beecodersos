@@ -1,0 +1,75 @@
+# A USB disk is mounted when it is plugged in and let go of when it is pulled
+# out. A disk the system does not know is asked about first: may it be
+# formatted, and what is it called. (Without the desktop the console asks.)
+@usb
+@args desktop=off
+$ usbdisk
+no USB disk is plugged in ('lsusb' lists all USB devices)
+@plug stick 64
+$& usbdisk wait
+> yes
+> Backup
+$wait
+~ ^\[usb\]  new USB disk usb\d \("QEMU QEMU HARDDISK", 64 MiB\); on it now: nothing \(it is empty\)$
+~ ^USB disk usb\d: "QEMU QEMU HARDDISK", 64 MiB$
+~ ERASES EVERYTHING
+~ ^Format it\? Type yes to go on: yes$
+~ ^Formatting:.* 100%$
+Disk "backup" is ready: /disks/backup
+$ usbdisk
+~ ^usb\d: "QEMU QEMU HARDDISK", 64 MiB: disk "backup" at /disks/backup$
+$ lsusb
+~ ^port \d+: 46f4:0001 storage, \w+ speed \(disk "QEMU QEMU HARDDISK", 64 MiB\)$
+$ ls /disks
+~ backup/$
+$ echo kept on the stick > /disks/backup/note.txt
+$ mkdir /disks/backup/photos
+$ cp /disks/backup/note.txt /disks/backup/photos/copy.txt
+$ cat /disks/backup/photos/copy.txt
+kept on the stick
+$ df
+~ ^backup \(/disks/backup\): \d+ KiB used, \d+ KiB free, 64512 KiB total
+# The folder a disk appears in cannot be removed or renamed.
+$ rm /disks/backup
+directory not empty
+$ mv /disks/backup /disks/other
+invalid path
+# A file moves between the system's disk and this one.
+$ echo from the system > /moved.txt
+$ mv /moved.txt /disks/backup/moved.txt
+$ cat /disks/backup/moved.txt
+from the system
+# Pulled out: gone, and its folder with it.
+@unplug stick
+$ usbdisk wait
+[usb]  disk "backup" was unplugged
+$ cat /disks/backup/note.txt
+/disks/backup/note.txt: no such file or directory
+$ ls /disks
+!~ backup
+$ usbdisk
+no USB disk is plugged in ('lsusb' lists all USB devices)
+# Plugged in again: known by its name, no question, the files are there.
+@plug stick 64
+$ usbdisk wait
+~ ^\[usb\]  disk "backup" \("QEMU QEMU HARDDISK", 64 MiB\) is at /disks/backup$
+$ cat /disks/backup/note.txt
+kept on the stick
+# Ejected: safe to pull out; `mount` brings it back without unplugging.
+$ usbdisk eject backup
+Disk "backup" can be unplugged now.
+$ cat /disks/backup/note.txt
+/disks/backup/note.txt: no such file or directory
+$ usbdisk
+~ ^(usb\d): .* ejected: safe to unplug \('usbdisk mount usb\d' brings it back\)$
+@capture disk ^(usb\d):
+$ usbdisk mount {disk}
+disk "backup" is at /disks/backup
+$ usbdisk eject nothing
+~ ^usbdisk: no USB disk called nothing
+# A disk that is there when the machine starts is mounted too.
+@reboot
+$ cat /disks/backup/photos/copy.txt
+kept on the stick
+$ usbdisk format backup
+Disk "backup" is in use: 'usbdisk eject backup' first.

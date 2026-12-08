@@ -5,6 +5,9 @@
 //! An installed disk (install.rs) has two BeeFS partitions: "os", mounted as
 //! `/`, and "data", mounted at `/data`. `Mounts` sends each path to the right
 //! one; everything else in the kernel keeps using plain paths.
+//!
+//! More disks (USB disks, see usbdisk.rs) come and go while the system
+//! runs: each is a BeeFS file system of its own, at `/disks/NAME`.
 
 use crate::crash;
 use crate::disks::{self, DiskRef};
@@ -35,6 +38,38 @@ pub const DATA_DIR: &str = "/data";
 pub struct Mounts {
     root: Fs,
     data: Option<Fs>,
+    /// Disks that were plugged in: (name, file system), at `/disks/NAME`.
+    extra: Vec<(String, Fs)>,
+}
+
+/// Where disks that are plugged in appear, each in a folder with its name.
+pub const DISKS_DIR: &str = "/disks";
+/// At most this many at a time.
+pub const MAX_EXTRA: usize = 8;
+
+/// The path of the folder disk `name` appears in.
+pub fn disk_dir(name: &str) -> String {
+    format!("{DISKS_DIR}/{name}")
+}
+
+/// For a path under `/disks/NAME`: the name, and the path on that disk.
+/// Paths are cleaned first.
+pub fn disk_route(path: &str) -> Option<(String, String)> {
+    let path = beefs::normalize(path);
+    let rest = path.strip_prefix(DISKS_DIR)?.strip_prefix('/')?;
+    let (name, inside) = match rest.split_once('/') {
+        Some((name, inside)) => (name, format!("/{inside}")),
+        None => (rest, String::from("/")),
+    };
+    (!name.is_empty()).then(|| (String::from(name), inside))
+}
+
+/// Which file system a path is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Root,
+    Data,
+    Extra(usize),
 }
 
 impl Deref for Mounts {
@@ -67,13 +102,80 @@ pub fn route(path: &str, has_data: bool) -> (bool, String) {
 
 impl Mounts {
     fn new(root: Fs) -> Mounts {
-        Mounts { root, data: None }
+        Mounts { root, data: None, extra: Vec::new() }
+    }
+
+    /// The file system a path is on, and the path there.
+    fn place(&self, path: &str) -> (Place, String) {
+        if let Some((name, inside)) = disk_route(path) {
+            if let Some(index) = self.extra.iter().position(|(n, _)| *n == name) {
+                return (Place::Extra(index), inside);
+            }
+        }
+        match route(path, self.data.is_some()) {
+            (true, path) => (Place::Data, path),
+            (false, path) => (Place::Root, path),
+        }
+    }
+
+    fn fs_at(&mut self, place: Place) -> &mut Fs {
+        match (place, self.data.as_mut()) {
+            (Place::Data, Some(data)) => data,
+            (Place::Extra(index), _) if index < self.extra.len() => &mut self.extra[index].1,
+            _ => &mut self.root,
+        }
     }
 
     fn at(&mut self, path: &str) -> (&mut Fs, String) {
-        match (route(path, self.data.is_some()), self.data.as_mut()) {
-            ((true, path), Some(data)) => (data, path),
-            ((_, path), _) => (&mut self.root, path),
+        let (place, path) = self.place(path);
+        (self.fs_at(place), path)
+    }
+
+    /// Is this path the folder a file system of its own appears in?
+    fn is_mount_point(&self, path: &str) -> bool {
+        let (place, inside) = self.place(path);
+        place != Place::Root && inside == "/"
+    }
+
+    /// Make a disk's file system appear at `/disks/NAME`.
+    pub fn mount_extra(&mut self, name: &str, fs: Fs) -> Result<(), FsError> {
+        if self.extra.len() >= MAX_EXTRA {
+            return Err(FsError::NoSpace);
+        }
+        if name.is_empty() || name.contains('/') || name.len() > beefs::MAX_NAME_LEN || self.extra.iter().any(|(n, _)| n == name) {
+            return Err(FsError::AlreadyExists);
+        }
+        // The folder it appears in, for `ls /disks`. A read-only or full
+        // system disk has none: the disk works all the same.
+        let _ = self.root.mkdir_all(&disk_dir(name));
+        self.extra.push((String::from(name), fs));
+        Ok(())
+    }
+
+    /// Take a disk's file system away again; its (empty) folder goes too.
+    pub fn unmount_extra(&mut self, name: &str) -> Option<Fs> {
+        let index = self.extra.iter().position(|(n, _)| n == name)?;
+        let (_, fs) = self.extra.remove(index);
+        let _ = self.root.remove(&disk_dir(name));
+        Some(fs)
+    }
+
+    pub fn has_extra(&self, name: &str) -> bool {
+        self.extra.iter().any(|(n, _)| n == name)
+    }
+
+    /// Space on the disks that were plugged in: (name, numbers).
+    pub fn extra_stats(&self) -> Vec<(String, FsStats)> {
+        self.extra.iter().map(|(name, fs)| (name.clone(), fs.stats())).collect()
+    }
+
+    /// Folders in `/disks` that no disk appears in: left over when a disk
+    /// was pulled out as the machine went down. Only empty ones go.
+    fn clear_disk_dirs(&mut self) {
+        for entry in self.root.read_dir(DISKS_DIR).unwrap_or_default() {
+            if entry.kind == beefs::FileKind::Directory && !self.has_extra(&entry.name) {
+                let _ = self.root.remove(&disk_dir(&entry.name));
+            }
         }
     }
 
@@ -138,9 +240,9 @@ impl Mounts {
         fs.is_dir(&path)
     }
 
-    /// The place where the data partition is mounted cannot be removed.
+    /// The place where the data partition or a disk is mounted cannot be removed.
     pub fn remove(&mut self, path: &str) -> Result<(), FsError> {
-        if self.data.is_some() && beefs::normalize(path) == DATA_DIR {
+        if self.is_mount_point(path) {
             return Err(FsError::DirectoryNotEmpty);
         }
         let (fs, path) = self.at(path);
@@ -150,23 +252,22 @@ impl Mounts {
     /// Within one file system: a rename. From one to the other a file is
     /// copied and then removed; directories cannot cross.
     pub fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
-        let has_data = self.data.is_some();
-        let ((from_data, from_path), (to_data, to_path)) = (route(from, has_data), route(to, has_data));
-        if has_data && (from_path == "/" && from_data || beefs::normalize(from) == DATA_DIR) {
+        let ((from_place, from_path), (to_place, to_path)) = (self.place(from), self.place(to));
+        if self.is_mount_point(from) {
             return Err(FsError::InvalidPath);
         }
-        if from_data == to_data {
-            return self.at(from).0.rename(&from_path, &to_path);
+        if from_place == to_place {
+            return self.fs_at(from_place).rename(&from_path, &to_path);
         }
-        if self.at(from).0.is_dir(&from_path) {
+        if self.fs_at(from_place).is_dir(&from_path) {
             return Err(FsError::IsADirectory);
         }
-        if self.at(to).0.exists(&to_path) {
+        if self.fs_at(to_place).exists(&to_path) {
             return Err(FsError::AlreadyExists);
         }
-        let content = self.at(from).0.read_file(&from_path)?;
-        self.at(to).0.write_file(&to_path, &content)?;
-        self.at(from).0.remove(&from_path)
+        let content = self.fs_at(from_place).read_file(&from_path)?;
+        self.fs_at(to_place).write_file(&to_path, &content)?;
+        self.fs_at(from_place).remove(&from_path)
     }
 }
 static HANDLE: Global<Option<Storage>> = Global::new(None);
@@ -219,6 +320,9 @@ pub fn handle() -> Option<Storage> {
 
 pub fn mount() -> Storage {
     let storage = mount_any();
+    if let Some(mounts) = FS.get().as_mut() {
+        mounts.clear_disk_dirs();
+    }
     *HANDLE.get() = Some(storage.clone());
     storage
 }
@@ -297,7 +401,14 @@ pub fn mounted_disk() -> Option<usize> {
 pub fn detach() -> Storage {
     crash::PERSISTENT.store(false, Ordering::SeqCst);
     *MOUNTED.get() = None;
+    // Disks that were plugged in stay where they are.
+    let extra = FS.get().as_mut().map(|m| core::mem::take(&mut m.extra)).unwrap_or_default();
     let storage = ram_disk();
+    if let Some(mounts) = FS.get().as_mut() {
+        for (name, fs) in extra {
+            let _ = mounts.mount_extra(&name, fs);
+        }
+    }
     *HANDLE.get() = Some(storage.clone());
     storage
 }

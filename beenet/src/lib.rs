@@ -37,6 +37,7 @@ pub mod jpeg;
 pub mod llm;
 pub mod avi;
 pub mod uvc;
+pub mod msc;
 pub mod wasm;
 pub mod motion;
 pub mod http;

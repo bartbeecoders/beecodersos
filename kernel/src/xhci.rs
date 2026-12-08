@@ -11,11 +11,18 @@
 //! Memory for the rings comes from the heap: physical addresses are virtual
 //! addresses here, and all of it lies below 4 GiB.
 //!
-//! Not supported: hubs, storage, and devices that need more than the
-//! keyboard or mouse boot protocol. Boot flag `usb=off` leaves the
-//! controller alone (the firmware then keeps imitating a PS/2 keyboard).
+//! Disks and sticks (USB mass storage) are the exception to "only that
+//! thread": a file system reads and writes from whatever thread uses it, and
+//! may not wait for another thread meanwhile. So a disk's transfers report
+//! on a second event ring ("interrupter 1") that only the disk code reads,
+//! and that code touches nothing else of the controller: see "disks" below.
+//!
+//! Not supported: hubs, and devices that need more than the keyboard or
+//! mouse boot protocol. Boot flag `usb=off` leaves the controller alone (the
+//! firmware then keeps imitating a PS/2 keyboard).
 
 use crate::pci::{self, Bar};
+use crate::ring::Global;
 use crate::usb::{self, DeviceInfo, HidInterface, Kind};
 use crate::{console, keyboard, thread, time};
 use alloc::alloc::{alloc_zeroed, dealloc, Layout};
@@ -23,6 +30,8 @@ use alloc::format;
 use alloc::string::String;
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use beefs::{Block, BlockDevice, FsError, BLOCK_SIZE};
+use beenet::msc;
 use beenet::uvc;
 
 const PAGE: usize = 4096;
@@ -110,6 +119,20 @@ impl EventBlock {
         assert!(at + 4 <= EVENT_BYTES);
         unsafe { (self.0.add(at) as *const u32).read_volatile() }
     }
+
+    /// As a buffer for a disk's data: copy bytes in.
+    fn write_at(&self, at: usize, data: &[u8]) {
+        assert!(at + data.len() <= EVENT_BYTES);
+        unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), self.0.add(at), data.len()) };
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
+    }
+
+    /// Copy out what the controller wrote.
+    fn read_at(&self, at: usize, into: &mut [u8]) {
+        assert!(at + into.len() <= EVENT_BYTES);
+        core::sync::atomic::fence(core::sync::atomic::Ordering::Acquire);
+        unsafe { core::ptr::copy_nonoverlapping(self.0.add(at), into.as_mut_ptr(), into.len()) };
+    }
 }
 
 impl Drop for EventBlock {
@@ -150,7 +173,9 @@ const TRB_DISABLE_SLOT: u32 = 10;
 const TRB_ADDRESS_DEVICE: u32 = 11;
 const TRB_CONFIGURE_ENDPOINT: u32 = 12;
 const TRB_EVALUATE_CONTEXT: u32 = 13;
+const TRB_RESET_ENDPOINT: u32 = 14;
 const TRB_STOP_ENDPOINT: u32 = 15;
+const TRB_SET_DEQUEUE: u32 = 16;
 const EVENT_TRANSFER: u32 = 32;
 const EVENT_COMMAND: u32 = 33;
 const EVENT_PORT: u32 = 34;
@@ -162,6 +187,7 @@ const IMMEDIATE_DATA: u32 = 1 << 6;
 const DIRECTION_IN: u32 = 1 << 16;
 
 const CODE_SUCCESS: u8 = 1;
+const CODE_STALL: u8 = 6;
 const CODE_SHORT_PACKET: u8 = 13;
 const CODE_RING_UNDERRUN: u8 = 14;
 const CODE_RING_OVERRUN: u8 = 15;
@@ -242,6 +268,12 @@ impl Ring {
             self.next = 0;
         }
         self.page.addr() + at as u64 * 16
+    }
+
+    /// Where the next TRB goes, with the cycle bit it will get: what the
+    /// controller is told to continue from after an endpoint was reset.
+    fn resume_point(&self) -> u64 {
+        self.page.addr() + self.next as u64 * 16 | self.cycle as u64
     }
 
     /// (param, status, control) as they are in memory: for the tests.
@@ -652,6 +684,19 @@ impl Xhci {
         write32(interrupter + 0x08, 1);
         write64(interrupter + 0x18, events.addr());
         write64(interrupter + 0x10, event_table.addr());
+        // A second event ring, for disks only (see "disks" below).
+        *DISK_EVENTS.get() = None;
+        if structure1 >> 8 & 0x7FF >= 2 {
+            if let (Some(page), Some(table)) = (Page::new(), Page::new()) {
+                table.write64(0, page.addr());
+                table.write32(8, RING_TRBS as u32);
+                let second = runtime + 0x40;
+                write32(second + 0x08, 1);
+                write64(second + 0x18, page.addr());
+                write64(second + 0x10, table.addr());
+                *DISK_EVENTS.get() = Some(DiskEvents { page, _table: table, next: 0, cycle: true, dequeue: second + 0x18 });
+            }
+        }
 
         write32(op + USBCMD, CMD_RUN);
         if !wait_for(200, || read32(op + USBSTS) & STS_HALTED == 0) {
@@ -926,6 +971,7 @@ impl Xhci {
         let total = u16::from_le_bytes([head[2], head[3]]).clamp(9, PAGE as u16);
         let raw = check!(self.descriptor(index, 2, total));
         let config = usb::parse_config(&raw);
+        let disk = msc::find(&raw);
         if let Some(camera) = beenet::uvc::parse(&raw) {
             usb::CAMERAS.get().retain(|c| c.port != port);
             usb::CAMERAS.get().push(usb::CameraInfo { port, vendor: info.vendor, product: info.product, camera, raw });
@@ -937,6 +983,11 @@ impl Xhci {
             (true, usb::CLASS_HUB) => String::from("hub"),
             (true, _) => String::from("device"),
         };
+        if let (Some(interface), true) = (disk, config.interfaces.is_empty()) {
+            info.state = check!(self.attach_disk(index, &interface, config.value, descriptor[16], (info.vendor, info.product)));
+            self.infos.push(info);
+            return Ok(());
+        }
         if config.interfaces.is_empty() {
             let hub = device_class == usb::CLASS_HUB || config.classes.iter().any(|c| c.0 == usb::CLASS_HUB);
             info.state = String::from(if hub { "hubs are not supported: plug devices into the machine itself" } else { "no driver" });
@@ -1190,7 +1241,20 @@ impl Xhci {
                 keyboard::push_scancode(code);
             }
         }
+        // A disk: nothing uses it from here on (the command below waits, and
+        // other threads run meanwhile).
+        if let Some(disk) = DISKS.get().iter_mut().find(|d| d.slot == slot) {
+            disk.dead.get_or_insert("it was unplugged");
+            *DISKS_VERSION.get() += 1;
+        }
         let disabled = self.command(Trb::new(TRB_DISABLE_SLOT, 0, 0, (slot as u32) << 24)).is_ok();
+        if let Some(at) = DISKS.get().iter().position(|d| d.slot == slot) {
+            let disk = DISKS.get().remove(at);
+            *DISKS_VERSION.get() += 1;
+            if !disabled {
+                core::mem::forget(disk); // the controller may still write into its buffers
+            }
+        }
         if let Some(video) = video {
             // The slot is gone, and with it the endpoint: only then are the buffers free.
             if !disabled {
@@ -1241,6 +1305,9 @@ impl Xhci {
                 let stopped = device.endpoints.iter().any(|e| e.failed);
                 info.state = format!("{}, {} reports", if stopped { "stopped after an error" } else { "in use" }, device.reports);
             }
+            if let Some(why) = DISKS.get().iter().find(|d| d.port == info.port).and_then(|d| d.dead) {
+                info.state = format!("stopped: {why}");
+            }
         }
         all.extend(self.failed.iter().map(|(_, info)| info.clone()));
         all.sort_by_key(|i| i.port);
@@ -1274,6 +1341,434 @@ impl Xhci {
         if self.stale {
             self.publish();
         }
+    }
+}
+
+// --- disks (USB mass storage) ------------------------------------------------------
+//
+// A disk is used by the file system, from any thread, and that thread may
+// not wait for the usb thread (nothing switches while a file system is in
+// use). So everything a disk command needs is here, apart from the `Xhci`
+// the usb thread owns: the disk's two transfer rings and buffers, its
+// doorbell, and an event ring of its own that all disks share. A command
+// runs from start to end without letting another thread in, so two never
+// mix. The usb thread sets a disk up and takes it away, and only between
+// commands.
+
+/// The second event ring: transfers of disks report here.
+struct DiskEvents {
+    page: Page,
+    _table: Page,
+    next: usize,
+    cycle: bool,
+    /// The register that tells the controller how far we read.
+    dequeue: u64,
+}
+
+impl DiskEvents {
+    fn take(&mut self) -> Option<Trb> {
+        let at = self.next * 16;
+        let control = self.page.read32(at + 12);
+        if (control & CYCLE != 0) != self.cycle {
+            return None;
+        }
+        let event = Trb {
+            param: self.page.read32(at) as u64 | (self.page.read32(at + 4) as u64) << 32,
+            status: self.page.read32(at + 8),
+            control,
+        };
+        self.next += 1;
+        if self.next == RING_TRBS {
+            self.next = 0;
+            self.cycle = !self.cycle;
+        }
+        write64(self.dequeue, self.page.addr() + self.next as u64 * 16 | 1 << 3);
+        Some(event)
+    }
+}
+
+static DISK_EVENTS: Global<Option<DiskEvents>> = Global::new(None);
+static DISKS: Global<Vec<UsbDisk>> = Global::new(Vec::new());
+/// Counts every change to `DISKS` (plugged in, pulled out, stopped).
+static DISKS_VERSION: Global<u64> = Global::new(0);
+static NEXT_UID: Global<u32> = Global::new(1);
+
+/// Each step of a command gets this long. Three steps stay under the
+/// watchdog's 30 seconds.
+const DISK_TIMEOUT_MS: u64 = 8_000;
+/// Second limit, in looks at the event ring, for when the clock does not tick.
+const DISK_MAX_SPINS: u64 = 4_000_000_000;
+/// Blocks per command: what fits in the 64 KiB buffer.
+const DISK_RUN: usize = EVENT_BYTES / BLOCK_SIZE;
+/// Where in the small page the answer to "why did it fail" goes.
+const SENSE_AT: usize = 64;
+
+/// Why a transfer did not happen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fail {
+    Gone,
+    Timeout,
+    /// The endpoint refuses to go on until it is reset (true: the one towards us).
+    Stalled(bool),
+    Transfer,
+    Protocol,
+}
+
+impl Fail {
+    fn text(self) -> &'static str {
+        match self {
+            Fail::Gone => "it was unplugged",
+            Fail::Timeout => "it did not answer",
+            Fail::Stalled(_) => "it refused a command",
+            Fail::Transfer => "a transfer failed",
+            Fail::Protocol => "it answered with something else than asked",
+        }
+    }
+}
+
+struct UsbDisk {
+    uid: u32,
+    port: u8,
+    slot: u8,
+    port_register: u64,
+    doorbell: u64,
+    /// Endpoint addresses, and the controller's numbers for them.
+    ep_in: u8,
+    ep_out: u8,
+    dci_in: u8,
+    dci_out: u8,
+    ring_in: Ring,
+    ring_out: Ring,
+    /// Command and status travel through this page, data through the block.
+    small: Page,
+    data: EventBlock,
+    tag: u32,
+    sectors: u64,
+    model: String,
+    id: String,
+    /// Not usable (any more): why. Every command then fails at once.
+    dead: Option<&'static str>,
+}
+
+impl UsbDisk {
+    /// One transfer on a bulk endpoint; returns how many bytes were left over.
+    fn bulk(&mut self, to_device: bool, addr: u64, len: u32) -> Result<u32, Fail> {
+        let (ring, dci) = if to_device { (&mut self.ring_out, self.dci_out) } else { (&mut self.ring_in, self.dci_in) };
+        // Bits 22 and up of the status: the event ring to report on.
+        let trb = ring.push(Trb::new(TRB_NORMAL, addr, len | 1 << 22, INTERRUPT_ON_COMPLETION));
+        write32(self.doorbell, dci as u32);
+        let start = time::uptime_ms();
+        let mut spins = 0u64;
+        loop {
+            let Some(events) = DISK_EVENTS.get().as_mut() else { return Err(Fail::Gone) };
+            while let Some(event) = events.take() {
+                // An event of an earlier transfer that was given up on is skipped.
+                if event.kind() != EVENT_TRANSFER || event.param != trb {
+                    continue;
+                }
+                return match event.code() {
+                    CODE_SUCCESS | CODE_SHORT_PACKET => Ok(event.status & 0xFF_FFFF),
+                    CODE_STALL => Err(Fail::Stalled(!to_device)),
+                    _ => Err(Fail::Transfer),
+                };
+            }
+            spins += 1;
+            if spins % 256 == 0 {
+                if read32(self.port_register) & PORT_CONNECTED == 0 {
+                    return Err(Fail::Gone);
+                }
+                if time::uptime_ms() > start + DISK_TIMEOUT_MS || spins > DISK_MAX_SPINS {
+                    return Err(Fail::Timeout);
+                }
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    /// The last step of a command: how it went.
+    fn status(&mut self) -> Result<msc::Status, Fail> {
+        let left = self.bulk(false, self.small.addr(), msc::CSW_LEN as u32)?;
+        let answer = self.small.bytes(msc::CSW_LEN.saturating_sub(left as usize));
+        let (status, _) = msc::csw(&answer, self.tag).ok_or(Fail::Protocol)?;
+        thread::still_working(); // a command that ends is progress, however many follow
+        Ok(status)
+    }
+
+    /// One SCSI command, its data at `data`: how it went, and how many bytes of data moved.
+    fn scsi(&mut self, command: &msc::Command, data: u64) -> Result<(msc::Status, usize), Fail> {
+        let len = command.data_len.min(EVENT_BYTES as u32);
+        self.tag = self.tag.wrapping_add(1);
+        self.small.write_bytes(&msc::cbw(self.tag, command));
+        self.bulk(true, self.small.addr(), msc::CBW_LEN as u32)?;
+        let mut moved = 0;
+        if len > 0 {
+            let left = self.bulk(!command.data_in, data, len)?;
+            moved = len.saturating_sub(left) as usize;
+        }
+        Ok((self.status()?, moved))
+    }
+
+    /// Stop using the disk: every later command fails at once.
+    fn die(&mut self, why: Fail) -> FsError {
+        if self.dead.is_none() {
+            self.dead = Some(why.text());
+            *DISKS_VERSION.get() += 1;
+        }
+        FsError::Io
+    }
+
+    /// A command of the file system. One that the disk fails is tried once
+    /// more (a disk fails its first command after some changes); one that
+    /// does not get through at all ends the use of the disk.
+    fn io(&mut self, command: &msc::Command, must_pass: bool) -> Result<(), FsError> {
+        if self.dead.is_some() {
+            return Err(FsError::Io);
+        }
+        for _ in 0..2 {
+            match self.scsi(command, self.data.addr()) {
+                Ok((msc::Status::Passed, moved)) if moved == command.data_len as usize => return Ok(()),
+                Ok((msc::Status::PhaseError, _)) => return Err(self.die(Fail::Protocol)),
+                Ok(_) => {
+                    // Ask why: that also clears it.
+                    if let Err(why) = self.scsi(&msc::request_sense(), self.small.addr() + SENSE_AT as u64) {
+                        return Err(self.die(why));
+                    }
+                    if !must_pass {
+                        return Ok(());
+                    }
+                }
+                Err(why) => return Err(self.die(why)),
+            }
+        }
+        Err(FsError::Io)
+    }
+
+    fn read(&mut self, first: u64, bufs: &mut [Block]) -> Result<(), FsError> {
+        if first.checked_add(bufs.len() as u64).is_none_or(|end| end > self.sectors) {
+            return Err(FsError::OutOfRange);
+        }
+        for (n, run) in bufs.chunks_mut(DISK_RUN).enumerate() {
+            let block = first + (n * DISK_RUN) as u64;
+            self.io(&msc::read10(block as u32, run.len() as u16, BLOCK_SIZE as u32), true)?;
+            for (i, buf) in run.iter_mut().enumerate() {
+                self.data.read_at(i * BLOCK_SIZE, buf);
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, first: u64, bufs: &[Block]) -> Result<(), FsError> {
+        if first.checked_add(bufs.len() as u64).is_none_or(|end| end > self.sectors) {
+            return Err(FsError::OutOfRange);
+        }
+        for (n, run) in bufs.chunks(DISK_RUN).enumerate() {
+            let block = first + (n * DISK_RUN) as u64;
+            for (i, buf) in run.iter().enumerate() {
+                self.data.write_at(i * BLOCK_SIZE, buf);
+            }
+            self.io(&msc::write10(block as u32, run.len() as u16, BLOCK_SIZE as u32), true)?;
+        }
+        Ok(())
+    }
+}
+
+impl Xhci {
+    /// A disk command while the disk is set up: here a refused transfer
+    /// (a "stall") can be cleared, because the usb thread is the one asking.
+    fn disk_command(&mut self, index: usize, disk: &mut UsbDisk, command: &msc::Command) -> Result<(msc::Status, usize), &'static str> {
+        let inward = match disk.scsi(command, disk.data.addr()) {
+            Ok(done) => return Ok(done),
+            Err(Fail::Stalled(inward)) => inward,
+            Err(why) => return Err(why.text()),
+        };
+        let (dci, address, resume) = match inward {
+            true => (disk.dci_in, disk.ep_in, disk.ring_in.resume_point()),
+            false => (disk.dci_out, disk.ep_out, disk.ring_out.resume_point()),
+        };
+        let target = (disk.slot as u32) << 24 | (dci as u32) << 16;
+        self.command(Trb::new(TRB_RESET_ENDPOINT, 0, 0, target))?;
+        self.command(Trb::new(TRB_SET_DEQUEUE, resume, 0, target))?;
+        self.control(index, 0x02, 1, 0, address as u16, 0)?; // "clear the halt" on the device's side
+        disk.status().map(|status| (status, 0)).map_err(Fail::text)
+    }
+
+    /// The device is a disk: start its two bulk endpoints and ask what it
+    /// is and how large. Returns what `lsusb` says about it.
+    fn attach_disk(&mut self, index: usize, interface: &msc::Interface, configuration: u8, serial: u8, maker: (u16, u16)) -> Result<String, &'static str> {
+        if DISK_EVENTS.get().is_none() {
+            return Err("this controller has one event ring only: no disks");
+        }
+        let serial = match serial {
+            0 => String::new(),
+            n => self
+                .control(index, 0x80, 6, 0x0300 | n as u16, 0x0409, 255)
+                .map(|got| msc::string(&self.devices[index].buffer.bytes(got), 32))
+                .unwrap_or_default(),
+        };
+        self.control(index, 0x00, 9, configuration as u16, 0, 0)?;
+        if interface.setting != 0 {
+            self.control(index, 0x01, 11, interface.setting as u16, interface.number as u16, 0)?;
+        }
+        let parts = (Ring::new(), Ring::new(), Page::new(), EventBlock::new());
+        let (Some(ring_in), Some(ring_out), Some(small), Some(data)) = parts else { return Err("no memory below 4 GiB") };
+        let (dci_in, dci_out) = ((interface.ep_in & 0x0F) * 2 + 1, (interface.ep_out & 0x0F) * 2);
+        let cs = self.context_size;
+        let device = &self.devices[index];
+        let (slot, speed, port) = (device.slot, device.speed, device.port);
+        let entries = dci_in.max(dci_out) as u32;
+        self.write_input(device, 0, entries, max_packet_of(device, cs));
+        device.input.write32(4, 1 | 1 << dci_in | 1 << dci_out);
+        // Endpoint type 6: bulk towards us, 2: bulk away. Bursts only at super speed.
+        for (dci, kind, packet, burst, ring) in
+            [(dci_in, 6u32, interface.packet_in, interface.burst_in, &ring_in), (dci_out, 2, interface.packet_out, interface.burst_out, &ring_out)]
+        {
+            let at = cs * (dci as usize + 1);
+            let burst = if speed >= 4 { burst as u32 } else { 0 };
+            device.input.write32(at + 4, 3 << 1 | kind << 3 | burst << 8 | (packet as u32) << 16);
+            device.input.write64(at + 8, ring.addr() | 1);
+            device.input.write32(at + 16, 4096);
+        }
+        let input_addr = device.input.addr();
+        self.command(Trb::new(TRB_CONFIGURE_ENDPOINT, input_addr, 0, (slot as u32) << 24))?;
+        let uid = *NEXT_UID.get();
+        *NEXT_UID.get() += 1;
+        let mut disk = UsbDisk {
+            uid,
+            port,
+            slot,
+            port_register: self.port_register(port),
+            doorbell: self.doorbells + slot as u64 * 4,
+            ep_in: interface.ep_in,
+            ep_out: interface.ep_out,
+            dci_in,
+            dci_out,
+            ring_in,
+            ring_out,
+            small,
+            data,
+            tag: 0,
+            sectors: 0,
+            model: String::new(),
+            id: String::new(),
+            dead: None,
+        };
+        let asked = self.ask_disk(index, &mut disk);
+        if let Ok((model, sectors)) = &asked {
+            disk.id = format!("{:04x}:{:04x}:{serial}:{sectors}", maker.0, maker.1);
+            (disk.model, disk.sectors) = (model.clone(), *sectors);
+        }
+        // Kept also when it is of no use: its buffers may only be given
+        // back once the slot is gone (`detach`).
+        disk.dead = asked.as_ref().err().copied();
+        DISKS.get().push(disk);
+        *DISKS_VERSION.get() += 1;
+        let (model, sectors) = asked?;
+        Ok(format!("disk \"{model}\", {}", crate::install::size_text(sectors)))
+    }
+
+    /// What is it, is it ready, how large is it: (name, blocks of 512 bytes).
+    fn ask_disk(&mut self, index: usize, disk: &mut UsbDisk) -> Result<(String, u64), &'static str> {
+        let mut answer = [0u8; 64];
+        let (status, got) = self.disk_command(index, disk, &msc::inquiry())?;
+        disk.data.read_at(0, &mut answer);
+        let said = (status == msc::Status::Passed).then(|| msc::inquiry_name(&answer[..got.min(64)])).flatten();
+        let (kind, model) = said.ok_or("it does not say what it is")?;
+        if kind != 0 {
+            return Err("not a disk (a CD drive, or something else that stores)");
+        }
+        // A disk that was just plugged in says "not ready" a few times.
+        let mut ready = false;
+        for _ in 0..25 {
+            if self.disk_command(index, disk, &msc::test_unit_ready())?.0 == msc::Status::Passed {
+                ready = true;
+                break;
+            }
+            let (status, got) = self.disk_command(index, disk, &msc::request_sense())?;
+            disk.data.read_at(0, &mut answer);
+            if status == msc::Status::Passed && matches!(msc::sense(&answer[..got.min(64)]), Some((2, 0x3A, _))) {
+                return Err("nothing in it (a card reader without a card)");
+            }
+            thread::sleep_ms(200);
+        }
+        if !ready {
+            return Err("it does not get ready");
+        }
+        let (status, got) = self.disk_command(index, disk, &msc::read_capacity())?;
+        disk.data.read_at(0, &mut answer);
+        let said = (status == msc::Status::Passed).then(|| msc::capacity(&answer[..got.min(64)])).flatten();
+        match said {
+            None => {
+                let _ = self.disk_command(index, disk, &msc::request_sense());
+                Err("it does not say how large it is")
+            }
+            Some((_, size)) if size as usize != BLOCK_SIZE => Err("its blocks are not 512 bytes"),
+            Some((blocks, _)) => Ok((model, blocks)),
+        }
+    }
+}
+
+/// A disk for the rest of the kernel (usbdisk.rs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskInfo {
+    /// A number no other disk gets, also not the same one plugged in again.
+    pub uid: u32,
+    pub port: u8,
+    pub model: String,
+    pub sectors: u64,
+    /// Maker, product, serial number and size: the same every time it is plugged in.
+    pub id: String,
+}
+
+/// The disks that can be used now.
+pub fn disks() -> Vec<DiskInfo> {
+    DISKS
+        .get()
+        .iter()
+        .filter(|d| d.dead.is_none())
+        .map(|d| DiskInfo { uid: d.uid, port: d.port, model: d.model.clone(), sectors: d.sectors, id: d.id.clone() })
+        .collect()
+}
+
+/// Changes whenever `disks` would answer something else.
+pub fn disks_version() -> u64 {
+    *DISKS_VERSION.get()
+}
+
+/// A USB disk as a block device; copies all mean the same disk. Once the
+/// disk is unplugged (or stopped answering) everything fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UsbBlock(pub u32);
+
+impl UsbBlock {
+    fn disk(&self) -> Result<&'static mut UsbDisk, FsError> {
+        DISKS.get().iter_mut().find(|d| d.uid == self.0 && d.dead.is_none()).ok_or(FsError::Io)
+    }
+}
+
+impl BlockDevice for UsbBlock {
+    fn block_count(&self) -> u64 {
+        self.disk().map_or(0, |d| d.sectors)
+    }
+
+    fn read_block(&mut self, index: u64, buf: &mut Block) -> Result<(), FsError> {
+        self.disk()?.read(index, core::slice::from_mut(buf))
+    }
+
+    fn write_block(&mut self, index: u64, buf: &Block) -> Result<(), FsError> {
+        self.disk()?.write(index, core::slice::from_ref(buf))
+    }
+
+    fn flush(&mut self) -> Result<(), FsError> {
+        // A disk without a cache of its own refuses this: that is fine.
+        self.disk()?.io(&msc::synchronize_cache(), false)
+    }
+
+    fn read_blocks(&mut self, first: u64, bufs: &mut [Block]) -> Result<(), FsError> {
+        self.disk()?.read(first, bufs)
+    }
+
+    fn write_blocks(&mut self, first: u64, bufs: &[Block]) -> Result<(), FsError> {
+        self.disk()?.write(first, bufs)
     }
 }
 
@@ -1317,6 +1812,8 @@ pub fn start() -> Option<String> {
                 last_scan = now;
             }
             controller.tick(now);
+            // Mount what was plugged in, let go of what was pulled out.
+            crate::usbdisk::poll();
             *usb::READY.get() = true;
             // Wait for the next tick, also while a camera sends: its ring holds
             // an eighth of a second. (Never `yield_now` in a loop: with nothing

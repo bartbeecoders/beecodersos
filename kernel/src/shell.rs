@@ -1117,6 +1117,15 @@ impl Shell {
             let ev = eventlog::event("hive").str("state", state).finish();
             eventlog::write(&mut self.storage.fs(), ev);
         }
+        while let Some((kind, text)) = crate::usbdisk::take_notice() {
+            println!("[usb]  {text}");
+            let ev = eventlog::event("usb").str("state", kind).finish();
+            eventlog::write(&mut self.storage.fs(), ev);
+        }
+        // A disk nobody knows: ask here, unless a window on the desktop does.
+        while let Some(disk) = crate::usbdisk::take_question() {
+            crate::usbdisk::ask(disk);
+        }
         let (logins, failures) = remote::take_news();
         for (count, state, text) in
             [(logins, "login", "login to the remote shell"), (failures, "refused", "wrong password on the remote shell")]
@@ -1910,6 +1919,25 @@ impl Shell {
             ("install", [disk, option @ ("--erase" | "--reinstall")]) => self.install(disk, option),
             ("install", _) => error("usage: install [DISK [--reinstall | --erase]]   (install alone lists the disks)"),
             ("lsusb", []) => println!("{}", crate::usb::describe()),
+            ("usbdisk", []) => crate::usbdisk::list().iter().for_each(|line| println!("{line}")),
+            ("usbdisk", ["wait"]) => {
+                // Until something happened with a disk (shown before the next prompt).
+                let end = time::uptime_ms() + 8_000;
+                thread::wait_until(|| crate::usbdisk::news() || time::uptime_ms() >= end);
+            }
+            ("usbdisk", ["format", disk]) => match crate::usbdisk::find(disk) {
+                Some(uid) => crate::usbdisk::ask(uid),
+                None => error(&format!("usbdisk: no USB disk called {disk} ('usbdisk' lists them)")),
+            },
+            ("usbdisk", ["eject", disk]) => match crate::usbdisk::eject(disk) {
+                Ok(name) => println!("Disk \"{name}\" can be unplugged now."),
+                Err(why) => error(&format!("usbdisk: {why}")),
+            },
+            ("usbdisk", ["mount", disk]) => match crate::usbdisk::mount(disk) {
+                Ok(done) => println!("{done}"),
+                Err(why) => error(&format!("usbdisk: {why}")),
+            },
+            ("usbdisk", _) => error("usage: usbdisk [format DISK | eject DISK | mount DISK | wait]   (usbdisk alone lists the disks)"),
             ("timers", []) => {
                 let all = crate::timer::list();
                 if all.is_empty() {
@@ -3059,7 +3087,7 @@ impl Shell {
     }
 
     /// Ask a question and read one line from the keyboard. `None`: Ctrl+C or Esc.
-    fn question(question: &str) -> Option<String> {
+    pub fn question(question: &str) -> Option<String> {
         use crate::input::Key;
         print!("{question} ");
         let mut line = String::new();
@@ -3676,7 +3704,7 @@ impl Shell {
 
     fn df(&mut self) {
         let fs = self.storage.fs();
-        let (root, data) = (fs.stats(), fs.data_stats());
+        let (root, data, extra) = (fs.stats(), fs.data_stats(), fs.extra_stats());
         drop(fs);
         let line = |name: &str, s: beefs::FsStats| {
             let kib = |b: u32| b as u64 * s.block_size as u64 / 1024;
@@ -3692,6 +3720,9 @@ impl Shell {
         line(if self.storage.persistent { "disk" } else { "ramdisk" }, root);
         if let Some(data) = data {
             line("data (/data)", data);
+        }
+        for (name, stats) in extra {
+            line(&format!("{name} ({})", storage::disk_dir(&name)), stats);
         }
     }
 
@@ -3784,6 +3815,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("timers", "the running timers and alarms, and what is left of them"),
     ("cal [MONTH YEAR]", "a month's calendar, weeks from Monday, today in [brackets]"),
     ("lsusb", "USB controller and devices"),
+    ("usbdisk", "USB disks: list, format DISK, eject DISK, mount DISK"),
     ("camera [raw|log]", "USB cameras: the picture formats and sizes they offer ('raw': the description as the camera gave it; 'log': what the driver noted)"),
     ("camera timelapse FILE.avi SECS [MIN]", "a time-lapse video: a picture every SECS seconds, played back at 10 a second"),
     ("camera watch FOLDER [MIN]", "a security camera: saves a picture in FOLDER whenever something moves (Ctrl+C stops)"),

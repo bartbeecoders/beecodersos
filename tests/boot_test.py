@@ -101,6 +101,12 @@ Without @wire or @net the machine has no network card.
                                have these colors). Waits up to 3 s for it
     @usb DEVICE ...            (first lines) a USB 3 controller (xHCI) with these devices
                                plugged in: `kbd`, `mouse`, `tablet`, `hub`, `storage`
+    @plug NAME MIB [foreign]   (with @usb; `@usb` alone is a controller with nothing in it)
+                               plug in a USB disk of that size: empty, or with `foreign`
+                               holding another system's partition and some data. The same
+                               NAME again is the same disk, with what was written to it;
+                               disks that are plugged in stay so over `@reboot`
+    @unplug NAME               pull that USB disk out
     @keys KEY ...              press these keys on the machine's keyboard (not the serial
                                port), one after the other. Names as QEMU has them: a, 1, ret,
                                spc, shift+a, ... `KEY:MS` holds a key for that long. Follow
@@ -201,7 +207,7 @@ class Vm:
 
     def __init__(self, *, kernel_args=None, cdrom=None, disk=None, uefi=False, ai_port=None, bootdisk=None,
                  wire=None, usernet=None, forward=None, forward_shell=None, sata=False, nic="e1000",
-                 extra_args=None, vga=None, qmp=None, usb=None, initrd=None, cpus=None):
+                 extra_args=None, vga=None, qmp=None, usb=None, initrd=None, cpus=None, usb_disks=None):
         # The ISO carries the install image (17 MiB), which the bootloader loads into
         # memory: under UEFI that needs more than 128 MiB.
         cmd = ["qemu-system-x86_64", "-m", "256M" if cdrom else "128M", "-display", "none", "-serial", "stdio",
@@ -233,6 +239,9 @@ class Vm:
                             "-device", "usb-storage,drive=stick"]
                 else:
                     cmd += ["-device", f"usb-{device}"]
+            for name, image in (usb_disks or {}).items():  # disks that were plugged in before a reboot
+                cmd += ["-blockdev", f"driver=raw,node-name={name},file.driver=file,file.filename={image}",
+                        "-device", f"usb-storage,drive={name},id=dev-{name},serial={name}"]
         self.qmp = qmp
         if qmp:  # QEMU's control port, for screenshots, keys and the mouse
             cmd += ["-qmp", f"tcp:127.0.0.1:{qmp},server=on,wait=off"]
@@ -444,6 +453,20 @@ def make_disk(path: Path):
     subprocess.run([str(BEEFS_TOOL), str(path), "mkfs", "4"], check=True, capture_output=True)
 
 
+def make_blank_disk(path: Path, mib: int, foreign: bool):
+    """A disk image of that size: empty, or with another system's partition and data."""
+    with open(path, "wb") as f:
+        f.truncate(mib * 1024 * 1024)
+        if foreign:  # one Linux partition (type 0x83) with something in it
+            table = bytearray(512)
+            table[446:462] = bytes([0x80, 0xFE, 0xFF, 0xFF, 0x83, 0xFE, 0xFF, 0xFF]) + (2048).to_bytes(4, "little") \
+                + (mib * 2048 - 2048).to_bytes(4, "little")
+            table[510:512] = b"\x55\xAA"
+            f.write(table)
+            f.seek(2048 * 512)
+            f.write(b"somebody's files\n" * 1000)
+
+
 def parse_scenario(path: Path):
     """Return (options, steps, signals); a step is (kind, command, [expectations])
     with kind "cmd", "crash", "interrupt" or "reboot"."""
@@ -470,7 +493,7 @@ def parse_scenario(path: Path):
             opts.add("usb:" + line[4:].strip())
         elif line == "@restart" or line == "@offer":
             steps.append((line[1:], "", []))
-        elif line.startswith(("@keys ", "@mouse ", "@button ", "@hive ", "@offer ", "@ctl ")):
+        elif line.startswith(("@keys ", "@mouse ", "@button ", "@hive ", "@offer ", "@ctl ", "@plug ", "@unplug ")):
             kind, _, arg = line[1:].partition(" ")
             steps.append((kind, arg.strip(), []))
         elif line.startswith(("@frame ", "@frame-soon ", "@send ")):
@@ -1102,23 +1125,15 @@ def test_scenario(path: Path):
             raise TestFailure(f"{path.name}: @args does not work with @bootdisk")
         vga = next((o[4:] for o in opts if o.startswith("vga:")), None)
         usb = next((o[4:].split() for o in opts if o.startswith("usb:")), None)
-        qmp = free_port() if any(kind in ("screenshot", "keys", "mouse", "button") for kind, _, _ in steps) else None
+        qmp = free_port() if any(kind in ("screenshot", "keys", "mouse", "button", "plug", "unplug") for kind, _, _ in steps) else None
+        plugged = {}  # USB disks plugged in now: name -> image file
         # Install tests: a blank (or foreign) disk, and install media made for the test.
         blank = next((o[11:].split() for o in opts if o.startswith("blank-disk:")), None)
         medium_words = next((o[15:] for o in opts if o.startswith("install-medium:")), None)
         media, original, mode = {}, b"", {"disk": False, "medium": ""}
         if blank:
             disk = Path(tmp) / "disk.img"
-            with open(disk, "wb") as f:
-                f.truncate(int(blank[0]) * 1024 * 1024)
-                if blank[1:] == ["foreign"]:  # one Linux partition (type 0x83) with something in it
-                    table = bytearray(512)
-                    table[446:462] = bytes([0x80, 0xFE, 0xFF, 0xFF, 0x83, 0xFE, 0xFF, 0xFF]) + (2048).to_bytes(4, "little") \
-                        + (int(blank[0]) * 2048 - 2048).to_bytes(4, "little")
-                    table[510:512] = b"\x55\xAA"
-                    f.write(table)
-                    f.seek(2048 * 512)
-                    f.write(b"somebody's files\n" * 1000)
+            make_blank_disk(disk, int(blank[0]), blank[1:] == ["foreign"])
             original = disk.read_bytes()
 
         def medium(kind: str) -> Path:
@@ -1139,11 +1154,12 @@ def test_scenario(path: Path):
 
         def boot():
             if mode["disk"]:
-                return Vm(bootdisk=disk, sata="sata" in opts, vga=vga, qmp=qmp, usb=usb)
+                return Vm(bootdisk=disk, sata="sata" in opts, vga=vga, qmp=qmp, usb=usb, usb_disks=plugged)
             return Vm(disk=disk, ai_port=ai_port, bootdisk=bootdisk, wire=wire.ports if wire else None,
                       usernet=usernet, forward=forward, forward_shell=forward_shell, sata="sata" in opts,
                       nic="e1000e" if "e1000e" in opts else "e1000", extra_args=extra_args, vga=vga, qmp=qmp,
-                      usb=usb, initrd=medium(mode["medium"]) if medium_words is not None else None, cpus=cpus)
+                      usb=usb, initrd=medium(mode["medium"]) if medium_words is not None else None, cpus=cpus,
+                      usb_disks=plugged)
 
         vm = boot()
         out = []
@@ -1203,6 +1219,31 @@ def test_scenario(path: Path):
                         keys = [{"type": "qcode", "data": name} for name in key.split("+")]
                         vm.control("send-key", keys=keys, **({"hold-time": int(hold)} if hold else {}))
                         time.sleep(int(hold) / 1000 + 0.15 if hold else 0.12)
+                    continue
+                if kind in ("plug", "unplug"):
+                    if usb is None:
+                        raise TestFailure(f"{path.name}: @{kind} needs @usb")
+                    name, *words = cmd.split()
+                    image = Path(tmp) / f"usb-{name}.img"
+                    if kind == "plug":
+                        if not image.exists():
+                            make_blank_disk(image, int(words[0]), words[1:] == ["foreign"])
+                        vm.control("blockdev-add", **{"driver": "raw", "node-name": name,
+                                                      "file": {"driver": "file", "filename": str(image)}})
+                        # Its own serial number: QEMU would make one up from the port it lands in.
+                        vm.control("device_add", driver="usb-storage", drive=name, id=f"dev-{name}", serial=name)
+                        plugged[name] = image
+                    else:
+                        vm.control("device_del", id=f"dev-{name}")
+                        plugged.pop(name, None)
+                        for attempt in range(30):  # the image is free once QEMU has let go of the device
+                            time.sleep(0.1)
+                            try:
+                                vm.control("blockdev-del", **{"node-name": name})
+                                break
+                            except TestFailure:
+                                if attempt == 29:
+                                    raise
                     continue
                 if kind in ("mouse", "button"):
                     a, b = cmd.split()
