@@ -157,13 +157,13 @@ impl Window {
 
     /// The frame: shadow, border, title bar with the title and a close box,
     /// and an empty content area.
-    fn draw(&self, canvas: &Canvas, focused: bool) {
+    fn draw(&self, canvas: &Canvas, focused: bool, colors: &Palette) {
         let f = self.frame;
-        canvas.fill_rect(Rect::new(f.x + SHADOW, f.y + SHADOW, f.width, f.height), SHADOW_COLOR);
-        canvas.fill_rect(f, BORDER_COLOR);
+        canvas.fill_rect(Rect::new(f.x + SHADOW, f.y + SHADOW, f.width, f.height), colors.shadow);
+        canvas.fill_rect(f, colors.border);
         let inner_width = f.width.saturating_sub(2 * BORDER);
         let bar = Rect::new(f.x + BORDER, f.y + BORDER, inner_width, TITLE_HEIGHT);
-        let bar_color = if focused { TITLE_BAR } else { TITLE_BAR_UNFOCUSED };
+        let bar_color = if focused { colors.title_bar } else { colors.title_bar_unfocused };
         canvas.fill_rect(bar, bar_color);
         let box_size = GLYPH_HEIGHT - 4;
         let text_room = inner_width.saturating_sub(4 * GLYPH_WIDTH + 2 * box_size);
@@ -175,7 +175,7 @@ impl Window {
             canvas.fill_rect(fold, COLLAPSE_BOX);
             // A short bar: fold up / unfold.
             let line = Rect::new(fold.x + 2, fold.y + fold.height / 2, fold.width.saturating_sub(4), 2);
-            canvas.fill_rect(line, BORDER_COLOR);
+            canvas.fill_rect(line, colors.border);
         }
         let below = Rect::new(
             f.x + BORDER,
@@ -271,6 +271,8 @@ pub struct Desktop {
     cell: (usize, usize),
     /// Windows are tiled (`tile`): they cannot be dragged or resized by hand.
     pub tiling: bool,
+    /// The desktop's own colors.
+    pub palette: Palette,
     /// The order windows are tiled in (oldest first; Super+Shift+arrow swaps).
     tile_order: Vec<usize>,
     /// The workspace shown (Super+1-9).
@@ -289,6 +291,72 @@ pub const WORKSPACES: usize = 9;
 const WORKSPACE_BOXES: usize = 5;
 const WORKSPACE_BOX: usize = 16;
 const WORKSPACE_USED: u32 = 0x5A7FA8;
+
+/// The colors of the desktop itself: what is behind the windows, their
+/// frames and the bar at the top. They follow the system's look
+/// (`settings::set_look`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Palette {
+    pub background: u32,
+    /// The title bar of the window with the focus, the buttons at the top.
+    pub title_bar: u32,
+    pub title_bar_unfocused: u32,
+    pub border: u32,
+    pub shadow: u32,
+    /// The box of a workspace that has windows.
+    pub workspace_used: u32,
+}
+
+/// `part` of 256 of `to`, the rest of `from`, for each of red, green, blue.
+pub fn blend(from: u32, to: u32, part: u32) -> u32 {
+    let part = part.min(256);
+    let mix = |shift: u32| ((((from >> shift) & 0xFF) * (256 - part) + ((to >> shift) & 0xFF) * part) / 256) << shift;
+    mix(16) | mix(8) | mix(0)
+}
+
+impl Palette {
+    /// The colors the desktop has without a choice: light, blue.
+    pub const PLAIN: Palette = Palette {
+        background: BACKGROUND,
+        title_bar: TITLE_BAR,
+        title_bar_unfocused: TITLE_BAR_UNFOCUSED,
+        border: BORDER_COLOR,
+        shadow: SHADOW_COLOR,
+        workspace_used: WORKSPACE_USED,
+    };
+
+    /// The desktop's colors for a look: dark or light, around the accent
+    /// color (the one of the light theme: white text must be readable on
+    /// it). Light and blue is `PLAIN`.
+    pub fn of(dark: bool, accent: u32) -> Palette {
+        if dark {
+            let background = blend(0x10141C, accent, 26);
+            return Palette {
+                background,
+                title_bar: blend(accent, 0x000000, 64),
+                // Without the color, and darker: which window has the
+                // focus is seen at once.
+                title_bar_unfocused: blend(background, 0xFFFFFF, 20),
+                border: 0x080B10,
+                shadow: blend(0x080B10, accent, 12),
+                workspace_used: blend(accent, 0x10141C, 128),
+            };
+        }
+        if accent == TITLE_BAR {
+            return Palette::PLAIN;
+        }
+        Palette {
+            // A whole screen of it: mostly white. The bar a little darker
+            // than the accent, for the white text on it.
+            background: blend(accent, 0xFFFFFF, 200),
+            title_bar: blend(accent, 0x000000, 40),
+            title_bar_unfocused: blend(accent, 0x9AA3AE, 190),
+            border: blend(accent, 0x000000, 128),
+            shadow: blend(accent, 0xFFFFFF, 160),
+            workspace_used: blend(accent, 0xFFFFFF, 64),
+        }
+    }
+}
 
 /// A direction for moving the focus or a window with the keyboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -316,6 +384,7 @@ impl Desktop {
             width: 0,
             cell: (GLYPH_WIDTH, GLYPH_HEIGHT),
             tiling: false,
+            palette: Palette::PLAIN,
             tile_order: Vec::new(),
             current: 1,
             now_ms: 0,
@@ -388,7 +457,8 @@ impl Desktop {
         for n in 1..=WORKSPACE_BOXES {
             let rect = Self::workspace_box(n);
             let used = self.windows.iter().any(|w| w.workspace == n);
-            let color = if n == self.current { TITLE_BAR } else if used { WORKSPACE_USED } else { BORDER_COLOR };
+            let colors = &self.palette;
+            let color = if n == self.current { colors.title_bar } else if used { colors.workspace_used } else { colors.border };
             canvas.fill_rect(rect, color);
             let digit = [b'0' + n as u8];
             let label = core::str::from_utf8(&digit).unwrap_or("?");
@@ -648,24 +718,25 @@ impl Desktop {
     pub fn draw_with(&self, canvas: &Canvas, wallpaper: Option<&Canvas>, mut content: impl FnMut(usize, &Window)) {
         match wallpaper {
             Some(picture) => canvas.blit(picture, 0, 0),
-            None => canvas.fill_rect(canvas.bounds(), BACKGROUND),
+            None => canvas.fill_rect(canvas.bounds(), self.palette.background),
         }
+        let colors = self.palette;
         for (label, rect) in &self.buttons {
-            canvas.fill_rect(*rect, BORDER_COLOR);
+            canvas.fill_rect(*rect, colors.border);
             let inside = Rect::new(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2);
-            canvas.fill_rect(inside, TITLE_BAR);
-            canvas.text(rect.x + GLYPH_WIDTH, rect.y + 4, label, TITLE_TEXT, TITLE_BAR, rect.width);
+            canvas.fill_rect(inside, colors.title_bar);
+            canvas.text(rect.x + GLYPH_WIDTH, rect.y + 4, label, TITLE_TEXT, colors.title_bar, rect.width);
         }
         if let Some(rect) = self.clock_place(&self.clock) {
-            canvas.fill_rect(rect, BORDER_COLOR);
-            canvas.text(rect.x + GLYPH_WIDTH, rect.y + 4, &self.clock, TITLE_TEXT, BORDER_COLOR, rect.width);
+            canvas.fill_rect(rect, colors.border);
+            canvas.text(rect.x + GLYPH_WIDTH, rect.y + 4, &self.clock, TITLE_TEXT, colors.border, rect.width);
         }
         self.draw_workspaces(canvas);
         for (i, window) in self.windows.iter().enumerate() {
             if !self.visible(i) {
                 continue;
             }
-            window.draw(canvas, i + 1 == self.windows.len());
+            window.draw(canvas, i + 1 == self.windows.len(), &colors);
             content(self.ids[i], window);
             window.draw_scroll_bar(canvas);
             if !self.tiling {

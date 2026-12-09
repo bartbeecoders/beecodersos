@@ -833,6 +833,7 @@ fn lay_out(target: Target, desktop: bool) -> bool {
     *SCREEN.get() = Screen::Graphics(screen);
     *DESKTOP.get() = desk.map(|mut d| {
         d.tiling = *TILING.get();
+        d.palette = *PALETTE.get();
         d
     });
     *CONSOLE_SURFACE.get() = surface;
@@ -993,6 +994,25 @@ pub fn mouse_event(buttons: u8, dx: i32, dy: i32) {
 
 /// Windows are tiled (`desktop tile on`), as on Omarchy.
 static TILING: Global<bool> = Global::new(false);
+/// The desktop's own colors (the system's look).
+static PALETTE: Global<wm::Palette> = Global::new(wm::Palette::PLAIN);
+
+/// Other colors for the desktop: what is behind the windows, their frames
+/// and the bar at the top are drawn again. The same colors: nothing.
+pub fn set_palette(palette: wm::Palette) {
+    if *PALETTE.get() == palette {
+        return;
+    }
+    *PALETTE.get() = palette;
+    if let Some(desk) = DESKTOP.get().as_mut() {
+        desk.palette = palette;
+    }
+    if let Some(bounds) = SHADOW.get().as_ref().map(|s| s.back.bounds()) {
+        let _rebuilding = Rebuilding::start();
+        compose(bounds);
+        show(true);
+    }
+}
 
 pub fn tiling_on() -> bool {
     *TILING.get()
