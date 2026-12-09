@@ -1,0 +1,89 @@
+# The control panel and accounts: what its place "Desktop" changes is the
+# system's (the commands `desktop tile`, `layout` and `timezone` are for
+# admins once there are accounts), so for someone who is no admin the
+# switch and the selects do not answer; for an admin they do.
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$& useradd bart
+> beekeeper1
+> beekeeper1
+$wait
+logged in as bart
+$& useradd ann
+> annpass1
+> annpass1
+$wait
+account ann made, home folder /home/ann
+$& logout
+> ann
+> annpass1
+$wait
+welcome, ann
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# "Desktop" (see desktop-settings-desktop.scn), then the keys that tile the
+# windows and choose the next layout and time zone there: nothing changes.
+@mouse -826 -373
+@button left down
+@button left up
+@keys tab spc tab down tab down
+$ sleep 1
+$ desktop
+!~ windows are tiled
+$ layout
+~ ^ \* us
+$ timezone
+time zone: UTC ('timezone UTC|CET|+HH:MM' to change)
+$ ls /system
+!~ desktop-tile|timezone
+@keys esc
+# Bart, an admin: the same keys work.
+$& logout
+> bart
+> beekeeper1
+$wait
+welcome, bart
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+@button left down
+@button left up
+@keys tab spc tab down tab down
+$ sleep 1
+$ desktop
+~ windows are tiled
+$ layout
+~ ^ \* be
+$ timezone
+time zone: CET ('timezone UTC|CET|+HH:MM' to change)
+# The window stays open (the keys are at the select "Time zone", on UTC
+# after an Up) while Ann logs in: for her the window checks again, the
+# time zone stays as it is. Super+T is the switch too: the windows stay tiled.
+@keys up
+$ sleep 1
+$ timezone
+time zone: UTC ('timezone UTC|CET|+HH:MM' to change)
+$& logout
+> ann
+> annpass1
+$wait
+welcome, ann
+@keys down
+$ sleep 1
+$ timezone
+time zone: UTC ('timezone UTC|CET|+HH:MM' to change)
+@keys meta_l+t
+$ sleep 1
+$ desktop
+~ windows are tiled
+$ cat /system/desktop-tile
+on
+# (The test ends as an admin: switching the machine off is for admins.)
+$& logout
+> bart
+> beekeeper1
+$wait
+welcome, bart

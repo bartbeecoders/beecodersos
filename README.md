@@ -2160,7 +2160,12 @@ desktop.
   gives what the user chose as an `Action`, the window's thread carries
   it out (`settings::apply`), so the self-test checks the form without
   touching the machine; `desktop-settings-desktop.scn` uses it with the
-  keys and restarts. In a wider window (a tiled one) the cards get wider
+  keys and restarts. Once the machine has accounts these three are for
+  admins, as their commands are: for anyone else the switch and the
+  selects do not answer and the page says so (`settings::apply` checks
+  again, and Super+T goes through it too;
+  `desktop-settings-admin.scn`); the volume is everyone's.
+  In a wider window (a tiled one) the cards get wider
   and what is at their right goes along, 224 pixels at most; in a
   narrower one they shrink, 40 at most (`Form::set_reach`), and below
   that the page is cut off at the right. New widgets are tried there, and a critic (an

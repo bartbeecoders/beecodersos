@@ -63,6 +63,8 @@ pub struct Facts {
     pub zone: Zone,
     /// The sound card's volume, if there is a card that can play.
     pub volume: Option<u32>,
+    /// Whoever is logged in is no admin: the system's settings are to look at.
+    pub locked: bool,
 }
 
 impl Facts {
@@ -80,6 +82,7 @@ impl Facts {
             layout: keyboard::layout(),
             zone: time::zone(),
             volume: if sound { crate::hda::volume() } else { None },
+            locked: !may_change(storage::handle().as_mut()),
         }
     }
 }
@@ -136,6 +139,7 @@ pub struct Settings {
     pub no_sound: usize,
     volume_name: usize,
     sound: bool,
+    locked: bool,
     /// What the last event asked for, until `take_action`.
     action: Option<Action>,
     /// The widgets of each place's page.
@@ -290,7 +294,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -305,7 +309,9 @@ impl Settings {
             }
         }
         self.form.set_text(self.title, PLACES[place]);
-        self.form.set_text(self.about, ABOUT_PLACE[place]);
+        // Someone who is no admin sees why the page does not answer.
+        let about = if place == DESKTOP && self.locked { "For the admins to change; the volume is everyone's" } else { ABOUT_PLACE[place] };
+        self.form.set_text(self.about, about);
     }
 
     /// Is this widget left out of its page, as things are? (A meter with
@@ -353,6 +359,10 @@ impl Settings {
             self.zones = zones;
         }
         self.form.set_value(self.zone, self.zones.iter().position(|zone| *zone == facts.zone).unwrap_or(0) as u32);
+        self.locked = facts.locked;
+        for id in [self.tile, self.layout, self.zone] {
+            self.form.set_enabled(id, !facts.locked);
+        }
         self.sound = facts.volume.is_some();
         // Nothing to set: the row's name is pale too.
         self.form.set_ink(self.volume_name, if self.sound { Ink::Text } else { Ink::Muted });
@@ -399,33 +409,56 @@ impl Settings {
 
 /// Carry out what the user chose, and save it where the command for it
 /// does. Gives what to tell the user, if anything.
-pub fn apply(action: Action) -> Option<String> {
-    let (file, text) = match action {
+pub fn apply(action: Action) -> Result<Option<String>, String> {
+    let file = match action {
+        Action::Tile(_) => TILE_FILE,
+        Action::Layout(_) => LAYOUT_FILE,
+        Action::Zone(_) => TIMEZONE_FILE,
+        // The volume is the sound card's, until the machine restarts;
+        // everyone may set it, as with `sound volume`.
+        Action::Volume(percent) => return crate::hda::set_volume(percent).map(|()| None).map_err(|why| format!("Sound: {why}")),
+    };
+    // The commands for these are for admins once the machine has accounts
+    // (`users::needs_admin`); so is this window.
+    let mut storage = storage::handle();
+    if !may_change(storage.as_mut()) {
+        return Err(String::from(ADMINS_ONLY));
+    }
+    let text = match action {
         Action::Tile(on) => {
             console::set_tiling(on);
-            (TILE_FILE, String::from(if on { "on" } else { "off" }))
+            String::from(if on { "on" } else { "off" })
         }
         Action::Layout(layout) => {
             keyboard::set_layout(layout);
-            (LAYOUT_FILE, format!("{}\n", layout.id()))
+            format!("{}\n", layout.id())
         }
         Action::Zone(zone) => {
             time::set_zone(zone);
             crate::clock::refresh();
-            (TIMEZONE_FILE, format!("{}\n", time::zone_name(zone)))
+            format!("{}\n", time::zone_name(zone))
         }
-        // The volume is the sound card's, until the machine restarts.
-        Action::Volume(percent) => return crate::hda::set_volume(percent).err().map(|why| format!("Sound: {why}")),
+        Action::Volume(_) => return Ok(None),
     };
-    let Some(mut storage) = storage::handle() else { return Some(String::from("No disk to save it on")) };
+    let Some(mut storage) = storage else { return Ok(Some(String::from("No disk to save it on"))) };
     let mut fs = storage.fs();
     let saved = fs.mkdir_all("/system").and_then(|_| fs.write_file(file, text.as_bytes()));
     drop(fs);
-    Some(String::from(match (saved, storage.persistent) {
+    Ok(Some(String::from(match (saved, storage.persistent) {
         (Ok(()), true) => "Saved",
         (Ok(()), false) => "Set until the machine restarts (RAM disk)",
         (Err(_), _) => "Set, but it could not be saved",
-    }))
+    })))
+}
+
+/// What is said when someone who is no admin tries.
+pub const ADMINS_ONLY: &str = "Only an admin may change this";
+
+/// May whoever is logged in at the console change the system's settings?
+/// (Everyone while the machine has no accounts; then the admins: the
+/// settings are files in `/system`.)
+fn may_change(storage: Option<&mut storage::Storage>) -> bool {
+    storage.is_none_or(|storage| crate::users::console_may_change(storage, TILE_FILE).is_ok())
 }
 
 /// The thread of the control panel's window: until Esc or its close box.
@@ -463,11 +496,11 @@ pub fn run(window: usize) {
         let again = event.is_some_and(|event| settings.event(event));
         let mut again = again;
         if let Some(action) = settings.take_action() {
+            // Refused (no admin, or the sound card is playing): what was
+            // chosen goes back to how the machine is.
             let said = apply(action);
-            // The sound card said no (a sound is playing): the slider
-            // goes back to what the volume is.
-            again |= matches!(action, Action::Volume(_)) && said.is_some();
-            if let Some(words) = said {
+            again |= said.is_err();
+            if let Ok(Some(words)) | Err(words) = said {
                 settings.form.notice(&words);
             }
         }
