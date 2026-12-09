@@ -18,14 +18,15 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The symbols of the places in the sidebar.
-pub const SYMBOLS: [Symbol; 5] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Contrast, Symbol::Info];
+pub const SYMBOLS: [Symbol; 6] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Info];
 
 /// The places in the sidebar, in order.
-pub const PLACES: [&str; 5] = ["System", "Memory", "Desktop", "Appearance", "About"];
+pub const PLACES: [&str; 6] = ["System", "Memory", "Desktop", "Network", "Appearance", "About"];
 /// Where each place is in the sidebar.
 pub const DESKTOP: usize = 2;
-pub const APPEARANCE: usize = 3;
-pub const ABOUT: usize = 4;
+pub const NETWORK: usize = 3;
+pub const APPEARANCE: usize = 4;
+pub const ABOUT: usize = 5;
 
 /// The files the choices of "Desktop" are saved in: the ones the commands
 /// `desktop tile`, `layout` and `timezone` write, read again at boot.
@@ -42,6 +43,10 @@ pub enum Action {
     Zone(Zone),
     /// The sound card's volume, 0 to 100.
     Volume(u32),
+    /// The status page for the local network (`httpd`), on or off.
+    StatusPage(bool),
+    /// The file server (`fileserver`), on or off.
+    FileServer(bool),
 }
 /// The accent colors to choose from: in the light and in the dark theme.
 pub const ACCENTS: [(u32, u32); 5] = [(LIGHT.accent, DARK.accent), (0x2E8B57, 0x5CC98A), (0xB87A00, 0xF2C14E), (0xC2456B, 0xF08BA8), (0x6B56C9, 0xA796F0)];
@@ -65,6 +70,12 @@ pub struct Facts {
     pub volume: Option<u32>,
     /// Whoever is logged in is no admin: the system's settings are to look at.
     pub locked: bool,
+    /// Is there a network card, and the machine's address if it has one.
+    pub card: bool,
+    pub address: Option<String>,
+    /// The ports the status page and the file server listen on, if they are on.
+    pub status_page: Option<u16>,
+    pub file_server: Option<u16>,
 }
 
 impl Facts {
@@ -83,6 +94,10 @@ impl Facts {
             zone: time::zone(),
             volume: if sound { crate::hda::volume() } else { None },
             locked: !may_change(storage::handle().as_mut()),
+            card: crate::net::present(),
+            address: crate::net::address().map(|ip| format!("{ip}")),
+            status_page: crate::httpd::port(),
+            file_server: crate::fileserver::port(),
         }
     }
 }
@@ -140,10 +155,17 @@ pub struct Settings {
     volume_name: usize,
     sound: bool,
     locked: bool,
+    pub address: usize,
+    pub status_page: usize,
+    pub status_port: usize,
+    pub file_server: usize,
+    pub file_port: usize,
+    /// A service the user switched on, until the question about it is answered.
+    pending: Option<Action>,
     /// What the last event asked for, until `take_action`.
     action: Option<Action>,
     /// The widgets of each place's page.
-    pages: [Vec<usize>; 5],
+    pages: [Vec<usize>; 6],
 }
 
 /// What the select says for a time zone.
@@ -155,7 +177,7 @@ fn zone_words(zone: Zone) -> String {
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 5] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "How this window looks, for now", "The system on this machine"];
+const ABOUT_PLACE: [&str; 6] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "How this window looks, for now", "The system on this machine"];
 
 impl Settings {
     pub fn new(facts: &Facts) -> Settings {
@@ -169,7 +191,7 @@ impl Settings {
         let title = form.add(Rect::new(CARD_X, 16, 280, 32), PLACES[0], Kind::Heading);
         let about = form.add(Rect::new(CARD_X, 52, CARD_WIDTH, 20), ABOUT_PLACE[0], Kind::Label);
         form.set_ink(about, Ink::Muted);
-        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         // Cards hold what belongs together: 400 wide, 16 from their edges
         // to what is on them. A row on a card is 44 high: its name at the
         // left, what it is (or the widget that sets it) at the right.
@@ -262,6 +284,32 @@ impl Settings {
         }
         pages[DESKTOP].extend([tile, layout, zone, volume, volume_text]);
 
+        // Network: the address, and a switch for each thing others on the
+        // network may reach (`httpd`, `fileserver`): off until switched on.
+        card(&mut form, &mut pages[NETWORK], 88, ROW + 2);
+        name(&mut form, &mut pages[NETWORK], 88, "Address");
+        let address = value(&mut form, &mut pages[NETWORK], 88);
+        let shared = form.add(Rect::new(CARD_X + 16, 150, 300, 20), "Reachable from the network", Kind::Label);
+        form.set_ink(shared, Ink::Muted);
+        card(&mut form, &mut pages[NETWORK], 176, 2 * ROW + 2);
+        let mut service = |form: &mut Form, y: usize, text: &str, tip: &str| {
+            name(form, &mut pages[NETWORK], y, text);
+            let switch = form.add(Rect::new(right - 36, y + 10, 36, 24), "", Kind::Switch { on: false });
+            form.set_tip(switch, tip);
+            // Left of the switch: the port, while it is on.
+            let port = form.add(Rect::new(CARD_X + 136, y + 10, CARD_WIDTH - 152 - 48, 24), "", Kind::Label);
+            form.set_align(port, Align::Right);
+            form.set_ink(port, Ink::Muted);
+            form.set_anchor(switch, at_right);
+            form.set_anchor(port, at_right);
+            pages[NETWORK].extend([switch, port]);
+            (switch, port)
+        };
+        let (status_page, status_port) = service(&mut form, 176, "Status page", "A web page about this machine and the files in /public: no password");
+        let (file_server, file_port) = service(&mut form, 176 + ROW, "File server", "One folder for programs on the network, with a key: fileserver key shows it");
+        rule(&mut form, &mut pages[NETWORK], 176 + ROW);
+        pages[NETWORK].push(shared);
+
         // Appearance: light or dark, and the accent color; under them a
         // card of widgets to see it on.
         card(&mut form, &mut pages[APPEARANCE], 88, 2 * ROW + 2);
@@ -294,7 +342,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -310,7 +358,11 @@ impl Settings {
         }
         self.form.set_text(self.title, PLACES[place]);
         // Someone who is no admin sees why the page does not answer.
-        let about = if place == DESKTOP && self.locked { "For the admins to change; the volume is everyone's" } else { ABOUT_PLACE[place] };
+        let about = match place {
+            DESKTOP if self.locked => "For the admins to change; the volume is everyone's",
+            NETWORK if self.locked => "For the admins to change",
+            _ => ABOUT_PLACE[place],
+        };
         self.form.set_text(self.about, about);
     }
 
@@ -363,6 +415,17 @@ impl Settings {
         for id in [self.tile, self.layout, self.zone] {
             self.form.set_enabled(id, !facts.locked);
         }
+        // Network: without a card there is nothing to switch on.
+        self.form.set_text(self.address, match (&facts.address, facts.card) {
+            (Some(address), _) => address,
+            (None, true) => "None yet",
+            (None, false) => "No network card",
+        });
+        for (switch, words, port) in [(self.status_page, self.status_port, facts.status_page), (self.file_server, self.file_port, facts.file_server)] {
+            self.form.set_value(switch, port.is_some() as u32);
+            self.form.set_enabled(switch, facts.card && !facts.locked);
+            self.form.set_text(words, &port.map(|port| format!("Port {port}")).unwrap_or_default());
+        }
         self.sound = facts.volume.is_some();
         // Nothing to set: the row's name is pale too.
         self.form.set_ink(self.volume_name, if self.sound { Ink::Text } else { Ink::Muted });
@@ -398,6 +461,26 @@ impl Settings {
                 self.form.set_text(self.volume_text, &format!("{value} %"));
                 self.action = Some(Action::Volume(value));
             }
+            // Switching a service off is done at once. Switching one on
+            // opens a door: first what that means (what the commands
+            // `httpd on` and `fileserver on` print), and a question.
+            Event::Toggled(id, false) if id == self.status_page => self.action = Some(Action::StatusPage(false)),
+            Event::Toggled(id, false) if id == self.file_server => self.action = Some(Action::FileServer(false)),
+            Event::Toggled(id, true) if id == self.status_page => {
+                self.pending = Some(Action::StatusPage(true));
+                self.form.ask("Switch the status page on?", "Anyone who can reach this machine can\nread it, and the files in /public,\nwithout a password.", &["Cancel", "Switch on"]);
+            }
+            Event::Toggled(id, true) if id == self.file_server => {
+                self.pending = Some(Action::FileServer(true));
+                self.form.ask("Switch the file server on?", "With its key, a program on the network\ncan read, write and delete the files in\nits folder. The link is not encrypted.\nThe command fileserver key shows the key.", &["Cancel", "Switch on"]);
+            }
+            // Yes: do it. No (or Esc): the switch goes back.
+            Event::Answered(button) => match self.pending.take() {
+                Some(action) if button == 1 => self.action = Some(action),
+                Some(Action::StatusPage(_)) => self.form.set_value(self.status_page, 0),
+                Some(Action::FileServer(_)) => self.form.set_value(self.file_server, 0),
+                _ => {}
+            },
             Event::Toggled(id, _) if id == self.dark => self.show_theme(),
             Event::Chosen(id, _) if id == self.accent => self.show_theme(),
             Event::Clicked(id) if id == self.site => self.form.notice("The web viewer opens it: browse os.beecoders.com"),
@@ -410,7 +493,11 @@ impl Settings {
 /// Carry out what the user chose, and save it where the command for it
 /// does. Gives what to tell the user, if anything.
 pub fn apply(action: Action) -> Result<Option<String>, String> {
+    if let Action::StatusPage(_) | Action::FileServer(_) = action {
+        return serve(action);
+    }
     let file = match action {
+        Action::StatusPage(_) | Action::FileServer(_) => return Ok(None),
         Action::Tile(_) => TILE_FILE,
         Action::Layout(_) => LAYOUT_FILE,
         Action::Zone(_) => TIMEZONE_FILE,
@@ -438,7 +525,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
             crate::clock::refresh();
             format!("{}\n", time::zone_name(zone))
         }
-        Action::Volume(_) => return Ok(None),
+        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) => return Ok(None),
     };
     let Some(mut storage) = storage else { return Ok(Some(String::from("No disk to save it on"))) };
     let mut fs = storage.fs();
@@ -449,6 +536,30 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
         (Ok(()), false) => "Set until the machine restarts (RAM disk)",
         (Err(_), _) => "Set, but it could not be saved",
     })))
+}
+
+/// Switch the status page or the file server on or off, as `httpd on|off`
+/// and `fileserver on|off` do (they save it themselves): for admins once
+/// the machine has accounts, and each on the port it had before.
+fn serve(action: Action) -> Result<Option<String>, String> {
+    if !may_change(storage::handle().as_mut()) {
+        return Err(String::from(ADMINS_ONLY));
+    }
+    let (what, on, port) = match action {
+        Action::StatusPage(on) => ("Status page", on, crate::httpd::DEFAULT_PORT),
+        Action::FileServer(on) => ("File server", on, crate::fileserver::setting().port.unwrap_or(crate::fileserver::DEFAULT_PORT)),
+        _ => return Ok(None),
+    };
+    let port = on.then_some(port);
+    match action {
+        Action::StatusPage(_) => crate::httpd::set(port, true),
+        _ => crate::fileserver::set(port),
+    }
+    .map_err(|why| format!("{what}: {why}"))?;
+    Ok(Some(match port {
+        Some(port) => format!("{what} on, port {port}"),
+        None => format!("{what} off"),
+    }))
 }
 
 /// What is said when someone who is no admin tries.
@@ -499,7 +610,8 @@ pub fn run(window: usize) {
             // Refused (no admin, or the sound card is playing): what was
             // chosen goes back to how the machine is.
             let said = apply(action);
-            again |= said.is_err();
+            // A service: its port shows beside the switch.
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_));
             if let Ok(Some(words)) | Err(words) = said {
                 settings.form.notice(&words);
             }
