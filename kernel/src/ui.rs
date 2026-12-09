@@ -728,6 +728,8 @@ pub struct Form {
     /// lies in its middle), and the size its widgets were placed for.
     size: (usize, usize),
     design: (usize, usize),
+    /// The most the widgets give in a narrow window, and take in a wide one.
+    reach: Option<(usize, usize)>,
     /// A widget was added or anchored since the widgets were last placed.
     stale: bool,
     /// Was the button down at the last `pointer`?
@@ -757,7 +759,7 @@ pub struct Form {
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), stale: false, down: false, by_keys: true, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, clicked: None, clock: 0, notice: None, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), reach: None, stale: false, down: false, by_keys: true, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, clicked: None, clock: 0, notice: None, dirty: true }
     }
 
     /// One more widget; returns its number.
@@ -771,6 +773,16 @@ impl Form {
     /// The size of the window the widgets' places are meant for.
     pub fn set_design(&mut self, width: usize, height: usize) {
         (self.design, self.stale, self.dirty) = ((width, height), true, true);
+    }
+
+    /// How far the widgets follow the window's width. In a wider window
+    /// they take at most `more` pixels more: rows of a name at the left
+    /// and a switch at the right are hard to read across a whole screen.
+    /// In a narrower one they give at most `less`: below that the form is
+    /// cut off at the right instead (what is at the right of a row would
+    /// come over what is at its left).
+    pub fn set_reach(&mut self, less: usize, more: usize) {
+        (self.reach, self.stale, self.dirty) = (Some((less, more)), true, true);
     }
 
     /// What a widget does in a larger window.
@@ -791,6 +803,7 @@ impl Form {
         // form's own size, below which it is cut off instead.
         let more = |now: usize, design: usize| (now as i64 - design as i64).max(-(design as i64 / 2));
         let (more_w, more_h) = (more(width, self.design.0), more(height, self.design.1));
+        let more_w = self.reach.map_or(more_w, |(less, most)| more_w.clamp(-(less as i64), most as i64));
         // A widget does not leave the window at the left or top, nor shrink to nothing.
         let moved = |at: usize, by: i64, anchored: bool| if anchored { (at as i64 + by).max(0) as usize } else { at };
         let sized = |size: usize, by: i64, anchored: bool| if anchored { (size as i64 + by).max(MIN_SIDE.min(size) as i64) as usize } else { size };
