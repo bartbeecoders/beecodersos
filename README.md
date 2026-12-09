@@ -2151,8 +2151,12 @@ desktop.
   `settings` opens the control panel (`kernel/src/settings.rs`): a real
   program made of the widgets, with a sidebar for its places (System,
   Memory, Desktop, Network, Appearance, About), the machine's numbers, a meter for
-  the kernel's memory and one for the swap disk, and the theme and accent
-  color of its own window. Its place "Desktop" changes the machine: a
+  the kernel's memory and one for the swap disk, and the look: the light
+  or the dark theme and an accent color, saved in `/system/theme` and
+  what every new window made of the widgets starts with (the panel
+  itself, the disk window, the apps; `ui::system_theme`,
+  `desktop-settings-theme.scn`). Someone who is no admin has the look
+  for that one window. Its place "Desktop" changes the machine: a
   switch for tiled windows, a select for the keyboard layout and one for
   the time zone (each works at once and is saved in the file its command
   writes: `desktop tile`, `layout`, `timezone`), and a slider for the

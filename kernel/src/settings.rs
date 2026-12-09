@@ -33,6 +33,54 @@ pub const ABOUT: usize = 5;
 pub const TILE_FILE: &str = "/system/desktop-tile";
 pub const LAYOUT_FILE: &str = "/system/keyboard";
 pub const TIMEZONE_FILE: &str = "/system/timezone";
+/// "dark 2": the theme and the accent color (its place in `ACCENTS`) that
+/// new windows start with.
+pub const THEME_FILE: &str = "/system/theme";
+
+/// The look in use: dark or not, and the accent color.
+static LOOK: crate::ring::Global<(bool, usize)> = crate::ring::Global::new((false, 0));
+
+pub fn look() -> (bool, usize) {
+    *LOOK.get()
+}
+
+/// The theme of a look.
+pub fn theme_of((dark, accent): (bool, usize)) -> Theme {
+    let (light_accent, dark_accent) = ACCENTS[accent % ACCENTS.len()];
+    if dark { Theme { accent: dark_accent, ..DARK } } else { Theme { accent: light_accent, ..LIGHT } }
+}
+
+/// New windows look like this from now on.
+pub fn set_look(look: (bool, usize)) {
+    let look = (look.0, look.1 % ACCENTS.len());
+    *LOOK.get() = look;
+    crate::ui::set_system_theme(theme_of(look));
+}
+
+/// What `THEME_FILE` holds for a look, and the look of such a text
+/// (anything else: none).
+pub fn look_text((dark, accent): (bool, usize)) -> String {
+    format!("{} {accent}\n", if dark { "dark" } else { "light" })
+}
+
+pub fn parse_look(text: &str) -> Option<(bool, usize)> {
+    let mut words = text.split_whitespace();
+    let dark = match words.next()? {
+        "dark" => true,
+        "light" => false,
+        _ => return None,
+    };
+    let accent = words.next()?.parse::<usize>().ok().filter(|accent| *accent < ACCENTS.len())?;
+    words.next().is_none().then_some((dark, accent))
+}
+
+/// At boot: the saved look (the light theme without one).
+pub fn load_look() {
+    let saved = storage::handle().and_then(|mut storage| storage.fs().read_file(THEME_FILE).ok());
+    if let Some(look) = saved.as_deref().and_then(|data| core::str::from_utf8(data).ok()).and_then(parse_look) {
+        set_look(look);
+    }
+}
 
 /// What the user wants changed on the machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +95,8 @@ pub enum Action {
     StatusPage(bool),
     /// The file server (`fileserver`), on or off.
     FileServer(bool),
+    /// Dark or not, and the accent color (its place in `ACCENTS`): for new windows.
+    Look(bool, usize),
 }
 /// The accent colors to choose from: in the light and in the dark theme.
 pub const ACCENTS: [(u32, u32); 5] = [(LIGHT.accent, DARK.accent), (0x2E8B57, 0x5CC98A), (0xB87A00, 0xF2C14E), (0xC2456B, 0xF08BA8), (0x6B56C9, 0xA796F0)];
@@ -76,6 +126,8 @@ pub struct Facts {
     /// The ports the status page and the file server listen on, if they are on.
     pub status_page: Option<u16>,
     pub file_server: Option<u16>,
+    /// The look new windows start with.
+    pub look: (bool, usize),
 }
 
 impl Facts {
@@ -98,6 +150,7 @@ impl Facts {
             address: crate::net::address().map(|ip| format!("{ip}")),
             status_page: crate::httpd::port(),
             file_server: crate::fileserver::port(),
+            look: look(),
         }
     }
 }
@@ -160,6 +213,8 @@ pub struct Settings {
     pub status_port: usize,
     pub file_server: usize,
     pub file_port: usize,
+    /// The system's look when the facts were last read.
+    look: (bool, usize),
     /// A service the user switched on, until the question about it is answered.
     pending: Option<Action>,
     /// What the last event asked for, until `take_action`.
@@ -177,11 +232,11 @@ fn zone_words(zone: Zone) -> String {
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 6] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "How this window looks, for now", "The system on this machine"];
+const ABOUT_PLACE: [&str; 6] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every new window", "The system on this machine"];
 
 impl Settings {
     pub fn new(facts: &Facts) -> Settings {
-        let mut form = Form::new(LIGHT);
+        let mut form = Form::new(theme_of(facts.look));
         // The left side: the places, from top to bottom (the window's
         // title says what this is).
         let sidebar = form.add(Rect::new(0, 0, 176, 400), "", Kind::Sidebar { chosen: 0 });
@@ -342,7 +397,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -426,6 +481,14 @@ impl Settings {
             self.form.set_enabled(switch, facts.card && !facts.locked);
             self.form.set_text(words, &port.map(|port| format!("Port {port}")).unwrap_or_default());
         }
+        // Appearance: the system's look, when it is another than it was
+        // (what someone chose for this window alone stays until then).
+        if facts.look != self.look || self.form.theme() == theme_of(self.look) {
+            self.form.set_value(self.dark, facts.look.0 as u32);
+            self.form.set_value(self.accent, facts.look.1 as u32);
+            self.form.set_theme(theme_of(facts.look));
+        }
+        self.look = facts.look;
         self.sound = facts.volume.is_some();
         // Nothing to set: the row's name is pale too.
         self.form.set_ink(self.volume_name, if self.sound { Ink::Text } else { Ink::Muted });
@@ -437,9 +500,9 @@ impl Settings {
 
     /// The light or the dark theme, with the accent color chosen.
     fn show_theme(&mut self) {
-        let (light, dark) = ACCENTS[self.form.value(self.accent) as usize % ACCENTS.len()];
-        let theme = if self.form.value(self.dark) != 0 { Theme { accent: dark, ..DARK } } else { Theme { accent: light, ..LIGHT } };
-        self.form.set_theme(theme);
+        let look = (self.form.value(self.dark) != 0, self.form.value(self.accent) as usize);
+        self.form.set_theme(theme_of(look));
+        self.action = Some(Action::Look(look.0, look.1));
     }
 
     /// What an event of the form changes. True: the machine's numbers are
@@ -496,8 +559,14 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
     if let Action::StatusPage(_) | Action::FileServer(_) = action {
         return serve(action);
     }
+    // The look is the system's too; someone who is no admin has it for
+    // this window, until it closes.
+    if matches!(action, Action::Look(..)) && !may_change(storage::handle().as_mut()) {
+        return Ok(Some(String::from("For this window: an admin chooses for all")));
+    }
     let file = match action {
         Action::StatusPage(_) | Action::FileServer(_) => return Ok(None),
+        Action::Look(..) => THEME_FILE,
         Action::Tile(_) => TILE_FILE,
         Action::Layout(_) => LAYOUT_FILE,
         Action::Zone(_) => TIMEZONE_FILE,
@@ -524,6 +593,10 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
             time::set_zone(zone);
             crate::clock::refresh();
             format!("{}\n", time::zone_name(zone))
+        }
+        Action::Look(dark, accent) => {
+            set_look((dark, accent));
+            look_text((dark, accent))
         }
         Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) => return Ok(None),
     };
@@ -611,7 +684,8 @@ pub fn run(window: usize) {
             // chosen goes back to how the machine is.
             let said = apply(action);
             // A service: its port shows beside the switch.
-            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_));
+            // The look: what the system's is now, is what this window knows.
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::Look(..));
             if let Ok(Some(words)) | Err(words) = said {
                 settings.form.notice(&words);
             }

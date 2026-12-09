@@ -61,7 +61,7 @@
 
 use crate::gfx::Rect;
 use crate::symbols;
-use crate::ui::{Align, Anchor, Ink, Event, Form, Kind, DARK, LIGHT, MAX_AREA};
+use crate::ui::{Align, Anchor, Ink, Event, Form, Kind, MAX_AREA};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -123,7 +123,7 @@ fn short(text: &str) -> String {
 
 impl AppUi {
     pub fn new() -> AppUi {
-        AppUi { form: Form::new(LIGHT), count: 0, pictures: 0, started: false }
+        AppUi { form: Form::new(crate::ui::system_theme()), count: 0, pictures: 0, started: false }
     }
 
     /// One more widget; its number, or `None`: too many, no such kind, or
@@ -240,7 +240,8 @@ impl AppUi {
     /// Change a widget (see the list at the top); false: nothing like that.
     pub fn set(&mut self, id: usize, what: u32, value: u32) -> bool {
         if what == 4 {
-            self.form.set_theme(if value != 0 { DARK } else { LIGHT });
+            // Dark or light as the app asks, in the system's accent color.
+            self.form.set_theme(crate::settings::theme_of((value != 0, crate::settings::look().1)));
             return true;
         }
         if id >= self.count {

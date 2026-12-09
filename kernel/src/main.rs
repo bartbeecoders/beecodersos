@@ -160,6 +160,9 @@ pub extern "C" fn kernel_main(multiboot_magic: u32, multiboot_info: u32) -> ! {
         }
     }
 
+    // Before anything can open a window (a USB disk's, at boot).
+    settings::load_look();
+
     match net::init() {
         Ok(line) => println!("[net]  {line}"),
         Err(e) => println!("[net]  {e}"),

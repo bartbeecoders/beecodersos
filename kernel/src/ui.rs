@@ -217,6 +217,18 @@ pub const DARK: Theme = Theme {
     danger: 0xF07167,
 };
 
+/// The theme new windows start with: the control panel's choice
+/// (`settings::set_look`), the light one until it is made.
+static SYSTEM: crate::ring::Global<Theme> = crate::ring::Global::new(LIGHT);
+
+pub fn system_theme() -> Theme {
+    *SYSTEM.get()
+}
+
+pub fn set_system_theme(theme: Theme) {
+    *SYSTEM.get() = theme;
+}
+
 /// Is this a dark theme: light words on a dark window?
 pub fn is_dark(theme: &Theme) -> bool {
     let light = |color: u32| (color >> 16 & 0xFF) + (color >> 8 & 0xFF) + (color & 0xFF);
