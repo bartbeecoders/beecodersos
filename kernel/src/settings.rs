@@ -33,6 +33,11 @@ pub const ABOUT: usize = 5;
 pub const TILE_FILE: &str = "/system/desktop-tile";
 pub const LAYOUT_FILE: &str = "/system/keyboard";
 pub const TIMEZONE_FILE: &str = "/system/timezone";
+/// The path of the desktop's wallpaper picture (`desktop wallpaper`).
+pub const WALLPAPER_FILE: &str = "/system/wallpaper";
+/// The most pictures the control panel offers as wallpaper: with "None"
+/// what the select's menu shows inside the window.
+pub const MOST_PAPERS: usize = 6;
 /// "dark 2": the theme and the accent color (its place in `ACCENTS`) that
 /// new windows start with.
 pub const THEME_FILE: &str = "/system/theme";
@@ -97,6 +102,9 @@ pub enum Action {
     StatusPage(bool),
     /// The file server (`fileserver`), on or off.
     FileServer(bool),
+    /// The wallpaper: the choice with this number in the select (0: none).
+    /// `set_wallpaper` carries it out, with the picture's path.
+    Wallpaper(usize),
     /// Dark or not, and the accent color (its place in `ACCENTS`): for new windows.
     Look(bool, usize),
 }
@@ -130,12 +138,18 @@ pub struct Facts {
     pub file_server: Option<u16>,
     /// The look new windows start with.
     pub look: (bool, usize),
+    /// The path of the wallpaper's picture, if one is set.
+    pub wallpaper: Option<String>,
+    /// The paths of the pictures in the home folder, in name order.
+    pub pictures: Vec<String>,
 }
 
 impl Facts {
     /// `sound`: ask the sound card too. Its driver starts at the first
     /// question, which takes a moment, so only when the answer is shown.
-    pub fn now(sound: bool) -> Facts {
+    /// `pictures`: look for pictures in the home folder too (a wallpaper to
+    /// choose): only for the place that shows them.
+    pub fn now(sound: bool, pictures: bool) -> Facts {
         Facts {
             version: format!("{} b{}", crate::OS_VERSION, crate::OS_BUILD),
             processor: crate::cpu::name(),
@@ -153,6 +167,8 @@ impl Facts {
             status_page: crate::httpd::port(),
             file_server: crate::fileserver::port(),
             look: look(),
+            wallpaper: saved_wallpaper(),
+            pictures: if pictures { home_pictures() } else { Vec::new() },
         }
     }
 }
@@ -215,6 +231,9 @@ pub struct Settings {
     pub status_port: usize,
     pub file_server: usize,
     pub file_port: usize,
+    pub wallpaper: usize,
+    /// The pictures the select offers after "None": their paths.
+    papers: Vec<String>,
     /// The system's look when the facts were last read.
     look: (bool, usize),
     /// A service the user switched on, until the question about it is answered.
@@ -369,21 +388,27 @@ impl Settings {
 
         // Appearance: light or dark, and the accent color; under them a
         // card of widgets to see it on.
-        card(&mut form, &mut pages[APPEARANCE], 88, 2 * ROW + 2);
+        card(&mut form, &mut pages[APPEARANCE], 88, 3 * ROW + 2);
         name(&mut form, &mut pages[APPEARANCE], 88, "Dark theme");
         let dark = form.add(Rect::new(CARD_X + CARD_WIDTH - 52, 98, 36, 24), "", Kind::Switch { on: false });
         rule(&mut form, &mut pages[APPEARANCE], 88 + ROW);
         name(&mut form, &mut pages[APPEARANCE], 88 + ROW, "Accent color");
         let accent = form.add_swatches(Rect::new(CARD_X + CARD_WIDTH - 198, 88 + ROW + 6, 182, 32), &ACCENTS.map(|(light, _)| light));
-        let preview = form.add(Rect::new(CARD_X + 16, 194, 200, 20), "Preview", Kind::Label);
+        // The wallpaper: none, or a picture from the home folder.
+        rule(&mut form, &mut pages[APPEARANCE], 88 + 2 * ROW);
+        name(&mut form, &mut pages[APPEARANCE], 88 + 2 * ROW, "Wallpaper");
+        let wallpaper = form.add_select(Rect::new(right - 216, 88 + 2 * ROW + 6, 216, 32), &["None"]);
+        form.set_tip(wallpaper, "A picture from the home folder, behind the windows");
+        let preview = form.add(Rect::new(CARD_X + 16, 194 + ROW, 200, 20), "Preview", Kind::Label);
         form.set_ink(preview, Ink::Muted);
-        card(&mut form, &mut pages[APPEARANCE], 220, 66);
-        let sample = form.add(Rect::new(CARD_X + 16, 236, 104, 32), "Button", Kind::Button { primary: true });
-        let slider = form.add(Rect::new(CARD_X + 140, 240, 136, 24), "", Kind::Slider { value: 60, max: 100 });
-        let check = form.add(Rect::new(CARD_X + 300, 240, 84, 24), "Check", Kind::Checkbox { on: true });
+        card(&mut form, &mut pages[APPEARANCE], 220 + ROW, 66);
+        let sample = form.add(Rect::new(CARD_X + 16, 236 + ROW, 104, 32), "Button", Kind::Button { primary: true });
+        let slider = form.add(Rect::new(CARD_X + 140, 240 + ROW, 136, 24), "", Kind::Slider { value: 60, max: 100 });
+        let check = form.add(Rect::new(CARD_X + 300, 240 + ROW, 84, 24), "Check", Kind::Checkbox { on: true });
         form.set_anchor(dark, at_right);
         form.set_anchor(accent, at_right);
-        pages[APPEARANCE].extend([dark, accent, preview, sample, slider, check]);
+        form.set_anchor(wallpaper, at_right);
+        pages[APPEARANCE].extend([dark, accent, wallpaper, preview, sample, slider, check]);
 
         // About: one card.
         card(&mut form, &mut pages[ABOUT], 88, 202);
@@ -399,7 +424,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -417,7 +442,7 @@ impl Settings {
         // Someone who is no admin sees why the page does not answer.
         let about = match place {
             DESKTOP if self.locked => "For the admins to change; the volume is everyone's",
-            NETWORK if self.locked => "For the admins to change",
+            NETWORK | APPEARANCE if self.locked => "For the admins to change",
             _ => ABOUT_PLACE[place],
         };
         self.form.set_text(self.about, about);
@@ -427,6 +452,15 @@ impl Settings {
     /// nothing to measure looks broken, a slider with nothing to set too.)
     fn absent(&self, id: usize) -> bool {
         (id == self.swap_meter && !self.swap_on) || (id == self.swap_hint && self.swap_on) || ((id == self.volume || id == self.volume_text) && !self.sound) || (id == self.no_sound && self.sound)
+    }
+
+    /// The picture of a choice of the wallpaper select: `Some(None)` for
+    /// "None", nothing for a choice that is not there.
+    pub fn paper(&self, choice: usize) -> Option<Option<&str>> {
+        match choice {
+            0 => Some(None),
+            n => self.papers.get(n - 1).map(|path| Some(path.as_str())),
+        }
     }
 
     /// What the last event asked to change on the machine, once.
@@ -491,6 +525,24 @@ impl Settings {
             self.form.set_theme(theme_of(facts.look));
         }
         self.look = facts.look;
+        // The wallpapers to choose from: the pictures of the home folder,
+        // and the one in use if it is from elsewhere (set by the command).
+        let mut papers: Vec<String> = facts.pictures.iter().take(MOST_PAPERS).cloned().collect();
+        if let Some(path) = facts.wallpaper.as_ref().filter(|path| !papers.contains(path)) {
+            papers.push(path.clone());
+        }
+        // While the pictures were not looked for (another place is open)
+        // the select keeps what it has.
+        if papers != self.papers && (self.form.value(self.sidebar) as usize == APPEARANCE || self.papers.is_empty()) {
+            let home = alloc::format!("{}/", crate::desk::home().trim_end_matches('/'));
+            let mut items = alloc::vec![String::from("None")];
+            items.extend(papers.iter().map(|path| String::from(path.strip_prefix(home.as_str()).filter(|name| !name.contains('/')).unwrap_or(path))));
+            self.form.set_items(self.wallpaper, items);
+            self.papers = papers;
+        }
+        let chosen = facts.wallpaper.as_ref().and_then(|path| self.papers.iter().position(|p| p == path)).map_or(0, |at| at + 1);
+        self.form.set_value(self.wallpaper, chosen as u32);
+        self.form.set_enabled(self.wallpaper, !facts.locked);
         self.sound = facts.volume.is_some();
         // Nothing to set: the row's name is pale too.
         self.form.set_ink(self.volume_name, if self.sound { Ink::Text } else { Ink::Muted });
@@ -546,6 +598,7 @@ impl Settings {
                 Some(Action::FileServer(_)) => self.form.set_value(self.file_server, 0),
                 _ => {}
             },
+            Event::Chosen(id, n) if id == self.wallpaper && n <= self.papers.len() => self.action = Some(Action::Wallpaper(n)),
             Event::Toggled(id, _) if id == self.dark => self.show_theme(),
             Event::Chosen(id, _) if id == self.accent => self.show_theme(),
             Event::Clicked(id) if id == self.site => self.form.notice("The web viewer opens it: browse os.beecoders.com"),
@@ -569,6 +622,8 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
     let file = match action {
         Action::StatusPage(_) | Action::FileServer(_) => return Ok(None),
         Action::Look(..) => THEME_FILE,
+        // With the picture's path: `set_wallpaper`.
+        Action::Wallpaper(_) => return Ok(None),
         Action::Tile(_) => TILE_FILE,
         Action::Layout(_) => LAYOUT_FILE,
         Action::Zone(_) => TIMEZONE_FILE,
@@ -600,7 +655,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
             set_look((dark, accent));
             look_text((dark, accent))
         }
-        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) => return Ok(None),
+        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::Wallpaper(_) => return Ok(None),
     };
     let Some(mut storage) = storage else { return Ok(Some(String::from("No disk to save it on"))) };
     let mut fs = storage.fs();
@@ -637,6 +692,64 @@ fn serve(action: Action) -> Result<Option<String>, String> {
     }))
 }
 
+/// The path in `WALLPAPER_FILE`, if a wallpaper is set.
+fn saved_wallpaper() -> Option<String> {
+    let data = storage::handle()?.fs().read_file(WALLPAPER_FILE).ok()?;
+    let path = core::str::from_utf8(&data).ok()?.trim();
+    (!path.is_empty()).then(|| String::from(path))
+}
+
+/// The paths of the pictures in the home folder (and in the own folder of
+/// whoever is logged in at the console), each folder's in name order.
+fn home_pictures() -> Vec<String> {
+    let Some(mut storage) = storage::handle() else { return Vec::new() };
+    let mut folders = alloc::vec![String::from(crate::desk::home())];
+    if let Some(user) = crate::users::console_user() {
+        folders.push(format!("/home/{}", user.name));
+    }
+    let mut paths = Vec::new();
+    for folder in folders {
+        let entries = storage.fs().read_dir(&folder).unwrap_or_default();
+        let mut names: Vec<String> = entries.into_iter().map(|entry| entry.name).filter(|name| crate::filemgr::opener(name) == crate::filemgr::Opener::Picture).collect();
+        names.sort();
+        paths.extend(names.iter().map(|name| crate::filemgr::join(&folder, name)));
+    }
+    paths
+}
+
+/// Put the picture at `path` behind the windows (none: the plain color),
+/// and save that as `desktop wallpaper` does: for admins once the machine
+/// has accounts.
+pub fn set_wallpaper(path: Option<&str>) -> Result<Option<String>, String> {
+    let Some(mut storage) = storage::handle() else { return Err(String::from("No disk to read it from")) };
+    if !may_change(Some(&mut storage)) {
+        return Err(String::from(ADMINS_ONLY));
+    }
+    // Before a picture is read and unpacked for nothing.
+    if crate::display::current().is_none() {
+        return Err(String::from("Wallpaper: needs a graphics screen"));
+    }
+    let saved = match path {
+        Some(path) => {
+            let picture = crate::view::load(&mut storage, path).map_err(|why| format!("Wallpaper: {why}"))?;
+            console::set_wallpaper(Some(picture)).map_err(|why| format!("Wallpaper: {why}"))?;
+            let mut fs = storage.fs();
+            fs.mkdir_all("/system").and_then(|_| fs.write_file(WALLPAPER_FILE, format!("{path}\n").as_bytes())).is_ok()
+        }
+        None => {
+            console::set_wallpaper(None).map_err(|why| format!("Wallpaper: {why}"))?;
+            // No saved wallpaper is fine too.
+            let _ = storage.fs().remove(WALLPAPER_FILE);
+            true
+        }
+    };
+    Ok(Some(String::from(match (saved, storage.persistent) {
+        (true, true) => "Saved",
+        (true, false) => "Set until the machine restarts (RAM disk)",
+        (false, _) => "Set, but it could not be saved",
+    })))
+}
+
 /// What is said when someone who is no admin tries.
 pub const ADMINS_ONLY: &str = "Only an admin may change this";
 
@@ -650,7 +763,7 @@ fn may_change(storage: Option<&mut storage::Storage>) -> bool {
 /// The thread of the control panel's window: until Esc or its close box.
 pub fn run(window: usize) {
     console::pane_pointer(window);
-    let mut settings = Settings::new(&Facts::now(false));
+    let mut settings = Settings::new(&Facts::now(false, false));
     // The sound card is asked when "Desktop" opens; one that did not
     // answer is not asked again (a start that fails takes a while).
     let mut silent = false;
@@ -688,17 +801,20 @@ pub fn run(window: usize) {
         if let Some(action) = settings.take_action() {
             // Refused (no admin, or the sound card is playing): what was
             // chosen goes back to how the machine is.
-            let said = apply(action);
+            let said = match action {
+                Action::Wallpaper(choice) => settings.paper(choice).map_or(Ok(None), set_wallpaper),
+                _ => apply(action),
+            };
             // A service: its port shows beside the switch.
             // The look: what the system's is now, is what this window knows.
-            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::Look(..));
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::Look(..) | Action::Wallpaper(_));
             if let Ok(Some(words)) | Err(words) = said {
                 settings.form.notice(&words);
             }
         }
         if again {
             let sound = !silent && settings.form.value(settings.sidebar) as usize == DESKTOP;
-            let facts = Facts::now(sound);
+            let facts = Facts::now(sound, settings.form.value(settings.sidebar) as usize == APPEARANCE);
             silent |= sound && facts.volume.is_none();
             settings.show_facts(&facts);
         }

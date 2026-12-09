@@ -1,0 +1,42 @@
+# The control panel's place "Appearance", "Wallpaper": none, or a picture
+# from the home folder, as `desktop wallpaper` sets it. The picture here
+# is a screenshot taken while the monitor's window was open (top left, its
+# blue title bar through 300,44): as wallpaper, that title bar is still
+# there when the window is not.
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ monitor
+the system monitor in a new window: q leaves
+$ sleep 1
+$ screenshot /paper.png
+~ ^saved the screen \(1920 x 1080\) to /paper.png
+@keys q
+$ sleep 1
+@screenshot 1920x1080 pixels 300,44=a8d0f0
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# Tab: the sidebar; four times Down: "Appearance"; three times Tab: past
+# the switch and the colors to the select "Wallpaper"; Down: the picture.
+@keys tab down down down down tab tab tab down
+$ sleep 2
+$ cat /system/wallpaper
+/paper.png
+@keys esc
+$ sleep 1
+@screenshot 1920x1080 pixels 300,44=3a6ea5
+# Saved: there again after a restart, and the select shows it: Up is "None".
+@reboot
+@screenshot 1920x1080 pixels 300,44=3a6ea5
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+@keys tab down down down down tab tab tab up
+$ sleep 1
+@keys esc
+$ sleep 1
+@screenshot 1920x1080 pixels 300,44=a8d0f0
+$ cat /system/wallpaper
+/system/wallpaper: no such file or directory
