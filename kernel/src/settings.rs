@@ -55,6 +55,8 @@ pub fn set_look(look: (bool, usize)) {
     let look = (look.0, look.1 % ACCENTS.len());
     *LOOK.get() = look;
     crate::ui::set_system_theme(theme_of(look));
+    // The windows that are open follow at once.
+    crate::desk::wake_all();
 }
 
 /// What `THEME_FILE` holds for a look, and the look of such a text
@@ -232,7 +234,7 @@ fn zone_words(zone: Zone) -> String {
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 6] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every new window", "The system on this machine"];
+const ABOUT_PLACE: [&str; 6] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "The system on this machine"];
 
 impl Settings {
     pub fn new(facts: &Facts) -> Settings {
@@ -663,6 +665,7 @@ pub fn run(window: usize) {
                 continue;
             }
         }
+        let mut resized = false;
         let event = match input::read_key() {
             Key::Ctrl('q') => return,
             Key::Escape if !settings.form.popup() => return,
@@ -673,11 +676,14 @@ pub fn run(window: usize) {
                 if !console::pane_draw(window, |canvas| settings.form.draw(canvas)) {
                     return;
                 }
+                resized = true;
                 None
             }
             key => settings.form.key(key),
         };
-        let again = event.is_some_and(|event| settings.event(event));
+        // A new size, or word that the system's look changed (another
+        // control panel, perhaps): the machine is looked at again.
+        let again = event.is_some_and(|event| settings.event(event)) || resized;
         let mut again = again;
         if let Some(action) = settings.take_action() {
             // Refused (no admin, or the sound card is playing): what was

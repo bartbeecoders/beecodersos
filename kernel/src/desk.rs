@@ -208,6 +208,14 @@ pub fn start() {
     }
 }
 
+/// Every window's program looks again (as after a new size): something
+/// they all show has changed, the system's look.
+pub fn wake_all() {
+    for terminal in TERMINALS.get().iter() {
+        session::push_key(terminal.session, Key::Resized);
+    }
+}
+
 /// A window, a session for its keys, and a thread that runs `program` in it.
 fn open(title: &str, thread_name: &str, prints: bool, program: impl FnOnce(usize) + 'static) -> Result<usize, &'static str> {
     open_with(title, thread_name, prints, None, program)

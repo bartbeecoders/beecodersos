@@ -7305,6 +7305,30 @@ fn ui_settings() -> TestResult {
     check_eq!((s.form.theme(), s.form.value(dark), s.form.value(accent)), (Theme { accent: ACCENTS[4].1, ..DARK }, 1, 4));
     s.show_facts(&facts);
     check_eq!((s.form.theme(), s.form.value(dark), s.form.value(accent)), (LIGHT, 0, 0));
+    // A form that follows the system's theme takes a new one at its next
+    // tick; one with a theme of its own does not, and a form that was
+    // given one stops following, until it is told to follow again.
+    {
+        use crate::ui::{set_system_theme, system_theme, Form};
+        let before = system_theme();
+        let green = Theme { accent: ACCENTS[1].1, ..DARK };
+        let (mut follower, mut own) = (Form::of_system(), Form::new(LIGHT));
+        check_eq!(follower.theme(), before);
+        (follower.take_dirty(), own.take_dirty());
+        set_system_theme(green);
+        check_eq!((follower.theme(), follower.take_dirty()), (before, false));
+        (follower.tick(0), own.tick(0));
+        check_eq!((follower.theme(), follower.take_dirty(), own.theme(), own.take_dirty()), (green, before != green, LIGHT, false));
+        follower.set_theme(LIGHT);
+        set_system_theme(DARK);
+        follower.tick(1);
+        check_eq!(follower.theme(), LIGHT);
+        follower.follow_system();
+        check_eq!(follower.theme(), DARK);
+        set_system_theme(before);
+        follower.tick(2);
+        check_eq!((follower.theme(), system_theme()), (before, before));
+    }
     // A window opened under a dark look is dark from the start.
     let night = Settings::new(&Facts { look: (true, 1), ..facts.clone() });
     check_eq!((night.form.theme(), night.form.value(night.dark), night.form.value(night.accent)), (Theme { accent: ACCENTS[1].1, ..DARK }, 1, 1));
