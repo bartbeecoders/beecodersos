@@ -566,6 +566,12 @@ pub fn available() -> bool {
     ensure().is_ok() && CONTROLLER.get().as_ref().is_some_and(|c| !c.outputs.is_empty())
 }
 
+/// The volume (0-100) of the sound card, if there is one that can play.
+/// (Starts the driver if needed.)
+pub fn volume() -> Option<u32> {
+    available().then(|| CONTROLLER.get().as_ref().map(|c| c.volume)).flatten()
+}
+
 /// What `sound` shows.
 pub fn describe() -> Result<Vec<String>, String> {
     ensure()?;

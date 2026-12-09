@@ -1,29 +1,53 @@
-//! The control panel (`settings`): a window about this machine and how it
-//! looks, made of the widgets of `ui.rs`, and the place where new widgets
-//! are tried in a real program: a sidebar with its places at the left, the
-//! open place's page at the right. `Settings` is the form and what its
-//! events do, without a window, so the self-tests can use it; `run` is
-//! the window's thread.
+//! The control panel (`settings`): a window about this machine, how it
+//! behaves and how it looks, made of the widgets of `ui.rs`, and the place
+//! where new widgets are tried in a real program: a sidebar with its places
+//! at the left, the open place's page at the right. `Settings` is the form
+//! and what its events do, without a window, so the self-tests can use it:
+//! what the user wants changed on the machine comes out of it as an
+//! `Action`, which `run` (the window's thread) carries out with `apply`.
 
 use crate::gfx::Rect;
 use crate::symbols::Symbol;
 use crate::input::{self, Key};
+use crate::layouts::Layout;
+use crate::time::Zone;
 use crate::ui::{Align, Anchor, Event, Form, Ink, Kind, Theme, DARK, LIGHT};
-use crate::{allocator, console, session, time};
+use crate::{allocator, console, keyboard, session, storage, time};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The symbols of the places in the sidebar.
-pub const SYMBOLS: [Symbol; 4] = [Symbol::Chip, Symbol::Memory, Symbol::Contrast, Symbol::Info];
+pub const SYMBOLS: [Symbol; 5] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Contrast, Symbol::Info];
 
 /// The places in the sidebar, in order.
-pub const PLACES: [&str; 4] = ["System", "Memory", "Appearance", "About"];
+pub const PLACES: [&str; 5] = ["System", "Memory", "Desktop", "Appearance", "About"];
+/// Where each place is in the sidebar.
+pub const DESKTOP: usize = 2;
+pub const APPEARANCE: usize = 3;
+pub const ABOUT: usize = 4;
+
+/// The files the choices of "Desktop" are saved in: the ones the commands
+/// `desktop tile`, `layout` and `timezone` write, read again at boot.
+pub const TILE_FILE: &str = "/system/desktop-tile";
+pub const LAYOUT_FILE: &str = "/system/keyboard";
+pub const TIMEZONE_FILE: &str = "/system/timezone";
+
+/// What the user wants changed on the machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Windows side by side, or floating.
+    Tile(bool),
+    Layout(Layout),
+    Zone(Zone),
+    /// The sound card's volume, 0 to 100.
+    Volume(u32),
+}
 /// The accent colors to choose from: in the light and in the dark theme.
 pub const ACCENTS: [(u32, u32); 5] = [(LIGHT.accent, DARK.accent), (0x2E8B57, 0x5CC98A), (0xB87A00, 0xF2C14E), (0xC2456B, 0xF08BA8), (0x6B56C9, 0xA796F0)];
 
 /// What the pages show about the machine, read at one moment.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     pub version: String,
     pub processor: String,
@@ -33,10 +57,18 @@ pub struct Facts {
     pub heap: (u64, u64),
     /// The swap area, if one is on: bytes in use, all, and what it is on.
     pub swap: Option<(u64, u64, String)>,
+    /// Are the windows tiled?
+    pub tiling: bool,
+    pub layout: Layout,
+    pub zone: Zone,
+    /// The sound card's volume, if there is a card that can play.
+    pub volume: Option<u32>,
 }
 
 impl Facts {
-    pub fn now() -> Facts {
+    /// `sound`: ask the sound card too. Its driver starts at the first
+    /// question, which takes a moment, so only when the answer is shown.
+    pub fn now(sound: bool) -> Facts {
         Facts {
             version: format!("{} b{}", crate::OS_VERSION, crate::OS_BUILD),
             processor: crate::cpu::name(),
@@ -44,6 +76,10 @@ impl Facts {
             uptime_ms: time::uptime_ms(),
             heap: (allocator::used() as u64, allocator::heap_size() as u64),
             swap: crate::swap::status().map(|s| (s.taken, s.size, s.name)),
+            tiling: console::tiling_on(),
+            layout: keyboard::layout(),
+            zone: time::zone(),
+            volume: if sound { crate::hda::volume() } else { None },
         }
     }
 }
@@ -84,12 +120,32 @@ pub struct Settings {
     pub swap_text: usize,
     pub swap_hint: usize,
     swap_on: bool,
+    pub tile: usize,
+    pub layout: usize,
+    pub zone: usize,
+    /// The time zones the select offers, in its order.
+    zones: Vec<Zone>,
+    pub volume: usize,
+    pub volume_text: usize,
+    pub no_sound: usize,
+    volume_name: usize,
+    sound: bool,
+    /// What the last event asked for, until `take_action`.
+    action: Option<Action>,
     /// The widgets of each place's page.
-    pages: [Vec<usize>; 4],
+    pages: [Vec<usize>; 5],
+}
+
+/// What the select says for a time zone.
+fn zone_words(zone: Zone) -> String {
+    match zone {
+        Zone::Cet => String::from("Central Europe (CET)"),
+        other => time::zone_name(other),
+    }
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 4] = ["This machine, right now", "What is in use, and what is free", "How this window looks, for now", "The system on this machine"];
+const ABOUT_PLACE: [&str; 5] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "How this window looks, for now", "The system on this machine"];
 
 impl Settings {
     pub fn new(facts: &Facts) -> Settings {
@@ -103,7 +159,7 @@ impl Settings {
         let title = form.add(Rect::new(CARD_X, 16, 280, 32), PLACES[0], Kind::Heading);
         let about = form.add(Rect::new(CARD_X, 52, CARD_WIDTH, 20), ABOUT_PLACE[0], Kind::Label);
         form.set_ink(about, Ink::Muted);
-        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         // Cards hold what belongs together: 400 wide, 16 from their edges
         // to what is on them. A row on a card is 44 high: its name at the
         // left, what it is (or the widget that sets it) at the right.
@@ -152,24 +208,49 @@ impl Settings {
         form.set_ink(swap_hint, Ink::Muted);
         pages[1].push(swap_hint);
 
+        // Desktop: what the commands `desktop tile`, `layout`, `timezone`
+        // and `sound volume` set, a row each; the widget at the right.
+        card(&mut form, &mut pages[DESKTOP], 88, 4 * ROW + 2);
+        let mut volume_name = 0;
+        for (i, text) in ["Tile windows", "Keyboard", "Time zone", "Volume"].into_iter().enumerate() {
+            name(&mut form, &mut pages[DESKTOP], 88 + i * ROW, text);
+            volume_name = *pages[DESKTOP].last().unwrap_or(&0);
+            if i > 0 {
+                rule(&mut form, &mut pages[DESKTOP], 88 + i * ROW);
+            }
+        }
+        let right = CARD_X + CARD_WIDTH - 16;
+        let tile = form.add(Rect::new(right - 36, 98, 36, 24), "", Kind::Switch { on: false });
+        form.set_tip(tile, "Side by side, the newest splitting the room of the one before");
+        let layout = form.add_select(Rect::new(right - 216, 88 + ROW + 6, 216, 32), &Layout::ALL.map(Layout::name));
+        let zone = form.add_select(Rect::new(right - 216, 88 + 2 * ROW + 6, 216, 32), &[]);
+        let volume = form.add(Rect::new(right - 136, 88 + 3 * ROW + 10, 136, 24), "", Kind::Slider { value: 0, max: 100 });
+        // Left of the slider: its number; without a sound card: that, alone.
+        let volume_text = form.add(Rect::new(CARD_X + 136, 88 + 3 * ROW + 10, CARD_WIDTH - 152 - 148, 24), "", Kind::Label);
+        form.set_align(volume_text, Align::Right);
+        form.set_ink(volume_text, Ink::Muted);
+        let no_sound = value(&mut form, &mut pages[DESKTOP], 88 + 3 * ROW);
+        form.set_text(no_sound, "No sound card");
+        pages[DESKTOP].extend([tile, layout, zone, volume, volume_text]);
+
         // Appearance: light or dark, and the accent color; under them a
         // card of widgets to see it on.
-        card(&mut form, &mut pages[2], 88, 2 * ROW + 2);
-        name(&mut form, &mut pages[2], 88, "Dark theme");
+        card(&mut form, &mut pages[APPEARANCE], 88, 2 * ROW + 2);
+        name(&mut form, &mut pages[APPEARANCE], 88, "Dark theme");
         let dark = form.add(Rect::new(CARD_X + CARD_WIDTH - 52, 98, 36, 24), "", Kind::Switch { on: false });
-        rule(&mut form, &mut pages[2], 88 + ROW);
-        name(&mut form, &mut pages[2], 88 + ROW, "Accent color");
+        rule(&mut form, &mut pages[APPEARANCE], 88 + ROW);
+        name(&mut form, &mut pages[APPEARANCE], 88 + ROW, "Accent color");
         let accent = form.add_swatches(Rect::new(CARD_X + CARD_WIDTH - 198, 88 + ROW + 6, 182, 32), &ACCENTS.map(|(light, _)| light));
         let preview = form.add(Rect::new(CARD_X + 16, 194, 200, 20), "Preview", Kind::Label);
         form.set_ink(preview, Ink::Muted);
-        card(&mut form, &mut pages[2], 220, 66);
+        card(&mut form, &mut pages[APPEARANCE], 220, 66);
         let sample = form.add(Rect::new(CARD_X + 16, 236, 104, 32), "Button", Kind::Button { primary: true });
         let slider = form.add(Rect::new(CARD_X + 140, 240, 136, 24), "", Kind::Slider { value: 60, max: 100 });
         let check = form.add(Rect::new(CARD_X + 300, 240, 84, 24), "Check", Kind::Checkbox { on: true });
-        pages[2].extend([dark, accent, preview, sample, slider, check]);
+        pages[APPEARANCE].extend([dark, accent, preview, sample, slider, check]);
 
         // About: one card.
-        card(&mut form, &mut pages[3], 88, 202);
+        card(&mut form, &mut pages[ABOUT], 88, 202);
         let bee = form.add(Rect::new(CARD_X + 16, 104, 48, 48), "Bee Coders", Kind::Avatar);
         let os = form.add(Rect::new(CARD_X + 80, 104, 300, 24), "BeeCodersOs", Kind::Label);
         let build = form.add(Rect::new(CARD_X + 80, 128, 300, 24), &facts.version, Kind::Label);
@@ -177,12 +258,12 @@ impl Settings {
         let words = form.add(Rect::new(CARD_X + 16, 168, CARD_WIDTH - 32, 72), "An operating system written from scratch in Rust and assembly: its own kernel, file system, network, windows and widgets. Every pixel of this window is drawn by the kernel.", Kind::Paragraph);
         let site = form.add(Rect::new(CARD_X + 16, 250, 136, 24), "os.beecoders.com", Kind::Link);
         form.set_tip(site, "Where the project lives");
-        pages[3].extend([bee, os, build, words, site]);
+        pages[ABOUT].extend([bee, os, build, words, site]);
 
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -193,11 +274,22 @@ impl Settings {
         let place = place.min(PLACES.len() - 1);
         for (i, widgets) in self.pages.iter().enumerate() {
             for id in widgets {
-                self.form.set_visible(*id, i == place && (*id != self.swap_meter || self.swap_on) && (*id != self.swap_hint || !self.swap_on));
+                self.form.set_visible(*id, i == place && !self.absent(*id));
             }
         }
         self.form.set_text(self.title, PLACES[place]);
         self.form.set_text(self.about, ABOUT_PLACE[place]);
+    }
+
+    /// Is this widget left out of its page, as things are? (A meter with
+    /// nothing to measure looks broken, a slider with nothing to set too.)
+    fn absent(&self, id: usize) -> bool {
+        (id == self.swap_meter && !self.swap_on) || (id == self.swap_hint && self.swap_on) || ((id == self.volume || id == self.volume_text) && !self.sound) || (id == self.no_sound && self.sound)
+    }
+
+    /// What the last event asked to change on the machine, once.
+    pub fn take_action(&mut self) -> Option<Action> {
+        self.action.take()
     }
 
     /// Put the machine's numbers in the pages.
@@ -219,11 +311,28 @@ impl Settings {
                 self.form.set_text(self.swap_text, "Off");
             }
         }
-        // Nothing to measure: no meter (an empty one looks broken).
         self.swap_on = facts.swap.is_some();
-        let open = self.form.value(self.sidebar) == 1;
-        self.form.set_visible(self.swap_meter, self.swap_on && open);
-        self.form.set_visible(self.swap_hint, !self.swap_on && open);
+        // Desktop: as the machine is now (a command may have changed it).
+        self.form.set_value(self.tile, facts.tiling as u32);
+        self.form.set_value(self.layout, Layout::ALL.iter().position(|l| *l == facts.layout).unwrap_or(0) as u32);
+        // The zones to choose from: the two with a name, and the offset in
+        // use if it is another (`timezone +05:30`).
+        let mut zones = alloc::vec![Zone::Utc, Zone::Cet];
+        if !zones.contains(&facts.zone) {
+            zones.push(facts.zone);
+        }
+        if zones != self.zones {
+            self.form.set_items(self.zone, zones.iter().map(|zone| zone_words(*zone)).collect());
+            self.zones = zones;
+        }
+        self.form.set_value(self.zone, self.zones.iter().position(|zone| *zone == facts.zone).unwrap_or(0) as u32);
+        self.sound = facts.volume.is_some();
+        // Nothing to set: the row's name is pale too.
+        self.form.set_ink(self.volume_name, if self.sound { Ink::Text } else { Ink::Muted });
+        let volume = facts.volume.unwrap_or(0).min(100);
+        self.form.set_value(self.volume, volume);
+        self.form.set_text(self.volume_text, &format!("{volume} %"));
+        self.show_place(self.form.value(self.sidebar) as usize);
     }
 
     /// The light or the dark theme, with the accent color chosen.
@@ -245,6 +354,13 @@ impl Settings {
                 self.form.notice("Read again");
                 return true;
             }
+            Event::Toggled(id, on) if id == self.tile => self.action = Some(Action::Tile(on)),
+            Event::Chosen(id, n) if id == self.layout => self.action = Layout::ALL.get(n).copied().map(Action::Layout),
+            Event::Chosen(id, n) if id == self.zone => self.action = self.zones.get(n).copied().map(Action::Zone),
+            Event::Changed(id, value) if id == self.volume => {
+                self.form.set_text(self.volume_text, &format!("{value} %"));
+                self.action = Some(Action::Volume(value));
+            }
             Event::Toggled(id, _) if id == self.dark => self.show_theme(),
             Event::Chosen(id, _) if id == self.accent => self.show_theme(),
             Event::Clicked(id) if id == self.site => self.form.notice("The web viewer opens it: browse os.beecoders.com"),
@@ -254,10 +370,44 @@ impl Settings {
     }
 }
 
+/// Carry out what the user chose, and save it where the command for it
+/// does. Gives what to tell the user, if anything.
+pub fn apply(action: Action) -> Option<String> {
+    let (file, text) = match action {
+        Action::Tile(on) => {
+            console::set_tiling(on);
+            (TILE_FILE, String::from(if on { "on" } else { "off" }))
+        }
+        Action::Layout(layout) => {
+            keyboard::set_layout(layout);
+            (LAYOUT_FILE, format!("{}\n", layout.id()))
+        }
+        Action::Zone(zone) => {
+            time::set_zone(zone);
+            crate::clock::refresh();
+            (TIMEZONE_FILE, format!("{}\n", time::zone_name(zone)))
+        }
+        // The volume is the sound card's, until the machine restarts.
+        Action::Volume(percent) => return crate::hda::set_volume(percent).err().map(|why| format!("Sound: {why}")),
+    };
+    let Some(mut storage) = storage::handle() else { return Some(String::from("No disk to save it on")) };
+    let mut fs = storage.fs();
+    let saved = fs.mkdir_all("/system").and_then(|_| fs.write_file(file, text.as_bytes()));
+    drop(fs);
+    Some(String::from(match (saved, storage.persistent) {
+        (Ok(()), true) => "Saved",
+        (Ok(()), false) => "Set until the machine restarts (RAM disk)",
+        (Err(_), _) => "Set, but it could not be saved",
+    }))
+}
+
 /// The thread of the control panel's window: until Esc or its close box.
 pub fn run(window: usize) {
     console::pane_pointer(window);
-    let mut settings = Settings::new(&Facts::now());
+    let mut settings = Settings::new(&Facts::now(false));
+    // The sound card is asked when "Desktop" opens; one that did not
+    // answer is not asked again (a start that fails takes a while).
+    let mut silent = false;
     loop {
         let tip_due = settings.form.tick(time::uptime_ms());
         if settings.form.take_dirty() && !console::pane_draw(window, |canvas| settings.form.draw(canvas)) {
@@ -283,8 +433,22 @@ pub fn run(window: usize) {
             }
             key => settings.form.key(key),
         };
-        if event.is_some_and(|event| settings.event(event)) {
-            settings.show_facts(&Facts::now());
+        let again = event.is_some_and(|event| settings.event(event));
+        let mut again = again;
+        if let Some(action) = settings.take_action() {
+            let said = apply(action);
+            // The sound card said no (a sound is playing): the slider
+            // goes back to what the volume is.
+            again |= matches!(action, Action::Volume(_)) && said.is_some();
+            if let Some(words) = said {
+                settings.form.notice(&words);
+            }
+        }
+        if again {
+            let sound = !silent && settings.form.value(settings.sidebar) as usize == DESKTOP;
+            let facts = Facts::now(sound);
+            silent |= sound && facts.volume.is_none();
+            settings.show_facts(&facts);
         }
     }
 }

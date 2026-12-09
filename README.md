@@ -2150,9 +2150,17 @@ desktop.
   Esc leaves, and **q** too while no text field has the keys.
   `settings` opens the control panel (`kernel/src/settings.rs`): a real
   program made of the widgets, with a sidebar for its places (System,
-  Memory, Appearance, About), the machine's numbers, a meter for the
-  kernel's memory and one for the swap disk, and the theme and accent
-  color of its own window. New widgets are tried there, and a critic (an
+  Memory, Desktop, Appearance, About), the machine's numbers, a meter for
+  the kernel's memory and one for the swap disk, and the theme and accent
+  color of its own window. Its place "Desktop" changes the machine: a
+  switch for tiled windows, a select for the keyboard layout and one for
+  the time zone (each works at once and is saved in the file its command
+  writes: `desktop tile`, `layout`, `timezone`), and a slider for the
+  sound card's volume (as `sound volume`: until the restart). The form
+  gives what the user chose as an `Action`, the window's thread carries
+  it out (`settings::apply`), so the self-test checks the form without
+  touching the machine; `desktop-settings-desktop.scn` uses it with the
+  keys and restarts. New widgets are tried there, and a critic (an
   AI agent that gets its screenshots) says each round what looks dated;
   `desktop-settings.scn`.
   `desktop-widgets.scn` hovers, drags the slider, flips the theme, opens

@@ -22,9 +22,9 @@ $ sleep 1
 @button left up
 $ sleep 1
 @screenshot 1920x1080 pixels 138,82=eceff5 138,120=bfcfe1 274,200=3a6ea5 630,200=d3dae4 338,162=ffffff 66,125=3a6ea5 66,85=5f6b7c
-# Down with the keys: "Appearance", where Tab reaches the switch "Dark
-# theme" and Space makes the window dark.
-@keys down tab spc
+# Down twice with the keys (past "Desktop"): "Appearance", where Tab
+# reaches the switch "Dark theme" and Space makes the window dark.
+@keys down down tab spc
 $ sleep 1
 @screenshot 1920x1080 pixels 338,400=1b2130 338,162=2a3347
 @keys esc

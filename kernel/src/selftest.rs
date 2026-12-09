@@ -7186,12 +7186,14 @@ fn ui_sidebar() -> TestResult {
 }
 
 fn ui_settings() -> TestResult {
-    use crate::settings::{share_text, short_processor, Facts, Settings, ACCENTS, PLACES};
+    use crate::layouts::Layout;
+    use crate::settings::{share_text, short_processor, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, PLACES};
+    use crate::time::Zone;
     check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7214,8 +7216,29 @@ fn ui_settings() -> TestResult {
     check_eq!((shown(&s, s.swap_meter), shown(&s, s.swap_hint), s.form.value(s.swap_meter), text(&s, s.swap_text).as_str()), (true, false, 12, "1024 MiB of 8192 MiB on sata0"));
     // The meter stays with its page.
     check_eq!((open(&mut s, 0), shown(&s, s.swap_meter), shown(&s, s.swap_hint)), (Some(true), false, false));
+    // Desktop: the machine as it is. No sound card: words, no slider.
+    check_eq!((open(&mut s, DESKTOP), text(&s, s.title).as_str(), s.take_action()), (Some(true), "Desktop", None));
+    let items = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.items.join("|")).unwrap_or_default();
+    check_eq!((s.form.value(s.tile), s.form.value(s.layout), s.form.value(s.zone), items(&s, s.zone).as_str()), (0, 1, 1, "UTC|Central Europe (CET)"));
+    check!(shown(&s, s.tile) && shown(&s, s.no_sound) && !shown(&s, s.volume) && !shown(&s, s.volume_text) && !shown(&s, s.dark));
+    // What is chosen comes out as an action, once; nothing is read again.
+    let (tile, layout, zone, volume) = (s.tile, s.layout, s.zone, s.volume);
+    check_eq!((s.event(Event::Toggled(tile, true)), s.take_action(), s.take_action()), (false, Some(Action::Tile(true)), None));
+    check_eq!((s.event(Event::Chosen(layout, 0)), s.take_action()), (false, Some(Action::Layout(Layout::Us))));
+    check_eq!((s.event(Event::Chosen(zone, 0)), s.take_action()), (false, Some(Action::Zone(Zone::Utc))));
+    // A choice that is not there, and an event of another page: nothing.
+    check_eq!((s.event(Event::Chosen(zone, 7)), s.take_action(), s.event(Event::Chosen(layout, 9)), s.take_action()), (false, None, false, None));
+    // With a sound card: the slider and its number; an offset set by the
+    // command `timezone` is a third choice, the chosen one.
+    s.show_facts(&Facts { volume: Some(70), zone: Zone::Fixed(330), tiling: true, layout: Layout::Us, ..facts.clone() });
+    check_eq!((shown(&s, s.volume), shown(&s, s.no_sound), s.form.value(s.volume), text(&s, s.volume_text).as_str()), (true, false, 70, "70 %"));
+    check_eq!((s.form.value(s.tile), s.form.value(s.layout), s.form.value(s.zone), items(&s, s.zone).as_str()), (1, 0, 2, "UTC|Central Europe (CET)|UTC+05:30"));
+    check_eq!((s.event(Event::Chosen(zone, 2)), s.take_action()), (false, Some(Action::Zone(Zone::Fixed(330)))));
+    check_eq!((s.event(Event::Changed(volume, 35)), s.take_action(), text(&s, s.volume_text).as_str()), (false, Some(Action::Volume(35)), "35 %"));
+    // The slider stays with its page.
+    check_eq!((open(&mut s, 0), shown(&s, s.volume), shown(&s, s.tile)), (Some(true), false, false));
     // Appearance: dark, and another accent color, for this window.
-    check_eq!((open(&mut s, 2), text(&s, s.title).as_str(), shown(&s, s.dark)), (Some(true), "Appearance", true));
+    check_eq!((open(&mut s, APPEARANCE), text(&s, s.title).as_str(), shown(&s, s.dark)), (Some(true), "Appearance", true));
     let dark = s.dark;
     s.form.set_value(dark, 1);
     check!(!s.event(Event::Toggled(dark, true)));
@@ -7229,7 +7252,7 @@ fn ui_settings() -> TestResult {
     check_eq!(s.form.theme(), Theme { accent: ACCENTS[2].0, ..LIGHT });
     // About, by the keys: the sidebar has them after the click.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
-    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[3]), ("About", true, "About"));
+    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[4]), ("About", true, "About"));
     // Refresh asks for the numbers again.
     check!(s.event(Event::Clicked(s.refresh)));
     Ok(())

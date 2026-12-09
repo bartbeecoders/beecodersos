@@ -17,20 +17,17 @@ use beefs::{normalize, FileKind, FsError};
 
 mod llm_cmd;
 
-const LAYOUT_FILE: &str = "/system/keyboard";
+use crate::settings::{LAYOUT_FILE, TILE_FILE, TIMEZONE_FILE};
+
 /// Lines "mode WIDTHxHEIGHT" and "font 1|2|auto" (`display mode`, `display font`).
 const DISPLAY_FILE: &str = "/system/display";
 /// "on" or "off": the desktop (`desktop on` / `desktop off`). No file: on.
 const DESKTOP_FILE: &str = "/system/desktop";
-/// "on": windows are tiled (`desktop tile on`).
-const TILE_FILE: &str = "/system/desktop-tile";
 /// Shown at boot when it exists (at most `BANNER_LINES` lines).
 const BANNER_FILE: &str = "/system/banner";
 const BANNER_LINES: usize = 20;
 /// The path of the desktop's wallpaper picture.
 const WALLPAPER_FILE: &str = "/system/wallpaper";
-/// The time zone for local time ("UTC", "CET", "+05:30").
-const TIMEZONE_FILE: &str = "/system/timezone";
 /// "auto off": the other processors are not started at boot.
 const CPU_FILE: &str = "/system/cpu";
 /// "on": the swap partition is used from boot on (`swap on`).
@@ -3836,7 +3833,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("camera record FILE.avi SECS", "film with the USB camera into a Motion JPEG video (play it with 'play')"),
     ("threads", "what runs side by side inside the kernel"),
     ("monitor", "system monitor in a window: work per processor, memory, network, threads"),
-    ("settings", "the control panel in a window: this machine, its memory, light or dark and the accent color; made of the widgets"),
+    ("settings", "the control panel in a window: this machine, its memory, the desktop (tiled windows, keyboard, time zone, volume), light or dark; made of the widgets"),
     ("widgets", "the widget gallery in a window: buttons, check boxes, switches, sliders, text fields, lists, tabs, menus, dialogs, symbols (ui.rs), for the mouse"),
     ("view FILE|FOLDER", "show a picture (JPEG, PNG, GIF, BMP or PPM) in a window; animated GIFs play; the arrow keys go through the folder's pictures"),
     ("sound [volume N]", "the sound card, its outputs and volume (0-100)"),

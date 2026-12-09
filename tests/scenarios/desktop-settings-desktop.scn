@@ -1,0 +1,73 @@
+# The control panel's place "Desktop": what the commands `desktop tile`,
+# `layout` and `timezone` set, with a switch and two selects; each choice
+# works at once and is saved where its command saves it. (The test machine
+# has no sound card: the row "Volume" says so, without a slider.)
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "Desktop", the third row of the sidebar (112 + 38 down). Its
+# card has the switch "Tile windows" at 602..638, 160..184: off, a gray
+# track with the white knob at the left.
+@mouse -826 -373
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 138,158=bfcfe1 628,172=b4bfcd 610,172=ffffff 338,162=ffffff
+# Tab goes from the sidebar to the switch; Space: the windows are tiled,
+# this one takes the right half of the screen (its switch is at 1532..1568,
+# 166..190 now, the track in the accent color, the knob at the right).
+@keys tab spc
+$ sleep 1
+$ desktop
+~ the terminal window has 117x62 characters
+~ windows are tiled
+@screenshot 1920x1080 pixels 1542,178=3a6ea5 1560,178=ffffff
+# Tab: the select "Keyboard"; Down chooses the next layout.
+@keys tab down
+$ sleep 1
+$ layout
+~ ^   us
+~ ^ \* be
+# Tab: the select "Time zone"; Down: Central Europe.
+@keys tab down
+$ sleep 1
+$ timezone
+time zone: CET ('timezone UTC|CET|+HH:MM' to change)
+$ cat /system/desktop-tile
+on
+$ cat /system/keyboard
+be
+$ cat /system/timezone
+CET
+@keys esc
+# Saved: all three are so again after a restart.
+@reboot
+$ desktop
+~ windows are tiled
+$ layout
+~ ^ \* be
+$ timezone
+time zone: CET ('timezone UTC|CET|+HH:MM' to change)
+# An offset set by the command is a third choice of the select, the chosen
+# one: Up twice from it is UTC again. Space on the switch: windows float.
+$ timezone +05:30
+time zone: UTC+05:30 (saved)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# The window is tiled at the right now: "Desktop" is at 1064,173.
+@mouse 104 -367
+@button left down
+@button left up
+@keys tab spc tab tab up up
+$ sleep 1
+$ timezone
+time zone: UTC ('timezone UTC|CET|+HH:MM' to change)
+$ cat /system/desktop-tile
+off
+$ cat /system/timezone
+UTC
