@@ -310,7 +310,7 @@ pub fn super_key(key: SuperKey, shift: bool) {
             let on = !console::tiling_on();
             console::set_tiling(on);
             if let Some(mut storage) = storage::handle() {
-                let _ = storage.fs().write_file("/system/desktop-tile", if on { b"on" } else { b"off" });
+                let _ = storage.fs().write_file(crate::settings::TILE_FILE, if on { b"on" } else { b"off" });
             }
         }
         _ => {}
