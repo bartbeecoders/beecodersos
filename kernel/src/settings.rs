@@ -18,7 +18,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The symbols of the places in the sidebar.
-pub const SYMBOLS: [Symbol; 8] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::Star, Symbol::Info];
+pub const SYMBOLS: [Symbol; 8] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::User, Symbol::Info];
 
 /// The places in the sidebar, in order.
 pub const PLACES: [&str; 8] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "Users", "About"];
@@ -573,7 +573,7 @@ impl Settings {
         card(&mut form, &mut pages[USERS], 88, 116);
         let accounts_list = form.add_list(Rect::new(CARD_X + 8, 96, CARD_WIDTH - 16, 100), &[]);
         form.set_anchor(accounts_list, wide);
-        let no_accounts = form.add(Rect::new(CARD_X + 16, 104, CARD_WIDTH - 32, 60), "No accounts yet: anyone at this machine may change everything. The first account made is an admin, and the console asks for it at boot.", Kind::Paragraph);
+        let no_accounts = form.add(Rect::new(CARD_X + 16, 104, CARD_WIDTH - 32, 84), "No accounts yet: anyone here may change everything. The first account is an admin, and the console asks for it at boot.", Kind::Paragraph);
         form.set_ink(no_accounts, Ink::Muted);
         form.set_anchor(no_accounts, wide);
         let remove = form.add(Rect::new(CARD_X + CARD_WIDTH - 104, 16, 104, 32), "Remove", Kind::Button { primary: false });
