@@ -1,0 +1,25 @@
+# The control panel's System page has Restart and Shut down, as `reboot`
+# and `shutdown`; each asks first. Esc takes the question back; "Restart"
+# restarts the machine, noted in the event log as `reboot` notes it.
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# Tab from the sidebar: Refresh, then Restart. Space asks; Esc, and the
+# machine runs on.
+@keys tab tab tab spc
+$ sleep 1
+@keys esc
+$ sleep 1
+$ echo still here
+still here
+$ log 5
+!~ shutdown|reboot
+# Space again and Enter ("Restart"): it restarts.
+@keys spc ret
+@restart
+$ log 3
+~ "ev":"reboot"

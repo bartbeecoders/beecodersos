@@ -18,17 +18,23 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The symbols of the places in the sidebar.
-pub const SYMBOLS: [Symbol; 8] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::User, Symbol::Info];
+pub const SYMBOLS: [Symbol; 10] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::User, Symbol::Spark, Symbol::Disk, Symbol::Info];
 
 /// The places in the sidebar, in order.
-pub const PLACES: [&str; 8] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "Users", "About"];
+pub const PLACES: [&str; 10] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "Users", "AI", "Storage", "About"];
 /// Where each place is in the sidebar.
 pub const DESKTOP: usize = 2;
 pub const NETWORK: usize = 3;
 pub const APPEARANCE: usize = 4;
 pub const UPDATES: usize = 5;
 pub const USERS: usize = 6;
-pub const ABOUT: usize = 7;
+pub const AI: usize = 7;
+pub const STORAGE: usize = 8;
+pub const ABOUT: usize = 9;
+/// The most file systems the place "Storage" shows (the rest: `df`), and
+/// how far apart their cards are (each 8 less high).
+pub const MOST_DISKS: usize = 4;
+const DISK_PITCH: usize = 72;
 
 /// The files the choices of "Desktop" are saved in: the ones the commands
 /// `desktop tile`, `layout` and `timezone` write, read again at boot.
@@ -45,6 +51,10 @@ pub const MOST_PAPERS: usize = 6;
 pub const THEME_FILE: &str = "/system/theme";
 /// "auto" or "off": what `update auto on|off` saves, read again at boot.
 pub const UPDATE_FILE: &str = "/system/update";
+/// "off" when the AI features are switched off (`ai off`, the kill switch).
+pub const AI_FILE: &str = "/system/ai";
+/// "on": the AI host may run commands here and see the screen (`ai control on`).
+pub const CONTROL_FILE: &str = "/system/hive-control";
 
 /// The look in use: dark or not, and the accent color.
 static LOOK: crate::ring::Global<(bool, usize)> = crate::ring::Global::new((false, 0));
@@ -117,6 +127,16 @@ pub enum Action {
     AddUser,
     /// Remove the account with this place in the list (`userdel`).
     RemoveUser(usize),
+    /// A new password (`passwd`) for the account the form names; the
+    /// current one too for your own. `Settings::new_password` gives them.
+    SetPassword,
+    /// The AI features (`ai on|off`, the kill switch), on or off.
+    Ai(bool),
+    /// Remote control by the AI host (`ai control on|off`).
+    RemoteControl(bool),
+    /// Start the machine again (`reboot`), or switch it off (`shutdown`).
+    Restart,
+    ShutDown,
     /// The wallpaper: the choice with this number in the select (0: none).
     /// `set_wallpaper` carries it out, with the picture's path.
     Wallpaper(usize),
@@ -169,6 +189,16 @@ pub struct Facts {
     pub accounts: Vec<(String, bool)>,
     /// Who is logged in at the console.
     pub me: Option<String>,
+    /// The AI features on (the kill switch), and remote control by the host.
+    pub ai: (bool, bool),
+    /// The network link to the AI host, if one is set up: this machine's
+    /// name there, connected or not, and for how long (milliseconds).
+    /// connected or not, why not, whether beehive answered yet, how long.
+    pub link: Option<(String, bool, Option<String>, bool, u64)>,
+    /// A bridge on COM2 (QEMU), without a network link.
+    pub com2: bool,
+    /// The file systems, as `df` has them: name, where, bytes used and all.
+    pub disks: Vec<(String, String, u64, u64)>,
 }
 
 impl Facts {
@@ -177,8 +207,8 @@ impl Facts {
     /// `pictures`: look for pictures in the home folder too (a wallpaper to
     /// choose): only for the place that shows them.
     /// `slots`: read the slots' state from the boot disk too (only for the
-    /// place that shows it).
-    pub fn now(sound: bool, pictures: bool, slots: bool) -> Facts {
+    /// place that shows it); `disks`: the file systems' numbers too.
+    pub fn now(sound: bool, pictures: bool, slots: bool, disks: bool) -> Facts {
         Facts {
             version: format!("{} b{}", crate::OS_VERSION, crate::OS_BUILD),
             processor: crate::cpu::name(),
@@ -203,6 +233,10 @@ impl Facts {
             hive: (crate::aibridge::enabled(), crate::aibridge::enabled() && crate::aibridge::peer().is_some()),
             accounts: storage::handle().map(|mut storage| crate::users::load(&mut storage).into_iter().map(|user| { let admin = user.is_admin(); (user.name, admin) }).collect()).unwrap_or_default(),
             me: crate::users::console_user().map(|user| user.name),
+            ai: (crate::aibridge::enabled(), crate::aibridge::control()),
+            link: crate::aibridge::link_status().map(|(name, connected, problem, ms)| (name, connected, problem, crate::aibridge::peer().is_some(), ms)),
+            com2: crate::aibridge::present(),
+            disks: if disks { file_systems() } else { Vec::new() },
             slots: if slots { crate::bootslots::booted_slot().zip(crate::bootslots::state()).map(|(booted, state)| (booted, crate::bootslots::on_trial(), state)) } else { None },
         }
     }
@@ -223,6 +257,47 @@ pub fn short_processor(name: &str) -> String {
     let name = name.split(" @ ").next().unwrap_or("").replace("(R)", "").replace("(TM)", "").replace("(tm)", "");
     let words: Vec<&str> = name.split_whitespace().filter(|word| !matches!(*word, "CPU" | "Processor")).collect();
     words.join(" ")
+}
+
+/// How full a disk is: "13 of 867 GiB", in MiB below 10 GiB; both
+/// rounded the same way, so a full disk is never more than full.
+pub fn space_text(used: u64, all: u64) -> String {
+    let (unit, name) = if all < 10 << 30 { (1u64 << 20, "MiB") } else { (1 << 30, "GiB") };
+    let all = all.div_ceil(unit);
+    format!("{} of {all} {name}", used.div_ceil(unit).min(all))
+}
+
+/// How much of a disk is in use, 0 to 100, rounded up: a little in use
+/// shows on the meter too, as in the words.
+pub fn disk_percent(used: u64, all: u64) -> u32 {
+    (used.saturating_mul(100).div_ceil(all.max(1))).min(100) as u32
+}
+
+/// The file systems, as `df` lists them: the system's own (or the RAM
+/// disk), the data partition, and every disk mounted under /disks.
+fn file_systems() -> Vec<(String, String, u64, u64)> {
+    let Some(mut storage) = storage::handle() else { return Vec::new() };
+    let fs = storage.fs();
+    let (root, data, extra) = (fs.stats(), fs.data_stats(), fs.extra_stats());
+    drop(fs);
+    let bytes = |s: &beefs::FsStats| {
+        let block = s.block_size as u64;
+        // A disk from elsewhere may say it has more free than all.
+        (s.total_blocks.saturating_sub(s.free_blocks) as u64 * block, s.total_blocks as u64 * block)
+    };
+    let mut disks = Vec::new();
+    let (used, all) = bytes(&root);
+    disks.push((String::from(if storage.persistent { "System" } else { "RAM disk" }), String::from("/"), used, all));
+    if let Some(data) = data {
+        let (used, all) = bytes(&data);
+        disks.push((String::from("Data"), String::from("/data"), used, all));
+    }
+    for (name, stats) in extra {
+        let (used, all) = bytes(&stats);
+        // Its place says its name: "/disks/usb5".
+        disks.push((String::new(), storage::disk_dir(&name), used, all));
+    }
+    disks
 }
 
 /// "23 MiB of 1024 MiB".
@@ -280,6 +355,15 @@ pub struct Settings {
     pending: Option<Action>,
     /// What the last event asked for, until `take_action`.
     action: Option<Action>,
+    pub restart: usize,
+    pub shut_down: usize,
+    pub ai_switch: usize,
+    pub control: usize,
+    pub link_values: [usize; 2],
+    /// Each disk's card, name, words and meter, `MOST_DISKS` of them.
+    pub disk_widgets: [[usize; 4]; MOST_DISKS],
+    pub more_disks: usize,
+    disk_count: usize,
     pub accounts_list: usize,
     pub no_accounts: usize,
     pub remove: usize,
@@ -288,10 +372,17 @@ pub struct Settings {
     pub new_again: usize,
     pub new_admin: usize,
     pub add: usize,
+    /// "Password": the card below asks for a new password of the chosen
+    /// account instead of a new account, until Cancel.
+    pub password: usize,
+    new_words: usize,
+    /// The account whose password is being changed, if any.
+    changing: Option<String>,
+    me: Option<String>,
     /// The names in the list, in its order.
     names: Vec<String>,
     /// The widgets of each place's page.
-    pages: [Vec<usize>; 8],
+    pages: [Vec<usize>; 10],
 }
 
 /// What the select says for a time zone.
@@ -303,7 +394,7 @@ fn zone_words(zone: Zone) -> String {
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 8] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "New kernels, and the two slots they start from", "Who may log in, and who may change the system", "The system on this machine"];
+const ABOUT_PLACE: [&str; 10] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "New kernels, and the two slots they start from", "Who may log in, and who may change the system", "What the AI host may do here", "The disks, and how full they are", "The system on this machine"];
 
 /// What the rows of the card "Kernel slots" say: the slot running, the
 /// last new kernel and how its trial went, the slot of the next start.
@@ -349,6 +440,12 @@ pub fn check_account(name: &str, password: &str, again: &str, names: &[&str]) ->
     if names.len() >= crate::users::MAX_USERS {
         return Err("Too many accounts");
     }
+    check_password(password, again)
+}
+
+/// A new password as `passwd` takes one: long enough, not too long, the
+/// same twice.
+pub fn check_password(password: &str, again: &str) -> Result<(), &'static str> {
     if password.chars().count() < crate::users::MIN_PASSWORD {
         return Err("A password needs at least 6 characters");
     }
@@ -360,6 +457,49 @@ pub fn check_account(name: &str, password: &str, again: &str, names: &[&str]) ->
         return Err("The two passwords differ");
     }
     Ok(())
+}
+
+/// A new password, as `passwd` sets it: your own with the current one
+/// (a wrong one waits 2 s, as the login does), another's as an admin.
+pub fn change_password(name: &str, current: Option<&str>, password: &str) -> Result<Option<String>, String> {
+    let Some(mut storage) = storage::handle() else { return Err(String::from("No disk with accounts")) };
+    let mut accounts = crate::users::load(&mut storage);
+    let at = accounts.iter().position(|user| user.name == name).ok_or("No such account")?;
+    match current {
+        Some(current) if !accounts[at].password_ok(current) => {
+            drop(storage);
+            crate::thread::sleep_ms(2_000);
+            return Err(String::from("That is not the current password"));
+        }
+        Some(_) => {}
+        None if !may_change(Some(&mut storage)) => return Err(String::from(ADMINS_ONLY)),
+        None => {}
+    }
+    check_password(password, password).map_err(String::from)?;
+    accounts[at].set_password(&crate::users::new_salt(), password);
+    crate::users::save(&mut storage, &accounts)?;
+    Ok(Some(format!("Password of {name} changed")))
+}
+
+/// What the rows about the link to the AI host say: the machine's name
+/// there, and how the link is (each at most `MOST_VALUE` characters).
+/// `com2`: without a network link, a bridge on the second serial port.
+pub fn link_rows(ai: bool, link: Option<&(String, bool, Option<String>, bool, u64)>, com2: bool) -> [String; 2] {
+    let Some((name, connected, problem, welcomed, ms)) = link else {
+        return [String::from("-"), String::from(if com2 { "Over COM2" } else { "Not set up (ai connect)" })];
+    };
+    let mut name: String = name.chars().take(MOST_VALUE).collect();
+    if name.is_empty() {
+        name = String::from("-");
+    }
+    let state = match (ai, connected, welcomed, problem) {
+        (false, ..) => String::from("Closed: AI is off"),
+        (true, true, true, _) => format!("Connected, {}", time::format_duration(*ms)),
+        (true, true, false, _) => String::from("Connecting"),
+        (true, false, _, Some(why)) => format!("Not connected: {why}"),
+        (true, false, _, None) => String::from("Not connected"),
+    };
+    [name, state.chars().take(MOST_VALUE).collect()]
 }
 
 /// Where new kernels come from, in a few words (at most `MOST_VALUE`).
@@ -380,8 +520,11 @@ pub const MOST_VALUE: usize = (CARD_WIDTH - 152 - NARROWEST) / 8;
 /// removing accounts: a host must not give itself an admin with a password
 /// it knows, nor lock the owner out.
 pub fn refused_afar(action: Action, session: Option<u32>) -> bool {
-    matches!(action, Action::RemoteDesktop(true) | Action::AutoUpdate(true) | Action::AddUser | Action::RemoveUser(_)) && session.is_some_and(crate::session::from_host)
+    matches!(action, Action::RemoteDesktop(true) | Action::AutoUpdate(true) | Action::AddUser | Action::RemoveUser(_) | Action::SetPassword | Action::Ai(true) | Action::RemoteControl(true)) && session.is_some_and(crate::session::from_host)
 }
+
+/// Why a window the host typed in does not switch the AI or remote control on.
+pub const FROM_HOST_AI: &str = "Keys from afar went to this window: only the machine's own keyboard switches this on";
 
 /// Why a window the host typed in does not change the accounts.
 pub const FROM_HOST_USERS: &str = "Keys from afar went to this window: only the machine's own keyboard changes the accounts";
@@ -398,7 +541,7 @@ impl Settings {
         let title = form.add(Rect::new(CARD_X, 16, 280, 32), PLACES[0], Kind::Heading);
         let about = form.add(Rect::new(CARD_X, 52, CARD_WIDTH, 20), ABOUT_PLACE[0], Kind::Label);
         form.set_ink(about, Ink::Muted);
-        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let mut pages: [Vec<usize>; 10] = Default::default();
         // Cards hold what belongs together: 400 wide, 16 from their edges
         // to what is on them. A row on a card is 44 high: its name at the
         // left, what it is (or the widget that sets it) at the right.
@@ -443,7 +586,23 @@ impl Settings {
         let refresh = form.add(Rect::new(CARD_X + CARD_WIDTH - 104, 16, 104, 32), "Refresh", Kind::Button { primary: false });
         form.set_tip(refresh, "Read the numbers again");
         form.set_anchor(refresh, at_right);
-        pages[0].push(refresh);
+        // Refresh is on "System" and "Storage": `show_place` shows it.
+        // Under the numbers: start again or switch off, as `reboot` and
+        // `shutdown` do; each asks first.
+        let power_words = form.add(Rect::new(CARD_X + 16, 106 + 4 * ROW, 300, 20), "Power", Kind::Label);
+        form.set_ink(power_words, Ink::Muted);
+        card(&mut form, &mut pages[0], 132 + 4 * ROW, ROW + 18);
+        name(&mut form, &mut pages[0], 132 + 4 * ROW + 9, "This machine");
+        let edge = CARD_X + CARD_WIDTH - 16;
+        // Restart first: Tab goes from left to right.
+        let restart = form.add(Rect::new(edge - 232, 132 + 4 * ROW + 15, 104, 32), "Restart", Kind::Button { primary: false });
+        let shut_down = form.add(Rect::new(edge - 120, 132 + 4 * ROW + 15, 120, 32), "Shut down", Kind::Button { primary: false });
+        form.set_danger(shut_down, true);
+        form.set_tip(restart, "Start this machine again");
+        form.set_tip(shut_down, "Switch this machine off");
+        form.set_anchor(restart, at_right);
+        form.set_anchor(shut_down, at_right);
+        pages[0].extend([power_words, restart, shut_down]);
 
         // Memory: a card with a meter for the kernel's memory, one for the swap disk.
         let mut meter = |form: &mut Form, y: usize, text: &str| {
@@ -581,6 +740,10 @@ impl Settings {
         form.set_icon(remove, Some(Symbol::Trash));
         form.set_tip(remove, "Remove the chosen account; its home folder stays");
         form.set_anchor(remove, at_right);
+        let password = form.add(Rect::new(CARD_X + CARD_WIDTH - 216, 16, 104, 32), "Password", Kind::Button { primary: false });
+        form.set_icon(password, Some(Symbol::Key));
+        form.set_tip(password, "A new password for the chosen account");
+        form.set_anchor(password, at_right);
         let new_words = form.add(Rect::new(CARD_X + 16, 220, 300, 20), "New account", Kind::Label);
         form.set_ink(new_words, Ink::Muted);
         // Fields 168 wide in two columns: they fit the narrowest card.
@@ -600,7 +763,57 @@ impl Settings {
         let add = form.add(Rect::new(right - 104, 342, 104, 32), "Add", Kind::Button { primary: true });
         form.set_icon(add, Some(Symbol::Plus));
         form.set_anchor(add, at_right);
-        pages[USERS].extend([accounts_list, no_accounts, remove, new_words, new_name, new_password, new_again, new_admin, add]);
+        pages[USERS].extend([accounts_list, no_accounts, remove, password, new_words, new_name, new_password, new_again, new_admin, add]);
+
+        // AI: the kill switch (`ai on|off`) and remote control (`ai control
+        // on|off`); under them the link to the AI host, as `ai` shows it.
+        card(&mut form, &mut pages[AI], 88, 2 * ROW + 2);
+        name(&mut form, &mut pages[AI], 88, "AI features");
+        let ai_switch = form.add(Rect::new(right - 36, 98, 36, 24), "", Kind::Switch { on: false });
+        form.set_tip(ai_switch, "Off: the link to the AI host is closed, and no new requests are taken");
+        rule(&mut form, &mut pages[AI], 88 + ROW);
+        name(&mut form, &mut pages[AI], 88 + ROW, "Remote control");
+        let control = form.add(Rect::new(right - 36, 98 + ROW, 36, 24), "", Kind::Switch { on: false });
+        form.set_tip(control, "The AI host may run commands here and see the screen");
+        form.set_anchor(ai_switch, at_right);
+        form.set_anchor(control, at_right);
+        let link_words = form.add(Rect::new(CARD_X + 16, 106 + 2 * ROW, 300, 20), "Link to the AI host", Kind::Label);
+        form.set_ink(link_words, Ink::Muted);
+        card(&mut form, &mut pages[AI], 132 + 2 * ROW, 2 * ROW + 2);
+        let mut link_values = [0; 2];
+        for (i, text) in ["Paired as", "The link"].into_iter().enumerate() {
+            let y = 132 + (2 + i) * ROW;
+            name(&mut form, &mut pages[AI], y, text);
+            link_values[i] = value(&mut form, &mut pages[AI], y);
+            if i > 0 {
+                rule(&mut form, &mut pages[AI], y);
+            }
+        }
+        let link_note = form.add(Rect::new(CARD_X + 16, 148 + 4 * ROW, CARD_WIDTH - 32, 40), "The AI host is beehive on another computer; ai connect sets the link up.", Kind::Paragraph);
+        form.set_ink(link_note, Ink::Muted);
+        form.set_anchor(link_note, wide);
+        pages[AI].extend([ai_switch, control, link_words, link_note]);
+
+        // Storage: a card for each file system, its name and where it is
+        // at the left, how full at the right, a meter under them.
+        let mut disk_widgets = [[0; 4]; MOST_DISKS];
+        for (i, widgets) in disk_widgets.iter_mut().enumerate() {
+            let y = 88 + i * DISK_PITCH;
+            let card = form.add(Rect::new(CARD_X, y, CARD_WIDTH, DISK_PITCH - 8), "", Kind::Card);
+            form.set_anchor(card, wide);
+            let name = form.add(Rect::new(CARD_X + 16, y + 10, 208, 24), "", Kind::Label);
+            let amount = form.add(Rect::new(CARD_X + 136, y + 10, CARD_WIDTH - 152, 24), "", Kind::Label);
+            form.set_align(amount, Align::Right);
+            form.set_ink(amount, Ink::Muted);
+            form.set_anchor(amount, at_right);
+            let meter = form.add(Rect::new(CARD_X + 16, y + 42, CARD_WIDTH - 32, 8), "", Kind::Meter { value: 0, max: 100 });
+            form.set_anchor(meter, wide);
+            *widgets = [card, name, amount, meter];
+            pages[STORAGE].extend(*widgets);
+        }
+        let more_disks = form.add(Rect::new(CARD_X + 16, 88 + MOST_DISKS * DISK_PITCH - 4, CARD_WIDTH - 32, 20), "", Kind::Label);
+        form.set_ink(more_disks, Ink::Muted);
+        pages[STORAGE].push(more_disks);
 
         // About: one card.
         card(&mut form, &mut pages[ABOUT], 88, 202);
@@ -616,7 +829,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, accounts_list, no_accounts, remove, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, ai_switch, control, link_values, disk_widgets, more_disks, disk_count: 0, accounts_list, no_accounts, remove, password, new_words, changing: None, me: None, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -631,10 +844,11 @@ impl Settings {
             }
         }
         self.form.set_text(self.title, PLACES[place]);
+        self.form.set_visible(self.refresh, place == 0 || place == STORAGE);
         // Someone who is no admin sees why the page does not answer.
         let about = match place {
             DESKTOP if self.locked => "For the admins to change; the volume is everyone's",
-            NETWORK | APPEARANCE | UPDATES | USERS if self.locked => "For the admins to change",
+            NETWORK | APPEARANCE | UPDATES | USERS | AI if self.locked => "For the admins to change",
             _ => ABOUT_PLACE[place],
         };
         self.form.set_text(self.about, about);
@@ -643,7 +857,7 @@ impl Settings {
     /// Is this widget left out of its page, as things are? (A meter with
     /// nothing to measure looks broken, a slider with nothing to set too.)
     fn absent(&self, id: usize) -> bool {
-        (id == self.accounts_list && self.names.is_empty()) || (id == self.no_accounts && !self.names.is_empty()) || (id == self.remove && self.names.is_empty()) || (id == self.swap_meter && !self.swap_on) || (id == self.swap_hint && self.swap_on) || ((id == self.volume || id == self.volume_text) && !self.sound) || (id == self.no_sound && self.sound)
+        self.disk_widgets.iter().skip(self.disk_count).any(|widgets| widgets.contains(&id)) || (id == self.accounts_list && self.names.is_empty()) || (id == self.no_accounts && !self.names.is_empty()) || ((id == self.remove || id == self.password) && self.names.is_empty()) || (id == self.new_admin && self.changing.is_some()) || (id == self.swap_meter && !self.swap_on) || (id == self.swap_hint && self.swap_on) || ((id == self.volume || id == self.volume_text) && !self.sound) || (id == self.no_sound && self.sound)
     }
 
     /// The picture of a choice of the wallpaper select: `Some(None)` for
@@ -659,6 +873,52 @@ impl Settings {
     pub fn new_account(&self) -> (String, String, bool) {
         let text = |id: usize| self.form.widget(id).map_or(String::new(), |w| w.text.clone());
         (String::from(text(self.new_name).trim()), text(self.new_password), self.form.value(self.new_admin) != 0)
+    }
+
+    /// The account whose password is being changed, the current one
+    /// (only for your own) and the new one.
+    pub fn new_password(&self) -> Option<(String, Option<String>, String)> {
+        let text = |id: usize| self.form.widget(id).map_or(String::new(), |w| w.text.clone());
+        let name = self.changing.clone()?;
+        let current = (self.me.as_deref() == Some(name.as_str())).then(|| text(self.new_name));
+        Some((name, current, text(self.new_password)))
+    }
+
+    /// The card under the accounts: a new account (`None`), or a new
+    /// password for this one. Your own asks for the current password in
+    /// the name's field; another's shows its name there.
+    pub fn set_changing(&mut self, changing: Option<String>) {
+        self.clear_account(true);
+        let own = changing.is_some() && changing == self.me;
+        let words = changing.as_ref().map_or(String::from("New account"), |name| format!("New password for {name}"));
+        self.form.set_text(self.new_words, &words);
+        self.form.set_secret(self.new_name, own);
+        self.form.set_hint(self.new_name, if own { "Current password" } else { "Name" });
+        self.form.set_hint(self.new_password, if changing.is_some() { "New password" } else { "Password" });
+        if let Some(name) = changing.as_ref().filter(|_| !own) {
+            self.form.set_text(self.new_name, name);
+        }
+        self.form.set_text(self.password, if changing.is_some() { "Cancel" } else { "Password" });
+        self.form.set_text(self.add, if changing.is_some() { "Change" } else { "Add" });
+        self.form.set_icon(self.add, Some(if changing.is_some() { Symbol::Check } else { Symbol::Plus }));
+        self.changing = changing;
+        self.enable_accounts();
+        // Admin shows only for a new account.
+        self.show_place(self.form.value(self.sidebar) as usize);
+    }
+
+    /// Who may use the account card: admins (or anyone, with no accounts);
+    /// your own password also without being an admin.
+    fn enable_accounts(&mut self) {
+        let own = self.changing.is_some() && self.changing == self.me;
+        for id in [self.new_name, self.new_password, self.new_again, self.add] {
+            self.form.set_enabled(id, !self.locked || own);
+        }
+        // Another's name is not typed over.
+        if self.changing.is_some() && !own {
+            self.form.set_enabled(self.new_name, false);
+        }
+        self.form.set_enabled(self.password, !self.locked || self.me.is_some());
     }
 
     /// The passwords out of the form; `all`: the name and Admin too.
@@ -751,9 +1011,41 @@ impl Settings {
             self.form.set_value(self.accounts_list, chosen.unwrap_or(0) as u32);
             self.names = names;
         }
-        for id in [self.remove, self.new_name, self.new_password, self.new_again, self.new_admin, self.add] {
+        // Storage: only while its place is open (the numbers are read
+        // then); a card for each disk, the rest named in a line.
+        if self.form.value(self.sidebar) as usize == STORAGE || !facts.disks.is_empty() {
+            self.disk_count = facts.disks.len().min(MOST_DISKS);
+            for (widgets, (name, place, used, all)) in self.disk_widgets.iter().zip(&facts.disks) {
+                let [_, name_id, amount, meter] = *widgets;
+                self.form.set_text(name_id, &if name.is_empty() { place.clone() } else { format!("{name}  {place}") });
+                self.form.set_text(amount, &space_text(*used, *all));
+                self.form.set_value(meter, disk_percent(*used, *all));
+            }
+            let more = facts.disks.len().saturating_sub(MOST_DISKS);
+            self.form.set_text(self.more_disks, &if more > 0 { format!("And {more} more: the command df lists them all") } else { String::new() });
+        }
+        // AI: the switches as the machine has them; remote control only
+        // means something while the AI features are on.
+        self.form.set_value(self.ai_switch, facts.ai.0 as u32);
+        self.form.set_value(self.control, facts.ai.1 as u32);
+        // Off is always possible; on only while the AI features are on.
+        self.form.set_enabled(self.control, (facts.ai.0 || facts.ai.1) && !facts.locked);
+        for (id, text) in self.link_values.into_iter().zip(link_rows(facts.ai.0, facts.link.as_ref(), facts.com2)) {
+            self.form.set_text(id, &text);
+        }
+        for id in [self.ai_switch, self.restart, self.shut_down, self.remove, self.new_admin] {
             self.form.set_enabled(id, !facts.locked);
         }
+        self.locked = facts.locked;
+        // Someone else logged in, or the account gone: the card is for a
+        // new account again (what it asked no longer fits).
+        let gone = self.changing.as_ref().is_some_and(|name| !facts.accounts.iter().any(|(n, _)| n == name));
+        if self.changing.is_some() && (facts.me != self.me || gone) {
+            self.me = facts.me.clone();
+            self.set_changing(None);
+        }
+        self.me = facts.me.clone();
+        self.enable_accounts();
         self.form.set_value(self.auto_update, facts.auto_update as u32);
         self.form.set_enabled(self.auto_update, !facts.locked);
         self.form.set_text(self.source, source_words(facts.hive));
@@ -801,6 +1093,10 @@ impl Settings {
     pub fn event(&mut self, event: Event) -> bool {
         match event {
             Event::Chosen(id, place) if id == self.sidebar => {
+                // Passwords typed do not stay behind in a hidden page.
+                if place != USERS && self.changing.is_some() {
+                    self.set_changing(None);
+                }
                 self.show_place(place);
                 return true;
             }
@@ -826,12 +1122,52 @@ impl Settings {
             Event::Clicked(id) if id == self.add => {
                 let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
                 let text = |id: usize| self.form.widget(id).map_or(String::new(), |w| w.text.clone());
-                match check_account(text(self.new_name).trim(), &text(self.new_password), &text(self.new_again), &names) {
-                    Ok(()) => self.action = Some(Action::AddUser),
+                let own = self.changing.is_some() && self.changing == self.me;
+                let checked = match &self.changing {
+                    None => check_account(text(self.new_name).trim(), &text(self.new_password), &text(self.new_again), &names).map(|()| Action::AddUser),
+                    Some(_) if own && text(self.new_name).is_empty() => Err("Type the current password first"),
+                    Some(_) => check_password(&text(self.new_password), &text(self.new_again)).map(|()| Action::SetPassword),
+                };
+                match checked {
+                    Ok(action) => self.action = Some(action),
                     Err(why) => self.form.notice(why),
                 }
             }
             Event::Submitted(id) if id == self.new_again => return self.event(Event::Clicked(self.add)),
+            // "Password": for the chosen account (an admin's choice, or
+            // your own); "Cancel": back to a new account.
+            Event::Clicked(id) if id == self.password => {
+                if self.changing.is_some() {
+                    self.set_changing(None);
+                } else if let Some(name) = self.names.get(self.form.value(self.accounts_list) as usize).cloned() {
+                    if self.locked && self.me.as_ref() != Some(&name) {
+                        self.form.notice("Only an admin sets another's password: choose your own");
+                    } else {
+                        self.set_changing(Some(name));
+                    }
+                }
+            }
+            // The kill switch: off at once, on after a question; remote
+            // control the same.
+            Event::Toggled(id, false) if id == self.ai_switch => self.action = Some(Action::Ai(false)),
+            Event::Toggled(id, false) if id == self.control => self.action = Some(Action::RemoteControl(false)),
+            Event::Toggled(id, true) if id == self.ai_switch => {
+                self.pending = Some(Action::Ai(true));
+                let control = if self.form.value(self.control) != 0 { "Remote control is on: the host may run\ncommands here again." } else { "Remote control stays off." };
+                self.form.ask("Switch the AI features on?", &format!("Questions go to the AI host again, and\nwhat it offers (kernels, apps) arrives.\n{control}"), &["Cancel", "Switch on"]);
+            }
+            Event::Toggled(id, true) if id == self.control => {
+                self.pending = Some(Action::RemoteControl(true));
+                self.form.ask("Allow remote control?", "The AI host may then run commands on\nthis machine, type in its windows and\nsee its screen, until this is off.", &["Cancel", "Allow"]);
+            }
+            Event::Clicked(id) if id == self.restart => {
+                self.pending = Some(Action::Restart);
+                self.form.ask("Restart this machine?", "What is not saved in open windows is lost.", &["Cancel", "Restart"]);
+            }
+            Event::Clicked(id) if id == self.shut_down => {
+                self.pending = Some(Action::ShutDown);
+                self.form.ask("Shut this machine down?", "What is not saved in open windows is lost;\nthe machine is switched off.", &["Cancel", "Shut down"]);
+            }
             Event::Clicked(id) if id == self.remove => {
                 let at = self.form.value(self.accounts_list) as usize;
                 if let Some(name) = self.names.get(at) {
@@ -862,6 +1198,8 @@ impl Settings {
                 Some(Action::FileServer(_)) => self.form.set_value(self.file_server, 0),
                 Some(Action::RemoteDesktop(_)) => self.form.set_value(self.remote_desktop, 0),
                 Some(Action::AutoUpdate(_)) => self.form.set_value(self.auto_update, 0),
+                Some(Action::Ai(_)) => self.form.set_value(self.ai_switch, 0),
+                Some(Action::RemoteControl(_)) => self.form.set_value(self.control, 0),
                 _ => {}
             },
             Event::Chosen(id, n) if id == self.wallpaper && n <= self.papers.len() => self.action = Some(Action::Wallpaper(n)),
@@ -887,13 +1225,16 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
     }
     // As the remote desktop: not switched on by keys from afar.
     if refused_afar(action, crate::session::current()) {
-        return Err(String::from(FROM_HOST_UPDATES));
+        return Err(String::from(if matches!(action, Action::AutoUpdate(_)) { FROM_HOST_UPDATES } else { FROM_HOST_AI }));
     }
     let file = match action {
         Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) => return Ok(None),
         Action::AutoUpdate(_) => UPDATE_FILE,
+        Action::Ai(_) => AI_FILE,
+        Action::RemoteControl(_) => CONTROL_FILE,
         // With what the form holds: `add_account`, `remove_account`.
-        Action::AddUser | Action::RemoveUser(_) => return Ok(None),
+        Action::AddUser | Action::RemoveUser(_) | Action::SetPassword => return Ok(None),
+        Action::Restart | Action::ShutDown => return power(action),
         Action::Look(..) => THEME_FILE,
         // With the picture's path: `set_wallpaper`.
         Action::Wallpaper(_) => return Ok(None),
@@ -932,7 +1273,19 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
             crate::update::set_auto(on);
             String::from(if on { "auto\n" } else { "off\n" })
         }
-        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) => return Ok(None),
+        // As `ai on|off`: the kill switch also closes (or allows) the link.
+        Action::Ai(on) => {
+            crate::aibridge::set_enabled(on);
+            String::from(if on { "on\n" } else { "off\n" })
+        }
+        Action::RemoteControl(on) => {
+            crate::aibridge::set_control(on);
+            if on {
+                crate::hivectl::start();
+            }
+            String::from(if on { "on\n" } else { "off\n" })
+        }
+        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::SetPassword | Action::Restart | Action::ShutDown => return Ok(None),
     };
     let Some(mut storage) = storage else { return Ok(Some(String::from("No disk to save it on"))) };
     let mut fs = storage.fs();
@@ -1107,6 +1460,23 @@ pub fn remove_account(name: &str) -> Result<Option<String>, String> {
     Ok(Some(format!("Account {name} removed; its home folder stays")))
 }
 
+/// Restart or switch off, as `reboot` and `shutdown` do (and noted in the
+/// event log as they note it): for admins once the machine has accounts.
+/// Gives back only when refused.
+fn power(action: Action) -> Result<Option<String>, String> {
+    if !may_change(storage::handle().as_mut()) {
+        return Err(String::from("Only an admin may restart or switch off from here"));
+    }
+    let what = if action == Action::Restart { "reboot" } else { "shutdown" };
+    if let Some(mut storage) = storage::handle() {
+        crate::eventlog::write(&mut storage.fs(), crate::eventlog::event(what).finish());
+    }
+    match action {
+        Action::Restart => crate::power::reboot(),
+        _ => crate::power::shutdown(),
+    }
+}
+
 /// What is said when someone who is no admin tries.
 pub const ADMINS_ONLY: &str = "Only an admin may change this";
 
@@ -1120,7 +1490,7 @@ fn may_change(storage: Option<&mut storage::Storage>) -> bool {
 /// The thread of the control panel's window: until Esc or its close box.
 pub fn run(window: usize) {
     console::pane_pointer(window);
-    let mut settings = Settings::new(&Facts::now(false, false, false));
+    let mut settings = Settings::new(&Facts::now(false, false, false, false));
     // The sound card is asked when "Desktop" opens; one that did not
     // answer is not asked again (a start that fails takes a while).
     let mut silent = false;
@@ -1160,7 +1530,31 @@ pub fn run(window: usize) {
             // chosen goes back to how the machine is.
             let said = match action {
                 Action::Wallpaper(choice) => settings.paper(choice).map_or(Ok(None), set_wallpaper),
-                Action::AddUser | Action::RemoveUser(_) if refused_afar(action, crate::session::current()) => Err(String::from(FROM_HOST_USERS)),
+                Action::AddUser | Action::RemoveUser(_) | Action::SetPassword if refused_afar(action, crate::session::current()) => {
+                    // A current password typed goes too.
+                    settings.clear_account(false);
+                    if action == Action::SetPassword {
+                        settings.set_changing(None);
+                    }
+                    Err(String::from(FROM_HOST_USERS))
+                }
+                Action::SetPassword => match settings.new_password() {
+                    Some((name, current, password)) => {
+                        let changed = change_password(&name, current.as_deref(), &password);
+                        if changed.is_ok() {
+                            settings.set_changing(None);
+                        } else {
+                            // Not the current one: that field empties too.
+                            settings.clear_account(false);
+                            if current.is_some() {
+                                settings.form.set_text(settings.new_name, "");
+                                settings.form.set_focus(settings.new_name);
+                            }
+                        }
+                        changed
+                    }
+                    None => Ok(None),
+                },
                 Action::AddUser => {
                     let (name, password, admin) = settings.new_account();
                     let made = add_account(&name, &password, admin);
@@ -1174,7 +1568,7 @@ pub fn run(window: usize) {
             };
             // A service: its port shows beside the switch.
             // The look: what the system's is now, is what this window knows.
-            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_));
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::Ai(_) | Action::RemoteControl(_));
             match said {
                 // Words of more than one line (a new PIN): a dialog, to
                 // be read before it goes.
@@ -1189,7 +1583,7 @@ pub fn run(window: usize) {
         if again {
             let sound = !silent && settings.form.value(settings.sidebar) as usize == DESKTOP;
             let place = settings.form.value(settings.sidebar) as usize;
-            let facts = Facts::now(sound, place == APPEARANCE, place == UPDATES);
+            let facts = Facts::now(sound, place == APPEARANCE, place == UPDATES, place == STORAGE);
             silent |= sound && facts.volume.is_none();
             settings.show_facts(&facts);
         }
