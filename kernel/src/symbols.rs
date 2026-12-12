@@ -31,10 +31,11 @@ pub enum Symbol {
     Gear,
     Network,
     Update,
+    User,
 }
 
 /// Every symbol with its name, in the order of the gallery.
-pub const ALL: [(Symbol, &str); 20] = [
+pub const ALL: [(Symbol, &str); 21] = [
     (Symbol::Check, "Check"),
     (Symbol::Cross, "Cross"),
     (Symbol::Plus, "Plus"),
@@ -55,6 +56,7 @@ pub const ALL: [(Symbol, &str); 20] = [
     (Symbol::Gear, "Gear"),
     (Symbol::Network, "Network"),
     (Symbol::Update, "Update"),
+    (Symbol::User, "User"),
 ];
 
 impl Symbol {
@@ -80,6 +82,7 @@ impl Symbol {
             Symbol::Gear => &GEAR,
             Symbol::Network => &NETWORK,
             Symbol::Update => &UPDATE,
+            Symbol::User => &USER,
         }
     }
 
@@ -447,6 +450,26 @@ const NETWORK: Art = [
     b"..#....##....#..",
     b"...##..##..##...",
     b".....######.....",
+];
+
+/// A person: a head, and shoulders under it.
+const USER: Art = [
+    b"................",
+    b"......####......",
+    b".....######.....",
+    b"....########....",
+    b"....########....",
+    b"....########....",
+    b".....######.....",
+    b"......####......",
+    b"................",
+    b"....########....",
+    b"..############..",
+    b".##############.",
+    b".##############.",
+    b".##############.",
+    b".##############.",
+    b"................",
 ];
 
 /// Two arrows that chase each other round: something new replaces the old.
