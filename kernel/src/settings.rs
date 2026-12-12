@@ -18,10 +18,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The symbols of the places in the sidebar.
-pub const SYMBOLS: [Symbol; 9] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::User, Symbol::Spark, Symbol::Info];
+pub const SYMBOLS: [Symbol; 10] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::User, Symbol::Spark, Symbol::Disk, Symbol::Info];
 
 /// The places in the sidebar, in order.
-pub const PLACES: [&str; 9] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "Users", "AI", "About"];
+pub const PLACES: [&str; 10] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "Users", "AI", "Storage", "About"];
 /// Where each place is in the sidebar.
 pub const DESKTOP: usize = 2;
 pub const NETWORK: usize = 3;
@@ -29,7 +29,12 @@ pub const APPEARANCE: usize = 4;
 pub const UPDATES: usize = 5;
 pub const USERS: usize = 6;
 pub const AI: usize = 7;
-pub const ABOUT: usize = 8;
+pub const STORAGE: usize = 8;
+pub const ABOUT: usize = 9;
+/// The most file systems the place "Storage" shows (the rest: `df`), and
+/// how far apart their cards are (each 8 less high).
+pub const MOST_DISKS: usize = 4;
+const DISK_PITCH: usize = 72;
 
 /// The files the choices of "Desktop" are saved in: the ones the commands
 /// `desktop tile`, `layout` and `timezone` write, read again at boot.
@@ -189,6 +194,8 @@ pub struct Facts {
     pub link: Option<(String, bool, Option<String>, bool, u64)>,
     /// A bridge on COM2 (QEMU), without a network link.
     pub com2: bool,
+    /// The file systems, as `df` has them: name, where, bytes used and all.
+    pub disks: Vec<(String, String, u64, u64)>,
 }
 
 impl Facts {
@@ -197,8 +204,8 @@ impl Facts {
     /// `pictures`: look for pictures in the home folder too (a wallpaper to
     /// choose): only for the place that shows them.
     /// `slots`: read the slots' state from the boot disk too (only for the
-    /// place that shows it).
-    pub fn now(sound: bool, pictures: bool, slots: bool) -> Facts {
+    /// place that shows it); `disks`: the file systems' numbers too.
+    pub fn now(sound: bool, pictures: bool, slots: bool, disks: bool) -> Facts {
         Facts {
             version: format!("{} b{}", crate::OS_VERSION, crate::OS_BUILD),
             processor: crate::cpu::name(),
@@ -226,6 +233,7 @@ impl Facts {
             ai: (crate::aibridge::enabled(), crate::aibridge::control()),
             link: crate::aibridge::link_status().map(|(name, connected, problem, ms)| (name, connected, problem, crate::aibridge::peer().is_some(), ms)),
             com2: crate::aibridge::present(),
+            disks: if disks { file_systems() } else { Vec::new() },
             slots: if slots { crate::bootslots::booted_slot().zip(crate::bootslots::state()).map(|(booted, state)| (booted, crate::bootslots::on_trial(), state)) } else { None },
         }
     }
@@ -246,6 +254,47 @@ pub fn short_processor(name: &str) -> String {
     let name = name.split(" @ ").next().unwrap_or("").replace("(R)", "").replace("(TM)", "").replace("(tm)", "");
     let words: Vec<&str> = name.split_whitespace().filter(|word| !matches!(*word, "CPU" | "Processor")).collect();
     words.join(" ")
+}
+
+/// How full a disk is: "13 of 867 GiB", in MiB below 10 GiB; both
+/// rounded the same way, so a full disk is never more than full.
+pub fn space_text(used: u64, all: u64) -> String {
+    let (unit, name) = if all < 10 << 30 { (1u64 << 20, "MiB") } else { (1 << 30, "GiB") };
+    let all = all.div_ceil(unit);
+    format!("{} of {all} {name}", used.div_ceil(unit).min(all))
+}
+
+/// How much of a disk is in use, 0 to 100, rounded up: a little in use
+/// shows on the meter too, as in the words.
+pub fn disk_percent(used: u64, all: u64) -> u32 {
+    (used.saturating_mul(100).div_ceil(all.max(1))).min(100) as u32
+}
+
+/// The file systems, as `df` lists them: the system's own (or the RAM
+/// disk), the data partition, and every disk mounted under /disks.
+fn file_systems() -> Vec<(String, String, u64, u64)> {
+    let Some(mut storage) = storage::handle() else { return Vec::new() };
+    let fs = storage.fs();
+    let (root, data, extra) = (fs.stats(), fs.data_stats(), fs.extra_stats());
+    drop(fs);
+    let bytes = |s: &beefs::FsStats| {
+        let block = s.block_size as u64;
+        // A disk from elsewhere may say it has more free than all.
+        (s.total_blocks.saturating_sub(s.free_blocks) as u64 * block, s.total_blocks as u64 * block)
+    };
+    let mut disks = Vec::new();
+    let (used, all) = bytes(&root);
+    disks.push((String::from(if storage.persistent { "System" } else { "RAM disk" }), String::from("/"), used, all));
+    if let Some(data) = data {
+        let (used, all) = bytes(&data);
+        disks.push((String::from("Data"), String::from("/data"), used, all));
+    }
+    for (name, stats) in extra {
+        let (used, all) = bytes(&stats);
+        // Its place says its name: "/disks/usb5".
+        disks.push((String::new(), storage::disk_dir(&name), used, all));
+    }
+    disks
 }
 
 /// "23 MiB of 1024 MiB".
@@ -308,6 +357,10 @@ pub struct Settings {
     pub ai_switch: usize,
     pub control: usize,
     pub link_values: [usize; 2],
+    /// Each disk's card, name, words and meter, `MOST_DISKS` of them.
+    pub disk_widgets: [[usize; 4]; MOST_DISKS],
+    pub more_disks: usize,
+    disk_count: usize,
     pub accounts_list: usize,
     pub no_accounts: usize,
     pub remove: usize,
@@ -319,7 +372,7 @@ pub struct Settings {
     /// The names in the list, in its order.
     names: Vec<String>,
     /// The widgets of each place's page.
-    pages: [Vec<usize>; 9],
+    pages: [Vec<usize>; 10],
 }
 
 /// What the select says for a time zone.
@@ -331,7 +384,7 @@ fn zone_words(zone: Zone) -> String {
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 9] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "New kernels, and the two slots they start from", "Who may log in, and who may change the system", "What the AI host may do here", "The system on this machine"];
+const ABOUT_PLACE: [&str; 10] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "New kernels, and the two slots they start from", "Who may log in, and who may change the system", "What the AI host may do here", "The disks, and how full they are", "The system on this machine"];
 
 /// What the rows of the card "Kernel slots" say: the slot running, the
 /// last new kernel and how its trial went, the slot of the next start.
@@ -450,7 +503,7 @@ impl Settings {
         let title = form.add(Rect::new(CARD_X, 16, 280, 32), PLACES[0], Kind::Heading);
         let about = form.add(Rect::new(CARD_X, 52, CARD_WIDTH, 20), ABOUT_PLACE[0], Kind::Label);
         form.set_ink(about, Ink::Muted);
-        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let mut pages: [Vec<usize>; 10] = Default::default();
         // Cards hold what belongs together: 400 wide, 16 from their edges
         // to what is on them. A row on a card is 44 high: its name at the
         // left, what it is (or the widget that sets it) at the right.
@@ -495,7 +548,7 @@ impl Settings {
         let refresh = form.add(Rect::new(CARD_X + CARD_WIDTH - 104, 16, 104, 32), "Refresh", Kind::Button { primary: false });
         form.set_tip(refresh, "Read the numbers again");
         form.set_anchor(refresh, at_right);
-        pages[0].push(refresh);
+        // Refresh is on "System" and "Storage": `show_place` shows it.
         // Under the numbers: start again or switch off, as `reboot` and
         // `shutdown` do; each asks first.
         let power_words = form.add(Rect::new(CARD_X + 16, 106 + 4 * ROW, 300, 20), "Power", Kind::Label);
@@ -699,6 +752,27 @@ impl Settings {
         form.set_anchor(link_note, wide);
         pages[AI].extend([ai_switch, control, link_words, link_note]);
 
+        // Storage: a card for each file system, its name and where it is
+        // at the left, how full at the right, a meter under them.
+        let mut disk_widgets = [[0; 4]; MOST_DISKS];
+        for (i, widgets) in disk_widgets.iter_mut().enumerate() {
+            let y = 88 + i * DISK_PITCH;
+            let card = form.add(Rect::new(CARD_X, y, CARD_WIDTH, DISK_PITCH - 8), "", Kind::Card);
+            form.set_anchor(card, wide);
+            let name = form.add(Rect::new(CARD_X + 16, y + 10, 208, 24), "", Kind::Label);
+            let amount = form.add(Rect::new(CARD_X + 136, y + 10, CARD_WIDTH - 152, 24), "", Kind::Label);
+            form.set_align(amount, Align::Right);
+            form.set_ink(amount, Ink::Muted);
+            form.set_anchor(amount, at_right);
+            let meter = form.add(Rect::new(CARD_X + 16, y + 42, CARD_WIDTH - 32, 8), "", Kind::Meter { value: 0, max: 100 });
+            form.set_anchor(meter, wide);
+            *widgets = [card, name, amount, meter];
+            pages[STORAGE].extend(*widgets);
+        }
+        let more_disks = form.add(Rect::new(CARD_X + 16, 88 + MOST_DISKS * DISK_PITCH - 4, CARD_WIDTH - 32, 20), "", Kind::Label);
+        form.set_ink(more_disks, Ink::Muted);
+        pages[STORAGE].push(more_disks);
+
         // About: one card.
         card(&mut form, &mut pages[ABOUT], 88, 202);
         let bee = form.add(Rect::new(CARD_X + 16, 104, 48, 48), "Bee Coders", Kind::Avatar);
@@ -713,7 +787,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, ai_switch, control, link_values, accounts_list, no_accounts, remove, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, ai_switch, control, link_values, disk_widgets, more_disks, disk_count: 0, accounts_list, no_accounts, remove, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -728,6 +802,7 @@ impl Settings {
             }
         }
         self.form.set_text(self.title, PLACES[place]);
+        self.form.set_visible(self.refresh, place == 0 || place == STORAGE);
         // Someone who is no admin sees why the page does not answer.
         let about = match place {
             DESKTOP if self.locked => "For the admins to change; the volume is everyone's",
@@ -740,7 +815,7 @@ impl Settings {
     /// Is this widget left out of its page, as things are? (A meter with
     /// nothing to measure looks broken, a slider with nothing to set too.)
     fn absent(&self, id: usize) -> bool {
-        (id == self.accounts_list && self.names.is_empty()) || (id == self.no_accounts && !self.names.is_empty()) || (id == self.remove && self.names.is_empty()) || (id == self.swap_meter && !self.swap_on) || (id == self.swap_hint && self.swap_on) || ((id == self.volume || id == self.volume_text) && !self.sound) || (id == self.no_sound && self.sound)
+        self.disk_widgets.iter().skip(self.disk_count).any(|widgets| widgets.contains(&id)) || (id == self.accounts_list && self.names.is_empty()) || (id == self.no_accounts && !self.names.is_empty()) || (id == self.remove && self.names.is_empty()) || (id == self.swap_meter && !self.swap_on) || (id == self.swap_hint && self.swap_on) || ((id == self.volume || id == self.volume_text) && !self.sound) || (id == self.no_sound && self.sound)
     }
 
     /// The picture of a choice of the wallpaper select: `Some(None)` for
@@ -847,6 +922,19 @@ impl Settings {
             self.form.set_items(self.accounts_list, facts.accounts.iter().map(|(name, admin)| account_row(name, *admin, facts.me.as_deref() == Some(name))).collect());
             self.form.set_value(self.accounts_list, chosen.unwrap_or(0) as u32);
             self.names = names;
+        }
+        // Storage: only while its place is open (the numbers are read
+        // then); a card for each disk, the rest named in a line.
+        if self.form.value(self.sidebar) as usize == STORAGE || !facts.disks.is_empty() {
+            self.disk_count = facts.disks.len().min(MOST_DISKS);
+            for (widgets, (name, place, used, all)) in self.disk_widgets.iter().zip(&facts.disks) {
+                let [_, name_id, amount, meter] = *widgets;
+                self.form.set_text(name_id, &if name.is_empty() { place.clone() } else { format!("{name}  {place}") });
+                self.form.set_text(amount, &space_text(*used, *all));
+                self.form.set_value(meter, disk_percent(*used, *all));
+            }
+            let more = facts.disks.len().saturating_sub(MOST_DISKS);
+            self.form.set_text(self.more_disks, &if more > 0 { format!("And {more} more: the command df lists them all") } else { String::new() });
         }
         // AI: the switches as the machine has them; remote control only
         // means something while the AI features are on.
@@ -1281,7 +1369,7 @@ fn may_change(storage: Option<&mut storage::Storage>) -> bool {
 /// The thread of the control panel's window: until Esc or its close box.
 pub fn run(window: usize) {
     console::pane_pointer(window);
-    let mut settings = Settings::new(&Facts::now(false, false, false));
+    let mut settings = Settings::new(&Facts::now(false, false, false, false));
     // The sound card is asked when "Desktop" opens; one that did not
     // answer is not asked again (a start that fails takes a while).
     let mut silent = false;
@@ -1350,7 +1438,7 @@ pub fn run(window: usize) {
         if again {
             let sound = !silent && settings.form.value(settings.sidebar) as usize == DESKTOP;
             let place = settings.form.value(settings.sidebar) as usize;
-            let facts = Facts::now(sound, place == APPEARANCE, place == UPDATES);
+            let facts = Facts::now(sound, place == APPEARANCE, place == UPDATES, place == STORAGE);
             silent |= sound && facts.volume.is_none();
             settings.show_facts(&facts);
         }

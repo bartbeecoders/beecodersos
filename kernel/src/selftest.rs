@@ -7220,13 +7220,13 @@ fn ui_sidebar() -> TestResult {
 
 fn ui_settings() -> TestResult {
     use crate::layouts::Layout;
-    use crate::settings::{account_row, check_account, link_rows, AI, share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, USERS, WIDEST};
+    use crate::settings::{account_row, check_account, link_rows, space_text, AI, STORAGE, MOST_DISKS, share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, USERS, WIDEST};
     use crate::time::Zone;
     check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None, ai: (true, false), link: None, com2: false };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None, ai: (true, false), link: None, com2: false, disks: Vec::new() };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7546,9 +7546,27 @@ fn ui_settings() -> TestResult {
     for words in link_rows(true, Some(&long), false) {
         check!(words.chars().count() <= crate::settings::MOST_VALUE);
     }
+    // Storage, one more down: a card for each disk, at most four; the
+    // rest named in a line.
+    check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
+    check_eq!((text(&s, s.title).as_str(), PLACES[STORAGE], shown(&s, s.disk_widgets[0][0])), ("Storage", "Storage", false));
+    let disk = |name: &str, place: &str, used: u64, all: u64| (String::from(name), String::from(place), used, all);
+    s.show_facts(&Facts { disks: alloc::vec![disk("System", "/", 3 << 20, 100 << 20), disk("", "/disks/usb5", 13 << 30, 867 << 30)], ..facts.clone() });
+    check_eq!((shown(&s, s.disk_widgets[0][0]), shown(&s, s.disk_widgets[1][3]), shown(&s, s.disk_widgets[2][0]), text(&s, s.more_disks).as_str()), (true, true, false, ""));
+    check_eq!((text(&s, s.disk_widgets[1][1]).as_str(), text(&s, s.disk_widgets[1][2]).as_str(), s.form.value(s.disk_widgets[1][3]), s.form.value(s.disk_widgets[0][3])), ("/disks/usb5", "13 of 867 GiB", 2, 3));
+    check!(shown(&s, s.refresh));
+    let many: Vec<_> = (0..6).map(|i| disk("d", "/disks/d", i, 10)).collect();
+    s.show_facts(&Facts { disks: many, ..facts.clone() });
+    check_eq!((shown(&s, s.disk_widgets[MOST_DISKS - 1][0]), text(&s, s.more_disks).as_str()), (true, "And 2 more: the command df lists them all"));
+    check_eq!((space_text(1, 100 << 20).as_str(), space_text(10 << 30, 20 << 30).as_str()), ("1 of 100 MiB", "10 of 20 GiB"));
+    // Full is full, not more; a little in use shows on the meter.
+    let all = (867u64 << 30) + 12345;
+    check_eq!((space_text(all, all).as_str(), crate::settings::disk_percent(1 << 20, all), crate::settings::disk_percent(0, all)), ("868 of 868 GiB", 1, 0));
+    // The line about more disks is inside the window (400 high).
+    check!(s.form.widget(s.more_disks).is_some_and(|w| w.rect.y + w.rect.height <= 400));
     // About: one more down.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
-    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[8]), ("About", true, "About"));
+    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), shown(&s, s.refresh), PLACES[crate::settings::ABOUT]), ("About", true, false, "About"));
     // Restart and Shut down: on the System page, each asks first; Esc
     // and nothing happens, the second button gives the action.
     check_eq!(open(&mut s, 0), Some(true));

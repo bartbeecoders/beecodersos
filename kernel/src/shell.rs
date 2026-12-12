@@ -3724,7 +3724,7 @@ impl Shell {
             let kib = |b: u32| b as u64 * s.block_size as u64 / 1024;
             println!(
                 "{name}: {} KiB used, {} KiB free, {} KiB total; {} of {} inodes free",
-                kib(s.total_blocks - s.free_blocks),
+                kib(s.total_blocks.saturating_sub(s.free_blocks)),
                 kib(s.free_blocks),
                 kib(s.total_blocks),
                 s.free_inodes,

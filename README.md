@@ -2150,7 +2150,7 @@ desktop.
   Esc leaves, and **q** too while no text field has the keys.
   `settings` opens the control panel (`kernel/src/settings.rs`): a real
   program made of the widgets, with a sidebar for its places (System,
-  Memory, Desktop, Network, Appearance, Updates, Users, AI, About), the machine's numbers, a meter for
+  Memory, Desktop, Network, Appearance, Updates, Users, AI, Storage, About), the machine's numbers, a meter for
   the kernel's memory and one for the swap disk, and the look: the light
   or the dark theme and an accent color, saved in `/system/theme` and
   what every window made of the widgets has (the panel itself, the disk
@@ -2215,7 +2215,12 @@ desktop.
   whether remote control is on. Under them the link to the AI host as `ai` shows it: this
   machine's name there, and whether it is connected and for how long
   (`desktop-settings-ai.scn`). The widget gallery's Icons page shows the
-  symbols eight in a row. In a wider window (a tiled one) the cards get wider
+  symbols eight in a row.
+  Its place "Storage" (a new symbol: a disk drive) has a card for each
+  file system `df` lists (the system's, /data, the disks under /disks):
+  where it is, how full ("13 of 867 GiB") and a meter that warns as it
+  fills; four at most, a line names how many more. Refresh reads them
+  again, after a USB disk came or went (`desktop-settings-storage.scn`). In a wider window (a tiled one) the cards get wider
   and what is at their right goes along, 224 pixels at most; in a
   narrower one they shrink, 40 at most (`Form::set_reach`), and below
   that the page is cut off at the right. New widgets are tried there, and a critic (an
