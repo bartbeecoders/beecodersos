@@ -6004,6 +6004,35 @@ fn mouse_clicks() -> TestResult {
     desk.draw(&Canvas::new(t.pixels.as_mut_ptr(), t.mode));
     check_eq!((t.rgb(100, 6), t.rgb(102, 8), t.rgb(99, 6), t.rgb(180, 6), t.rgb(184, 10)), (0x1F3A5F, wm::TITLE_BAR, wm::BACKGROUND, wm::BACKGROUND, wm::BACKGROUND));
     check!(t.shows_at(108, 10, 'T', 0xFFFFFF, wm::TITLE_BAR) && t.shows_at(196, 10, 'F', 0xFFFFFF, wm::TITLE_BAR));
+    // The desktop's colors follow the look. Light and blue: as it was.
+    use crate::wm::Palette;
+    check_eq!((Palette::of(false, wm::TITLE_BAR), wm::blend(0x102030, 0xF0E0D0, 0), wm::blend(0x102030, 0xF0E0D0, 256), wm::blend(0x000000, 0xFFFFFF, 999), wm::blend(0x000000, 0x804020, 128)), (Palette::PLAIN, 0x102030, 0xF0E0D0, 0xFFFFFF, 0x402010));
+    // Dark: a dark background, and white text stays readable on the bars
+    // (the bar's brightness, as the eye weighs red, green and blue, is under
+    // 112 of 255), and the bar of the window in front differs clearly from
+    // the others', for every accent color.
+    for (accent, _) in crate::settings::ACCENTS {
+        for dark in [false, true] {
+            let colors = Palette::of(dark, accent);
+            let parts = |c: u32| [(c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF];
+            let light = |c: u32| parts(c).iter().sum::<u32>();
+            let bright = |c: u32| (299 * parts(c)[0] + 587 * parts(c)[1] + 114 * parts(c)[2]) / 1000;
+            check!(bright(colors.title_bar) < 112 && light(colors.border) < 0x120);
+            check!(bright(colors.title_bar).abs_diff(bright(colors.title_bar_unfocused)) >= 20);
+            check_eq!((dark, light(colors.background) < 0x90), (dark, dark));
+            check!(colors.title_bar != colors.background && colors.shadow != colors.title_bar);
+        }
+    }
+    // Drawn with another palette: the background, the buttons, the focused
+    // window's bar; and the window that is not in front has the other bar.
+    let green = Palette::of(true, 0x2E8B57);
+    desk.palette = green;
+    desk.draw(&Canvas::new(t.pixels.as_mut_ptr(), t.mode));
+    check_eq!((t.rgb(100, 6), t.rgb(102, 8), t.rgb(99, 6), t.rgb(0, 479)), (green.border, green.title_bar, green.background, green.background));
+    check_eq!((t.rgb(22 + 150, 63), t.rgb(202 + 150, 103), t.rgb(200 + 300 + 3, 100 + 200 + 3)), (green.title_bar_unfocused, green.title_bar, green.shadow));
+    check!(t.shows_at(108, 10, 'T', 0xFFFFFF, green.title_bar));
+    desk.palette = Palette::PLAIN;
+    desk.draw(&Canvas::new(t.pixels.as_mut_ptr(), t.mode));
 
     // Move the pointer to a place and press and let go there.
     let click = |desk: &mut Desktop, x: usize, y: usize| {

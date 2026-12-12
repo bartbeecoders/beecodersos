@@ -1,0 +1,36 @@
+# The desktop itself follows the system's look: what is behind the
+# windows (5,1000), the title bar of the window in front (300,44: the
+# control panel's), the one of a window behind it (1200,84: the
+# terminal's) and the buttons at the top (120,10).
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+@screenshot 1920x1080 pixels 5,1000=a8d0f0 300,44=3a6ea5 1200,84=8a9bb0 120,10=3a6ea5
+# Tab: the sidebar; four times Down: "Appearance"; Tab, Space: dark.
+@keys tab down down down down tab spc
+$ sleep 1
+@screenshot 1920x1080 pixels 5,1000=141d29 300,44=2b527b 1200,84=262e39 120,10=2b527b
+# Tab, Right: the second accent color, green.
+@keys tab right
+$ sleep 1
+@screenshot 1920x1080 pixels 5,1000=132021 300,44=226841 1200,84=253132 120,10=226841
+@keys esc
+# Saved with the look: so the desktop is after a restart, before any
+# window of widgets is open.
+@reboot
+@screenshot 1920x1080 pixels 5,1000=132021 120,10=226841
+# Light and blue again: the desktop as it was.
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+@keys tab down down down down tab spc
+$ sleep 1
+# Light and green: a pale green behind the windows.
+@screenshot 1920x1080 pixels 5,1000=d1e5da 300,44=267549 1200,84=7e9c97 120,10=267549
+@keys tab left
+$ sleep 1
+@screenshot 1920x1080 pixels 5,1000=a8d0f0 300,44=3a6ea5 1200,84=8a9bb0 120,10=3a6ea5

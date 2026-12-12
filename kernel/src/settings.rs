@@ -60,6 +60,8 @@ pub fn set_look(look: (bool, usize)) {
     let look = (look.0, look.1 % ACCENTS.len());
     *LOOK.get() = look;
     crate::ui::set_system_theme(theme_of(look));
+    // The desktop itself: its background, the frames, the bar at the top.
+    console::set_palette(crate::wm::Palette::of(look.0, ACCENTS[look.1].0));
     // The windows that are open follow at once.
     crate::desk::wake_all();
 }

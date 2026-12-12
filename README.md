@@ -2157,7 +2157,10 @@ desktop.
   window, the apps): new ones start with it, and open ones follow a
   change at once (`Form::of_system` follows `ui::system_theme` until the
   program gives the form a theme of its own; `desktop-settings-theme.scn`,
-  `desktop-settings-theme-live.scn`). The same place chooses the
+  `desktop-settings-theme-live.scn`). The desktop itself follows too: the
+  color behind the windows, their title bars and borders and the bar at
+  the top come from the look (`wm::Palette::of`, `console::set_palette`,
+  `desktop-look.scn`); light and blue is the desktop as it always was. The same place chooses the
   wallpaper: none, or one of the pictures in the home folder (the first
   six by name), set and saved as `desktop wallpaper` does
   (`settings::set_wallpaper`, `desktop-settings-wallpaper.scn`). Someone who is no admin has the look
