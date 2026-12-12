@@ -18,17 +18,18 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The symbols of the places in the sidebar.
-pub const SYMBOLS: [Symbol; 8] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::User, Symbol::Info];
+pub const SYMBOLS: [Symbol; 9] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::User, Symbol::Spark, Symbol::Info];
 
 /// The places in the sidebar, in order.
-pub const PLACES: [&str; 8] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "Users", "About"];
+pub const PLACES: [&str; 9] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "Users", "AI", "About"];
 /// Where each place is in the sidebar.
 pub const DESKTOP: usize = 2;
 pub const NETWORK: usize = 3;
 pub const APPEARANCE: usize = 4;
 pub const UPDATES: usize = 5;
 pub const USERS: usize = 6;
-pub const ABOUT: usize = 7;
+pub const AI: usize = 7;
+pub const ABOUT: usize = 8;
 
 /// The files the choices of "Desktop" are saved in: the ones the commands
 /// `desktop tile`, `layout` and `timezone` write, read again at boot.
@@ -45,6 +46,10 @@ pub const MOST_PAPERS: usize = 6;
 pub const THEME_FILE: &str = "/system/theme";
 /// "auto" or "off": what `update auto on|off` saves, read again at boot.
 pub const UPDATE_FILE: &str = "/system/update";
+/// "off" when the AI features are switched off (`ai off`, the kill switch).
+pub const AI_FILE: &str = "/system/ai";
+/// "on": the AI host may run commands here and see the screen (`ai control on`).
+pub const CONTROL_FILE: &str = "/system/hive-control";
 
 /// The look in use: dark or not, and the accent color.
 static LOOK: crate::ring::Global<(bool, usize)> = crate::ring::Global::new((false, 0));
@@ -117,6 +122,10 @@ pub enum Action {
     AddUser,
     /// Remove the account with this place in the list (`userdel`).
     RemoveUser(usize),
+    /// The AI features (`ai on|off`, the kill switch), on or off.
+    Ai(bool),
+    /// Remote control by the AI host (`ai control on|off`).
+    RemoteControl(bool),
     /// Start the machine again (`reboot`), or switch it off (`shutdown`).
     Restart,
     ShutDown,
@@ -172,6 +181,14 @@ pub struct Facts {
     pub accounts: Vec<(String, bool)>,
     /// Who is logged in at the console.
     pub me: Option<String>,
+    /// The AI features on (the kill switch), and remote control by the host.
+    pub ai: (bool, bool),
+    /// The network link to the AI host, if one is set up: this machine's
+    /// name there, connected or not, and for how long (milliseconds).
+    /// connected or not, why not, whether beehive answered yet, how long.
+    pub link: Option<(String, bool, Option<String>, bool, u64)>,
+    /// A bridge on COM2 (QEMU), without a network link.
+    pub com2: bool,
 }
 
 impl Facts {
@@ -206,6 +223,9 @@ impl Facts {
             hive: (crate::aibridge::enabled(), crate::aibridge::enabled() && crate::aibridge::peer().is_some()),
             accounts: storage::handle().map(|mut storage| crate::users::load(&mut storage).into_iter().map(|user| { let admin = user.is_admin(); (user.name, admin) }).collect()).unwrap_or_default(),
             me: crate::users::console_user().map(|user| user.name),
+            ai: (crate::aibridge::enabled(), crate::aibridge::control()),
+            link: crate::aibridge::link_status().map(|(name, connected, problem, ms)| (name, connected, problem, crate::aibridge::peer().is_some(), ms)),
+            com2: crate::aibridge::present(),
             slots: if slots { crate::bootslots::booted_slot().zip(crate::bootslots::state()).map(|(booted, state)| (booted, crate::bootslots::on_trial(), state)) } else { None },
         }
     }
@@ -285,6 +305,9 @@ pub struct Settings {
     action: Option<Action>,
     pub restart: usize,
     pub shut_down: usize,
+    pub ai_switch: usize,
+    pub control: usize,
+    pub link_values: [usize; 2],
     pub accounts_list: usize,
     pub no_accounts: usize,
     pub remove: usize,
@@ -296,7 +319,7 @@ pub struct Settings {
     /// The names in the list, in its order.
     names: Vec<String>,
     /// The widgets of each place's page.
-    pages: [Vec<usize>; 8],
+    pages: [Vec<usize>; 9],
 }
 
 /// What the select says for a time zone.
@@ -308,7 +331,7 @@ fn zone_words(zone: Zone) -> String {
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 8] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "New kernels, and the two slots they start from", "Who may log in, and who may change the system", "The system on this machine"];
+const ABOUT_PLACE: [&str; 9] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "New kernels, and the two slots they start from", "Who may log in, and who may change the system", "What the AI host may do here", "The system on this machine"];
 
 /// What the rows of the card "Kernel slots" say: the slot running, the
 /// last new kernel and how its trial went, the slot of the next start.
@@ -367,6 +390,27 @@ pub fn check_account(name: &str, password: &str, again: &str, names: &[&str]) ->
     Ok(())
 }
 
+/// What the rows about the link to the AI host say: the machine's name
+/// there, and how the link is (each at most `MOST_VALUE` characters).
+/// `com2`: without a network link, a bridge on the second serial port.
+pub fn link_rows(ai: bool, link: Option<&(String, bool, Option<String>, bool, u64)>, com2: bool) -> [String; 2] {
+    let Some((name, connected, problem, welcomed, ms)) = link else {
+        return [String::from("-"), String::from(if com2 { "Over COM2" } else { "Not set up (ai connect)" })];
+    };
+    let mut name: String = name.chars().take(MOST_VALUE).collect();
+    if name.is_empty() {
+        name = String::from("-");
+    }
+    let state = match (ai, connected, welcomed, problem) {
+        (false, ..) => String::from("Closed: AI is off"),
+        (true, true, true, _) => format!("Connected, {}", time::format_duration(*ms)),
+        (true, true, false, _) => String::from("Connecting"),
+        (true, false, _, Some(why)) => format!("Not connected: {why}"),
+        (true, false, _, None) => String::from("Not connected"),
+    };
+    [name, state.chars().take(MOST_VALUE).collect()]
+}
+
 /// Where new kernels come from, in a few words (at most `MOST_VALUE`).
 pub fn source_words((enabled, connected): (bool, bool)) -> &'static str {
     match (enabled, connected) {
@@ -385,8 +429,11 @@ pub const MOST_VALUE: usize = (CARD_WIDTH - 152 - NARROWEST) / 8;
 /// removing accounts: a host must not give itself an admin with a password
 /// it knows, nor lock the owner out.
 pub fn refused_afar(action: Action, session: Option<u32>) -> bool {
-    matches!(action, Action::RemoteDesktop(true) | Action::AutoUpdate(true) | Action::AddUser | Action::RemoveUser(_)) && session.is_some_and(crate::session::from_host)
+    matches!(action, Action::RemoteDesktop(true) | Action::AutoUpdate(true) | Action::AddUser | Action::RemoveUser(_) | Action::Ai(true) | Action::RemoteControl(true)) && session.is_some_and(crate::session::from_host)
 }
+
+/// Why a window the host typed in does not switch the AI or remote control on.
+pub const FROM_HOST_AI: &str = "Keys from afar went to this window: only the machine's own keyboard switches this on";
 
 /// Why a window the host typed in does not change the accounts.
 pub const FROM_HOST_USERS: &str = "Keys from afar went to this window: only the machine's own keyboard changes the accounts";
@@ -403,7 +450,7 @@ impl Settings {
         let title = form.add(Rect::new(CARD_X, 16, 280, 32), PLACES[0], Kind::Heading);
         let about = form.add(Rect::new(CARD_X, 52, CARD_WIDTH, 20), ABOUT_PLACE[0], Kind::Label);
         form.set_ink(about, Ink::Muted);
-        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         // Cards hold what belongs together: 400 wide, 16 from their edges
         // to what is on them. A row on a card is 44 high: its name at the
         // left, what it is (or the widget that sets it) at the right.
@@ -623,6 +670,35 @@ impl Settings {
         form.set_anchor(add, at_right);
         pages[USERS].extend([accounts_list, no_accounts, remove, new_words, new_name, new_password, new_again, new_admin, add]);
 
+        // AI: the kill switch (`ai on|off`) and remote control (`ai control
+        // on|off`); under them the link to the AI host, as `ai` shows it.
+        card(&mut form, &mut pages[AI], 88, 2 * ROW + 2);
+        name(&mut form, &mut pages[AI], 88, "AI features");
+        let ai_switch = form.add(Rect::new(right - 36, 98, 36, 24), "", Kind::Switch { on: false });
+        form.set_tip(ai_switch, "Off: the link to the AI host is closed, and no new requests are taken");
+        rule(&mut form, &mut pages[AI], 88 + ROW);
+        name(&mut form, &mut pages[AI], 88 + ROW, "Remote control");
+        let control = form.add(Rect::new(right - 36, 98 + ROW, 36, 24), "", Kind::Switch { on: false });
+        form.set_tip(control, "The AI host may run commands here and see the screen");
+        form.set_anchor(ai_switch, at_right);
+        form.set_anchor(control, at_right);
+        let link_words = form.add(Rect::new(CARD_X + 16, 106 + 2 * ROW, 300, 20), "Link to the AI host", Kind::Label);
+        form.set_ink(link_words, Ink::Muted);
+        card(&mut form, &mut pages[AI], 132 + 2 * ROW, 2 * ROW + 2);
+        let mut link_values = [0; 2];
+        for (i, text) in ["Paired as", "The link"].into_iter().enumerate() {
+            let y = 132 + (2 + i) * ROW;
+            name(&mut form, &mut pages[AI], y, text);
+            link_values[i] = value(&mut form, &mut pages[AI], y);
+            if i > 0 {
+                rule(&mut form, &mut pages[AI], y);
+            }
+        }
+        let link_note = form.add(Rect::new(CARD_X + 16, 148 + 4 * ROW, CARD_WIDTH - 32, 40), "The AI host is beehive on another computer; ai connect sets the link up.", Kind::Paragraph);
+        form.set_ink(link_note, Ink::Muted);
+        form.set_anchor(link_note, wide);
+        pages[AI].extend([ai_switch, control, link_words, link_note]);
+
         // About: one card.
         card(&mut form, &mut pages[ABOUT], 88, 202);
         let bee = form.add(Rect::new(CARD_X + 16, 104, 48, 48), "Bee Coders", Kind::Avatar);
@@ -637,7 +713,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, accounts_list, no_accounts, remove, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, ai_switch, control, link_values, accounts_list, no_accounts, remove, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -655,7 +731,7 @@ impl Settings {
         // Someone who is no admin sees why the page does not answer.
         let about = match place {
             DESKTOP if self.locked => "For the admins to change; the volume is everyone's",
-            NETWORK | APPEARANCE | UPDATES | USERS if self.locked => "For the admins to change",
+            NETWORK | APPEARANCE | UPDATES | USERS | AI if self.locked => "For the admins to change",
             _ => ABOUT_PLACE[place],
         };
         self.form.set_text(self.about, about);
@@ -772,7 +848,16 @@ impl Settings {
             self.form.set_value(self.accounts_list, chosen.unwrap_or(0) as u32);
             self.names = names;
         }
-        for id in [self.restart, self.shut_down, self.remove, self.new_name, self.new_password, self.new_again, self.new_admin, self.add] {
+        // AI: the switches as the machine has them; remote control only
+        // means something while the AI features are on.
+        self.form.set_value(self.ai_switch, facts.ai.0 as u32);
+        self.form.set_value(self.control, facts.ai.1 as u32);
+        // Off is always possible; on only while the AI features are on.
+        self.form.set_enabled(self.control, (facts.ai.0 || facts.ai.1) && !facts.locked);
+        for (id, text) in self.link_values.into_iter().zip(link_rows(facts.ai.0, facts.link.as_ref(), facts.com2)) {
+            self.form.set_text(id, &text);
+        }
+        for id in [self.ai_switch, self.restart, self.shut_down, self.remove, self.new_name, self.new_password, self.new_again, self.new_admin, self.add] {
             self.form.set_enabled(id, !facts.locked);
         }
         self.form.set_value(self.auto_update, facts.auto_update as u32);
@@ -853,6 +938,19 @@ impl Settings {
                 }
             }
             Event::Submitted(id) if id == self.new_again => return self.event(Event::Clicked(self.add)),
+            // The kill switch: off at once, on after a question; remote
+            // control the same.
+            Event::Toggled(id, false) if id == self.ai_switch => self.action = Some(Action::Ai(false)),
+            Event::Toggled(id, false) if id == self.control => self.action = Some(Action::RemoteControl(false)),
+            Event::Toggled(id, true) if id == self.ai_switch => {
+                self.pending = Some(Action::Ai(true));
+                let control = if self.form.value(self.control) != 0 { "Remote control is on: the host may run\ncommands here again." } else { "Remote control stays off." };
+                self.form.ask("Switch the AI features on?", &format!("Questions go to the AI host again, and\nwhat it offers (kernels, apps) arrives.\n{control}"), &["Cancel", "Switch on"]);
+            }
+            Event::Toggled(id, true) if id == self.control => {
+                self.pending = Some(Action::RemoteControl(true));
+                self.form.ask("Allow remote control?", "The AI host may then run commands on\nthis machine, type in its windows and\nsee its screen, until this is off.", &["Cancel", "Allow"]);
+            }
             Event::Clicked(id) if id == self.restart => {
                 self.pending = Some(Action::Restart);
                 self.form.ask("Restart this machine?", "What is not saved in open windows is lost.", &["Cancel", "Restart"]);
@@ -891,6 +989,8 @@ impl Settings {
                 Some(Action::FileServer(_)) => self.form.set_value(self.file_server, 0),
                 Some(Action::RemoteDesktop(_)) => self.form.set_value(self.remote_desktop, 0),
                 Some(Action::AutoUpdate(_)) => self.form.set_value(self.auto_update, 0),
+                Some(Action::Ai(_)) => self.form.set_value(self.ai_switch, 0),
+                Some(Action::RemoteControl(_)) => self.form.set_value(self.control, 0),
                 _ => {}
             },
             Event::Chosen(id, n) if id == self.wallpaper && n <= self.papers.len() => self.action = Some(Action::Wallpaper(n)),
@@ -916,11 +1016,13 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
     }
     // As the remote desktop: not switched on by keys from afar.
     if refused_afar(action, crate::session::current()) {
-        return Err(String::from(FROM_HOST_UPDATES));
+        return Err(String::from(if matches!(action, Action::AutoUpdate(_)) { FROM_HOST_UPDATES } else { FROM_HOST_AI }));
     }
     let file = match action {
         Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) => return Ok(None),
         Action::AutoUpdate(_) => UPDATE_FILE,
+        Action::Ai(_) => AI_FILE,
+        Action::RemoteControl(_) => CONTROL_FILE,
         // With what the form holds: `add_account`, `remove_account`.
         Action::AddUser | Action::RemoveUser(_) => return Ok(None),
         Action::Restart | Action::ShutDown => return power(action),
@@ -961,6 +1063,18 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
         Action::AutoUpdate(on) => {
             crate::update::set_auto(on);
             String::from(if on { "auto\n" } else { "off\n" })
+        }
+        // As `ai on|off`: the kill switch also closes (or allows) the link.
+        Action::Ai(on) => {
+            crate::aibridge::set_enabled(on);
+            String::from(if on { "on\n" } else { "off\n" })
+        }
+        Action::RemoteControl(on) => {
+            crate::aibridge::set_control(on);
+            if on {
+                crate::hivectl::start();
+            }
+            String::from(if on { "on\n" } else { "off\n" })
         }
         Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::Restart | Action::ShutDown => return Ok(None),
     };
@@ -1221,7 +1335,7 @@ pub fn run(window: usize) {
             };
             // A service: its port shows beside the switch.
             // The look: what the system's is now, is what this window knows.
-            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_));
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::Ai(_) | Action::RemoteControl(_));
             match said {
                 // Words of more than one line (a new PIN): a dialog, to
                 // be read before it goes.

@@ -82,12 +82,12 @@ $ sleep 1
 $ sleep 1
 @screenshot 1920x1080 pixels 200,190=3a6ea5
 # The tab "Icons" at 286..350: the field is gone, and there is the plus
-# (the third symbol, twice its size at 256,160: its upright bar at 270..274).
+# (the third symbol, twice its size at 230,160: its upright bar at 244..248).
 @mouse 118 -75
 @button left down
 @button left up
 $ sleep 1
-@screenshot 1920x1080 pixels 200,190=f4f6fa 271,172=1b2430 265,172=f4f6fa
+@screenshot 1920x1080 pixels 200,190=f4f6fa 245,172=1b2430 239,172=f4f6fa
 # Under the buttons a paragraph in two rows (from 62 on, at 378 and 396):
 # the first goes nearly to the right edge, the second ends at 401.
 @screenshot 1920x1080 pixels 62,384=1b2430 620,384=1b2430 62,404=1b2430 401,404=1b2430 420,404=f4f6fa

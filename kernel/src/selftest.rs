@@ -7220,13 +7220,13 @@ fn ui_sidebar() -> TestResult {
 
 fn ui_settings() -> TestResult {
     use crate::layouts::Layout;
-    use crate::settings::{account_row, check_account, share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, USERS, WIDEST};
+    use crate::settings::{account_row, check_account, link_rows, AI, share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, USERS, WIDEST};
     use crate::time::Zone;
     check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None, ai: (true, false), link: None, com2: false };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7459,6 +7459,7 @@ fn ui_settings() -> TestResult {
     check_eq!((before, after), ([false, false, false], [true, true, false, false, true, true]));
     // Restarting is not refused afar: the host's own shell may `reboot`.
     check!(!refused_afar(Action::Restart, Some(window)) && !refused_afar(Action::ShutDown, Some(window)));
+    check!(refused_afar(Action::Ai(true), Some(window)) && refused_afar(Action::RemoteControl(true), Some(window)) && !refused_afar(Action::Ai(false), Some(window)));
     // Users, one more down. No accounts: words instead of the list, and
     // no Remove; then two, one chosen, Remove asks first.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
@@ -7510,9 +7511,44 @@ fn ui_settings() -> TestResult {
     let edge = |s: &Settings, id: usize| s.form.widget(id).map(|w| (w.rect.x, w.rect.x + w.rect.width)).unwrap_or_default();
     check!(edge(&s, s.new_name).1 < edge(&s, s.new_password).0 && edge(&s, s.new_password).1 <= 200 + 416 - NARROWEST - 16);
     s.form.resize(640, 400);
+    // AI, one more down: the kill switch and remote control as the
+    // machine has them; switching either on asks first, off does not.
+    check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
+    check_eq!((text(&s, s.title).as_str(), PLACES[AI], shown(&s, s.ai_switch), shown(&s, s.control)), ("AI", "AI", true, true));
+    let link = Some((String::from("hp"), true, None, true, 125_000));
+    s.show_facts(&Facts { ai: (true, true), link: link.clone(), ..facts.clone() });
+    check_eq!((s.form.value(s.ai_switch), s.form.value(s.control), enabled(&s, s.control), text(&s, s.link_values[0]).as_str(), text(&s, s.link_values[1]).as_str()), (1, 1, true, "hp", "Connected, 2m 05s"));
+    check_eq!((s.event(Event::Toggled(s.ai_switch, false)), s.take_action(), s.form.popup()), (false, Some(Action::Ai(false)), false));
+    check_eq!((s.event(Event::Toggled(s.control, false)), s.take_action(), s.form.popup()), (false, Some(Action::RemoteControl(false)), false));
+    for (switch, action) in [(s.ai_switch, Action::Ai(true)), (s.control, Action::RemoteControl(true))] {
+        s.form.set_value(switch, 1);
+        s.event(Event::Toggled(switch, true));
+        check_eq!((s.form.popup(), s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action(), s.form.value(switch)), (true, Some(false), None, 0));
+        s.form.set_value(switch, 1);
+        s.event(Event::Toggled(switch, true));
+        check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (Some(false), Some(action)));
+    }
+    // AI off, the link closed: remote control still on can be switched
+    // off, but once off not on again until the AI is on.
+    s.show_facts(&Facts { ai: (false, true), link: link.clone(), ..facts.clone() });
+    check_eq!((enabled(&s, s.control), text(&s, s.link_values[1]).as_str()), (true, "Closed: AI is off"));
+    check_eq!((s.event(Event::Toggled(s.control, false)), s.take_action()), (false, Some(Action::RemoteControl(false))));
+    s.show_facts(&Facts { ai: (false, false), link: link.clone(), ..facts.clone() });
+    check!(!enabled(&s, s.control));
+    s.show_facts(&Facts { locked: true, ..facts.clone() });
+    check!(!enabled(&s, s.ai_switch) && !enabled(&s, s.control) && text(&s, s.about).contains("admins"));
+    s.show_facts(&facts);
+    check_eq!(link_rows(true, None, false), [String::from("-"), String::from("Not set up (ai connect)")]);
+    check_eq!(link_rows(true, None, true)[1].as_str(), "Over COM2");
+    check_eq!(link_rows(true, Some(&(String::from("hp"), false, None, false, 0)), false)[1].as_str(), "Not connected");
+    check_eq!(link_rows(true, Some(&(String::from("hp"), true, None, false, 0)), false)[1].as_str(), "Connecting");
+    let long = (String::from("a-machine-name-that-is-far-too-long"), false, Some(String::from("the host refused the pairing key")), false, 360_000_000);
+    for words in link_rows(true, Some(&long), false) {
+        check!(words.chars().count() <= crate::settings::MOST_VALUE);
+    }
     // About: one more down.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
-    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[7]), ("About", true, "About"));
+    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[8]), ("About", true, "About"));
     // Restart and Shut down: on the System page, each asks first; Esc
     // and nothing happens, the second button gives the action.
     check_eq!(open(&mut s, 0), Some(true));

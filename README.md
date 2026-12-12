@@ -2150,7 +2150,7 @@ desktop.
   Esc leaves, and **q** too while no text field has the keys.
   `settings` opens the control panel (`kernel/src/settings.rs`): a real
   program made of the widgets, with a sidebar for its places (System,
-  Memory, Desktop, Network, Appearance, Updates, Users, About), the machine's numbers, a meter for
+  Memory, Desktop, Network, Appearance, Updates, Users, AI, About), the machine's numbers, a meter for
   the kernel's memory and one for the swap disk, and the look: the light
   or the dark theme and an accent color, saved in `/system/theme` and
   what every window made of the widgets has (the panel itself, the disk
@@ -2206,7 +2206,16 @@ desktop.
   Its page "System" has Restart and Shut down under the numbers, which do
   what `reboot` and `shutdown` do (noted in the event log the same way),
   for admins once there are accounts; each asks first
-  (`desktop-settings-power.scn`). In a wider window (a tiled one) the cards get wider
+  (`desktop-settings-power.scn`).
+  Its place "AI" (a spark) has the kill switch (`ai on|off`, saved in
+  `/system/ai`) and remote control by the AI host (`ai control on|off`):
+  off at once, on after a question, for admins, and never switched on by
+  keys from the host; remote control can be switched off while the AI
+  is off, but on only while it is on, and switching the AI on says
+  whether remote control is on. Under them the link to the AI host as `ai` shows it: this
+  machine's name there, and whether it is connected and for how long
+  (`desktop-settings-ai.scn`). The widget gallery's Icons page shows the
+  symbols eight in a row. In a wider window (a tiled one) the cards get wider
   and what is at their right goes along, 224 pixels at most; in a
   narrower one they shrink, 40 at most (`Form::set_reach`), and below
   that the page is cut off at the right. New widgets are tried there, and a critic (an
