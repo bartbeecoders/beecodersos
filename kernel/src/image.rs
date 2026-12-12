@@ -41,7 +41,7 @@ fn checked_size(width: usize, height: usize) -> Result<(), &'static str> {
 fn decode_jpeg(data: &[u8]) -> Result<Image, &'static str> {
     // parse bounds the size (photos may be up to 8192 pixels a side, 24 megapixels).
     let jpeg = beenet::jpeg::parse(data)?;
-    let mut pixels = alloc::vec![0u32; jpeg.width * jpeg.height];
+    let mut pixels = beenet::jpeg::zeroed(jpeg.width * jpeg.height, 0u32)?;
     let rows = jpeg.mcu_height() * jpeg.width;
     let out = crate::smp::Disjoint(pixels.as_mut_ptr());
     let total = pixels.len();

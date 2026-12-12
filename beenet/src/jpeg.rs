@@ -291,6 +291,14 @@ pub fn parse(data: &[u8]) -> Result<Jpeg, &'static str> {
     Ok(jpeg)
 }
 
+/// `count` times `zero`, or an error when there is no memory for them.
+pub fn zeroed<T: Clone>(count: usize, zero: T) -> Result<Vec<T>, &'static str> {
+    let mut all = Vec::new();
+    all.try_reserve_exact(count).map_err(|_| "not enough memory for the picture")?;
+    all.resize(count, zero);
+    Ok(all)
+}
+
 fn read_frame(seg: &[u8]) -> Result<Jpeg, &'static str> {
     let bad = "a damaged JPEG file";
     if *seg.first().ok_or(bad)? != 8 {
@@ -327,7 +335,9 @@ fn read_frame(seg: &[u8]) -> Result<Jpeg, &'static str> {
     for c in &mut comps {
         c.bw = mcus_x * c.h;
         c.bh = mcus_y * c.v;
-        c.coef = vec![0i16; c.bw * c.bh * 64];
+        // A photo's coefficients are tens of megabytes: no memory for
+        // them is an answer, not a crash.
+        c.coef = zeroed(c.bw * c.bh * 64, 0i16)?;
     }
     Ok(Jpeg { width, height, comps, quant: [[1; 64]; 4], hmax, vmax, mcus_x, mcus_y })
 }
@@ -630,7 +640,7 @@ pub fn with_tables(data: &[u8]) -> Vec<u8> {
 
 pub fn decode(data: &[u8]) -> Result<(usize, usize, Vec<u32>), &'static str> {
     let jpeg = parse(data)?;
-    let mut pixels = vec![0u32; jpeg.width * jpeg.height];
+    let mut pixels = zeroed(jpeg.width * jpeg.height, 0u32)?;
     let rows = jpeg.mcu_height() * jpeg.width;
     for (my, chunk) in pixels.chunks_mut(rows).enumerate() {
         jpeg.render_rows(my, chunk);

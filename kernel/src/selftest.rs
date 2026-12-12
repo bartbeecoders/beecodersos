@@ -7197,7 +7197,7 @@ fn ui_settings() -> TestResult {
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, look: (false, 0) };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, look: (false, 0), wallpaper: None, pictures: Vec::new() };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7281,6 +7281,34 @@ fn ui_settings() -> TestResult {
     s.show_facts(&Facts { card: true, locked: true, ..facts.clone() });
     check!(!enabled(&s, status_page) && !enabled(&s, file_server) && text(&s, s.about).contains("admins"));
     s.show_facts(&facts);
+    // Appearance, the wallpaper: none, or a picture of the home folder;
+    // one set from elsewhere (by the command) is a choice too, by its path.
+    check_eq!(open(&mut s, APPEARANCE), Some(true));
+    let wallpaper = s.wallpaper;
+    check_eq!((items(&s, wallpaper).as_str(), s.form.value(wallpaper), s.paper(0), s.paper(1)), ("None", 0, Some(None), None));
+    let home = crate::desk::home().trim_end_matches('/');
+    let pictures = alloc::vec![alloc::format!("{home}/bee.jpg"), alloc::format!("{home}/hive.png")];
+    s.show_facts(&Facts { pictures: pictures.clone(), wallpaper: Some(pictures[1].clone()), ..facts.clone() });
+    check_eq!((items(&s, wallpaper).as_str(), s.form.value(wallpaper), s.paper(2), s.paper(3)), ("None|bee.jpg|hive.png", 2, Some(Some(pictures[1].as_str())), None));
+    s.show_facts(&Facts { pictures: pictures.clone(), wallpaper: Some(String::from("/elsewhere/sky.bmp")), ..facts.clone() });
+    check_eq!((items(&s, wallpaper).as_str(), s.form.value(wallpaper), s.paper(3)), ("None|bee.jpg|hive.png|/elsewhere/sky.bmp", 3, Some(Some("/elsewhere/sky.bmp"))));
+    // A choice is an action with its number; one that is not there is none.
+    check_eq!((s.event(Event::Chosen(wallpaper, 1)), s.take_action(), s.event(Event::Chosen(wallpaper, 9)), s.take_action()), (false, Some(Action::Wallpaper(1)), false, None));
+    // Many pictures: the first six. For the admins, as the command.
+    let many: Vec<String> = (0..30).map(|n| alloc::format!("{home}/p{n:02}.png")).collect();
+    s.show_facts(&Facts { pictures: many, locked: true, ..facts.clone() });
+    check_eq!((s.form.widget(wallpaper).map(|w| w.items.len()), s.paper(6).is_some(), s.paper(7), enabled(&s, wallpaper), text(&s, s.about).contains("admins")), (Some(7), true, None, false, true));
+    // A photo larger than the memory there is (here: a header that says
+    // 6000 x 4000 in full color, 144 MiB of coefficients) is refused, with
+    // the machine still standing.
+    let mut huge = alloc::vec![0xFF, 0xD8, 0xFF, 0xC0, 0, 17, 8, 0x0F, 0xA0, 0x17, 0x70, 3];
+    huge.extend([1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]);
+    check!(beenet::jpeg::parse(&huge).is_err() && crate::image::decode(&huge).is_err());
+    check!(beenet::jpeg::zeroed(usize::MAX / 8, 0u32).is_err() && beenet::jpeg::zeroed(3, 7u8) == Ok(alloc::vec![7, 7, 7]));
+    // On another place the pictures are not looked for: the select keeps them.
+    open(&mut s, 0);
+    s.show_facts(&facts);
+    check_eq!((s.form.widget(wallpaper).map(|w| w.items.len()), s.form.value(wallpaper), enabled(&s, wallpaper)), (Some(7), 0, true));
     // Appearance: dark, and another accent color, for this window.
     check_eq!((open(&mut s, APPEARANCE), text(&s, s.title).as_str(), shown(&s, s.dark)), (Some(true), "Appearance", true));
     let dark = s.dark;

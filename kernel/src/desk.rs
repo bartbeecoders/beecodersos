@@ -171,7 +171,7 @@ pub fn open_monitor() -> Result<usize, &'static str> {
 }
 
 /// The folder new windows start in: the data partition if there is one.
-fn home() -> &'static str {
+pub fn home() -> &'static str {
     if storage::has_data() { storage::DATA_DIR } else { "/" }
 }
 
