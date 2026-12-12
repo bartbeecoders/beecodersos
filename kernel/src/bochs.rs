@@ -98,6 +98,10 @@ impl DisplayDriver for Bochs {
         self.framebuffer as *mut u8
     }
 
+    fn can_change(&self) -> bool {
+        true
+    }
+
     fn set_mode(&mut self, width: u32, height: u32) -> Result<Mode, DisplayError> {
         if !display::valid_size(width, height) {
             return Err(DisplayError::BadSize);

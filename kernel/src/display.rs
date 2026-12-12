@@ -124,6 +124,10 @@ pub trait DisplayDriver {
     fn set_mode(&mut self, _width: u32, _height: u32) -> Result<Mode, DisplayError> {
         Err(DisplayError::Fixed)
     }
+    /// Can `set_mode` give another resolution at all?
+    fn can_change(&self) -> bool {
+        false
+    }
 }
 
 type Probe = fn(&[pci::Device]) -> Option<Box<dyn DisplayDriver>>;
@@ -275,6 +279,11 @@ pub fn init() -> (Option<Target>, Vec<String>) {
 pub fn current() -> Option<(&'static str, Mode)> {
     let driver = DRIVER.get().as_ref()?;
     Some((driver.name(), driver.mode()?))
+}
+
+/// Can the driver in use change the resolution (not one the firmware set)?
+pub fn can_change() -> bool {
+    DRIVER.get().as_ref().is_some_and(|driver| driver.can_change())
 }
 
 /// Where the driver in use draws.

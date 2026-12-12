@@ -1,0 +1,62 @@
+# The control panel's place "Appearance", its card "Screen": the
+# resolution, as `display mode` sets it (QEMU's card can change it), and
+# the text size (`display font`). Every window closes with a change, so
+# it asks first; the panel goes on in a new window. A new resolution is
+# tried: Keep saves it; Esc ("Go back") or 15 s without an answer bring
+# the one before back. A terminal window is open too: it goes, and the
+# keys still reach the panel (window numbers are not given twice).
+@disk
+@usb kbd mouse
+$ display
+~ ^mode: 1920x1080
+$ terminal
+~ ^a new terminal window
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "Appearance", the fifth row of the sidebar (the window is
+# 32 px further, the second one open); Tab past the
+# theme, the accent and the wallpaper to the resolution; Up: 1600 x 900.
+@mouse -794 -265
+@button left down
+@button left up
+$ sleep 1
+@keys tab tab tab tab up
+$ sleep 1
+@screenshot 1920x1080 pixels 1,1=a8d0f0
+# "Change" (Enter): laid out anew; the question there: Enter is "Keep".
+@keys ret
+$ sleep 1
+@screenshot 1600x900 pixels 1,1=a8d0f0
+@keys ret
+$ sleep 1
+$ display
+~ ^mode: 1600x900
+$ cat /system/display
+mode 1600x900
+# Down: 1920 x 1080 tried; Esc goes back to 1600 x 900, not saved.
+@keys down ret
+$ sleep 1
+@screenshot 1920x1080 pixels 1,1=a8d0f0
+@keys esc
+$ sleep 1
+@screenshot 1600x900 pixels 1,1=a8d0f0
+$ cat /system/display
+mode 1600x900
+# Down again; no answer: back by itself after 15 s.
+@keys down ret
+$ sleep 1
+@screenshot 1920x1080 pixels 1,1=a8d0f0
+$ sleep 8
+$ sleep 8
+$ display
+~ ^mode: 1600x900
+$ cat /system/display
+mode 1600x900
+# The text size: Tab to it, Down: "Normal (8 x 16)", Enter: saved.
+@keys tab down ret
+$ sleep 1
+$ cat /system/display
+~ ^font 1$
+$ display
+~ ^text: \d+x\d+ characters \(8x16 font\)$

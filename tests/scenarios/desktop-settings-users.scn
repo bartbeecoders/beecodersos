@@ -52,3 +52,25 @@ $ users
 !~ bob
 $ ls /home
 ~ bob
+# A new password for ann, her own: a click on "Password" (beside Remove);
+# the card asks for the current one, then the new one twice. A wrong
+# current one is refused (the keys go to that field again); the right
+# one changes it, as `passwd` does.
+@mouse 356 -225
+@button left down
+@button left up
+$ sleep 1
+@keys tab w r o n g 1 tab b e t t e r 1 tab b e t t e r 1 ret
+$ sleep 3
+@keys s e c r e t 1 tab b e t t e r 1 tab b e t t e r 1 ret
+$ sleep 1
+$& login
+> ann
+> secret1
+> ann
+> better1
+$wait
+~ ^wrong name or password$
+welcome, ann
+$ whoami
+ann (admin)
