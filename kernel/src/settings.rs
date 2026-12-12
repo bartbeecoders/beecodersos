@@ -18,15 +18,16 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The symbols of the places in the sidebar.
-pub const SYMBOLS: [Symbol; 6] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Info];
+pub const SYMBOLS: [Symbol; 7] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::Info];
 
 /// The places in the sidebar, in order.
-pub const PLACES: [&str; 6] = ["System", "Memory", "Desktop", "Network", "Appearance", "About"];
+pub const PLACES: [&str; 7] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "About"];
 /// Where each place is in the sidebar.
 pub const DESKTOP: usize = 2;
 pub const NETWORK: usize = 3;
 pub const APPEARANCE: usize = 4;
-pub const ABOUT: usize = 5;
+pub const UPDATES: usize = 5;
+pub const ABOUT: usize = 6;
 
 /// The files the choices of "Desktop" are saved in: the ones the commands
 /// `desktop tile`, `layout` and `timezone` write, read again at boot.
@@ -41,6 +42,8 @@ pub const MOST_PAPERS: usize = 6;
 /// "dark 2": the theme and the accent color (its place in `ACCENTS`) that
 /// new windows start with.
 pub const THEME_FILE: &str = "/system/theme";
+/// "auto" or "off": what `update auto on|off` saves, read again at boot.
+pub const UPDATE_FILE: &str = "/system/update";
 
 /// The look in use: dark or not, and the accent color.
 static LOOK: crate::ring::Global<(bool, usize)> = crate::ring::Global::new((false, 0));
@@ -106,6 +109,8 @@ pub enum Action {
     FileServer(bool),
     /// The remote desktop (`vnc`), on or off.
     RemoteDesktop(bool),
+    /// Automatic updates (`update auto`), on or off.
+    AutoUpdate(bool),
     /// The wallpaper: the choice with this number in the select (0: none).
     /// `set_wallpaper` carries it out, with the picture's path.
     Wallpaper(usize),
@@ -147,6 +152,13 @@ pub struct Facts {
     pub wallpaper: Option<String>,
     /// The paths of the pictures in the home folder, in name order.
     pub pictures: Vec<String>,
+    /// Does the machine take kernels from the AI host by itself?
+    pub auto_update: bool,
+    /// The link to the AI host (beehive): switched on (`ai on`), and connected.
+    pub hive: (bool, bool),
+    /// The kernel slots, if the machine started from a disk with two: the
+    /// one it runs from, whether that is still a trial, and their state.
+    pub slots: Option<(u8, bool, crate::bootslots::State)>,
 }
 
 impl Facts {
@@ -154,7 +166,9 @@ impl Facts {
     /// question, which takes a moment, so only when the answer is shown.
     /// `pictures`: look for pictures in the home folder too (a wallpaper to
     /// choose): only for the place that shows them.
-    pub fn now(sound: bool, pictures: bool) -> Facts {
+    /// `slots`: read the slots' state from the boot disk too (only for the
+    /// place that shows it).
+    pub fn now(sound: bool, pictures: bool, slots: bool) -> Facts {
         Facts {
             version: format!("{} b{}", crate::OS_VERSION, crate::OS_BUILD),
             processor: crate::cpu::name(),
@@ -175,6 +189,9 @@ impl Facts {
             look: look(),
             wallpaper: saved_wallpaper(),
             pictures: if pictures { home_pictures() } else { Vec::new() },
+            auto_update: crate::update::auto(),
+            hive: (crate::aibridge::enabled(), crate::aibridge::enabled() && crate::aibridge::peer().is_some()),
+            slots: if slots { crate::bootslots::booted_slot().zip(crate::bootslots::state()).map(|(booted, state)| (booted, crate::bootslots::on_trial(), state)) } else { None },
         }
     }
 }
@@ -239,6 +256,9 @@ pub struct Settings {
     pub file_port: usize,
     pub remote_desktop: usize,
     pub remote_port: usize,
+    pub auto_update: usize,
+    pub source: usize,
+    pub slot_values: [usize; 3],
     pub wallpaper: usize,
     /// The pictures the select offers after "None": their paths.
     papers: Vec<String>,
@@ -249,7 +269,7 @@ pub struct Settings {
     /// What the last event asked for, until `take_action`.
     action: Option<Action>,
     /// The widgets of each place's page.
-    pages: [Vec<usize>; 6],
+    pages: [Vec<usize>; 7],
 }
 
 /// What the select says for a time zone.
@@ -261,7 +281,48 @@ fn zone_words(zone: Zone) -> String {
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 6] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "The system on this machine"];
+const ABOUT_PLACE: [&str; 7] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "New kernels, and the two slots they start from", "The system on this machine"];
+
+/// What the rows of the card "Kernel slots" say: the slot running, the
+/// last new kernel and how its trial went, the slot of the next start.
+/// Without slots: why there is nothing to say.
+pub fn slot_rows(slots: Option<(u8, bool, crate::bootslots::State)>) -> [String; 3] {
+    use crate::bootslots::Phase;
+    let Some((booted, trial, state)) = slots else {
+        return [String::from("Not a disk with two slots"), String::from("-"), String::from("-")];
+    };
+    let name = |slot: u8| format!("Slot {}", (slot as char).to_ascii_uppercase());
+    let running = if trial { format!("{}, on trial", name(booted)) } else { name(booted) };
+    let last = match (state.trial, state.phase) {
+        (b'a' | b'b', phase) => format!("b{}, slot {}: {}", state.build, (state.trial as char).to_ascii_uppercase(), match phase {
+            Phase::Ok => "passed",
+            Phase::Failed => "rolled back",
+            Phase::Pending => "starts next",
+            Phase::Armed => "on trial",
+        }),
+        _ => String::from("None yet"),
+    };
+    [running, last, name(state.default)]
+}
+
+/// Where new kernels come from, in a few words (at most `MOST_VALUE`).
+pub fn source_words((enabled, connected): (bool, bool)) -> &'static str {
+    match (enabled, connected) {
+        (false, _) => "The AI host (AI is off)",
+        (true, false) => "The AI host (not connected)",
+        (true, true) => "The AI host",
+    }
+}
+
+/// The most characters a row's value shows, in the narrowest window.
+pub const MOST_VALUE: usize = (CARD_WIDTH - 152 - NARROWEST) / 8;
+
+/// Is this something keys from the host may not do, in the session (the
+/// window) they went to? Switching the remote desktop or automatic
+/// updates on: the commands for them are refused afar too.
+pub fn refused_afar(action: Action, session: Option<u32>) -> bool {
+    matches!(action, Action::RemoteDesktop(true) | Action::AutoUpdate(true)) && session.is_some_and(crate::session::from_host)
+}
 
 impl Settings {
     pub fn new(facts: &Facts) -> Settings {
@@ -275,7 +336,7 @@ impl Settings {
         let title = form.add(Rect::new(CARD_X, 16, 280, 32), PLACES[0], Kind::Heading);
         let about = form.add(Rect::new(CARD_X, 52, CARD_WIDTH, 20), ABOUT_PLACE[0], Kind::Label);
         form.set_ink(about, Ink::Muted);
-        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         // Cards hold what belongs together: 400 wide, 16 from their edges
         // to what is on them. A row on a card is 44 high: its name at the
         // left, what it is (or the widget that sets it) at the right.
@@ -420,6 +481,30 @@ impl Settings {
         form.set_anchor(wallpaper, at_right);
         pages[APPEARANCE].extend([dark, accent, wallpaper, preview, sample, slider, check]);
 
+        // Updates: a switch for automatic updates and where they come
+        // from; under it a card about the two kernel slots (`slots`).
+        card(&mut form, &mut pages[UPDATES], 88, 2 * ROW + 2);
+        name(&mut form, &mut pages[UPDATES], 88, "Automatic updates");
+        let auto_update = form.add(Rect::new(right - 36, 98, 36, 24), "", Kind::Switch { on: false });
+        form.set_tip(auto_update, "Take the kernels the AI host offers, and restart to try each");
+        form.set_anchor(auto_update, at_right);
+        rule(&mut form, &mut pages[UPDATES], 88 + ROW);
+        name(&mut form, &mut pages[UPDATES], 88 + ROW, "Comes from");
+        let source = value(&mut form, &mut pages[UPDATES], 88 + ROW);
+        let slots_name = form.add(Rect::new(CARD_X + 16, 106 + 2 * ROW, 300, 20), "Kernel slots", Kind::Label);
+        form.set_ink(slots_name, Ink::Muted);
+        card(&mut form, &mut pages[UPDATES], 132 + 2 * ROW, 3 * ROW + 2);
+        let mut slot_values = [0; 3];
+        for (i, text) in ["Running from", "Last new kernel", "Next start"].into_iter().enumerate() {
+            let y = 132 + (2 + i) * ROW;
+            name(&mut form, &mut pages[UPDATES], y, text);
+            slot_values[i] = value(&mut form, &mut pages[UPDATES], y);
+            if i > 0 {
+                rule(&mut form, &mut pages[UPDATES], y);
+            }
+        }
+        pages[UPDATES].extend([auto_update, slots_name]);
+
         // About: one card.
         card(&mut form, &mut pages[ABOUT], 88, 202);
         let bee = form.add(Rect::new(CARD_X + 16, 104, 48, 48), "Bee Coders", Kind::Avatar);
@@ -434,7 +519,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -452,7 +537,7 @@ impl Settings {
         // Someone who is no admin sees why the page does not answer.
         let about = match place {
             DESKTOP if self.locked => "For the admins to change; the volume is everyone's",
-            NETWORK | APPEARANCE if self.locked => "For the admins to change",
+            NETWORK | APPEARANCE | UPDATES if self.locked => "For the admins to change",
             _ => ABOUT_PLACE[place],
         };
         self.form.set_text(self.about, about);
@@ -535,6 +620,16 @@ impl Settings {
             self.form.set_theme(theme_of(facts.look));
         }
         self.look = facts.look;
+        // Updates: the switch as the machine has it, where kernels come
+        // from; the slots only while their place is open (read from disk).
+        self.form.set_value(self.auto_update, facts.auto_update as u32);
+        self.form.set_enabled(self.auto_update, !facts.locked);
+        self.form.set_text(self.source, source_words(facts.hive));
+        if self.form.value(self.sidebar) as usize == UPDATES || facts.slots.is_some() {
+            for (id, text) in self.slot_values.into_iter().zip(slot_rows(facts.slots)) {
+                self.form.set_text(id, &text);
+            }
+        }
         // The wallpapers to choose from: the pictures of the home folder,
         // and the one in use if it is from elsewhere (set by the command).
         let mut papers: Vec<String> = facts.pictures.iter().take(MOST_PAPERS).cloned().collect();
@@ -594,6 +689,11 @@ impl Settings {
             Event::Toggled(id, false) if id == self.status_page => self.action = Some(Action::StatusPage(false)),
             Event::Toggled(id, false) if id == self.file_server => self.action = Some(Action::FileServer(false)),
             Event::Toggled(id, false) if id == self.remote_desktop => self.action = Some(Action::RemoteDesktop(false)),
+            Event::Toggled(id, false) if id == self.auto_update => self.action = Some(Action::AutoUpdate(false)),
+            Event::Toggled(id, true) if id == self.auto_update => {
+                self.pending = Some(Action::AutoUpdate(true));
+                self.form.ask("Switch automatic updates on?", "The machine then takes the kernels the\nAI host offers, and restarts by itself\nto try each. One that fails its check\nis rolled back to the kernel before.", &["Cancel", "Switch on"]);
+            }
             Event::Toggled(id, true) if id == self.status_page => {
                 self.pending = Some(Action::StatusPage(true));
                 self.form.ask("Switch the status page on?", "Anyone who can reach this machine can\nread it, and the files in /public,\nwithout a password.", &["Cancel", "Switch on"]);
@@ -612,6 +712,7 @@ impl Settings {
                 Some(Action::StatusPage(_)) => self.form.set_value(self.status_page, 0),
                 Some(Action::FileServer(_)) => self.form.set_value(self.file_server, 0),
                 Some(Action::RemoteDesktop(_)) => self.form.set_value(self.remote_desktop, 0),
+                Some(Action::AutoUpdate(_)) => self.form.set_value(self.auto_update, 0),
                 _ => {}
             },
             Event::Chosen(id, n) if id == self.wallpaper && n <= self.papers.len() => self.action = Some(Action::Wallpaper(n)),
@@ -635,8 +736,13 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
     if matches!(action, Action::Look(..)) && !may_change(storage::handle().as_mut()) {
         return Ok(Some(String::from("For this window: an admin chooses for all")));
     }
+    // As the remote desktop: not switched on by keys from afar.
+    if refused_afar(action, crate::session::current()) {
+        return Err(String::from(FROM_HOST_UPDATES));
+    }
     let file = match action {
         Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) => return Ok(None),
+        Action::AutoUpdate(_) => UPDATE_FILE,
         Action::Look(..) => THEME_FILE,
         // With the picture's path: `set_wallpaper`.
         Action::Wallpaper(_) => return Ok(None),
@@ -670,6 +776,10 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
         Action::Look(dark, accent) => {
             set_look((dark, accent));
             look_text((dark, accent))
+        }
+        Action::AutoUpdate(on) => {
+            crate::update::set_auto(on);
+            String::from(if on { "auto\n" } else { "off\n" })
         }
         Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) => return Ok(None),
     };
@@ -719,7 +829,7 @@ fn serve(action: Action) -> Result<Option<String>, String> {
 /// command is refused afar. A PIN made for it now is said once, in the
 /// words given back (the window shows them in a dialog).
 fn remote_desktop(on: bool) -> Result<Option<String>, String> {
-    if on && crate::session::current().is_some_and(crate::session::from_host) {
+    if refused_afar(Action::RemoteDesktop(on), crate::session::current()) {
         return Err(String::from(FROM_HOST));
     }
     let port = on.then_some(crate::vnc::DEFAULT_PORT);
@@ -730,6 +840,9 @@ fn remote_desktop(on: bool) -> Result<Option<String>, String> {
         (Some(port), None) => format!("Remote desktop on, port {port}, with the PIN it had"),
     }))
 }
+
+/// Why a window the host typed in does not switch automatic updates on.
+pub const FROM_HOST_UPDATES: &str = "Keys from afar went to this window: only the machine's own keyboard switches automatic updates on";
 
 /// Why a window the host typed in does not switch the remote desktop on.
 pub const FROM_HOST: &str = "Keys from afar went to this window: only the machine's own keyboard switches the remote desktop on";
@@ -810,7 +923,7 @@ fn may_change(storage: Option<&mut storage::Storage>) -> bool {
 /// The thread of the control panel's window: until Esc or its close box.
 pub fn run(window: usize) {
     console::pane_pointer(window);
-    let mut settings = Settings::new(&Facts::now(false, false));
+    let mut settings = Settings::new(&Facts::now(false, false, false));
     // The sound card is asked when "Desktop" opens; one that did not
     // answer is not asked again (a start that fails takes a while).
     let mut silent = false;
@@ -854,7 +967,7 @@ pub fn run(window: usize) {
             };
             // A service: its port shows beside the switch.
             // The look: what the system's is now, is what this window knows.
-            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Look(..) | Action::Wallpaper(_));
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_));
             match said {
                 // Words of more than one line (a new PIN): a dialog, to
                 // be read before it goes.
@@ -868,7 +981,8 @@ pub fn run(window: usize) {
         }
         if again {
             let sound = !silent && settings.form.value(settings.sidebar) as usize == DESKTOP;
-            let facts = Facts::now(sound, settings.form.value(settings.sidebar) as usize == APPEARANCE);
+            let place = settings.form.value(settings.sidebar) as usize;
+            let facts = Facts::now(sound, place == APPEARANCE, place == UPDATES);
             silent |= sound && facts.volume.is_none();
             settings.show_facts(&facts);
         }

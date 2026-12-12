@@ -30,10 +30,11 @@ pub enum Symbol {
     Contrast,
     Gear,
     Network,
+    Update,
 }
 
 /// Every symbol with its name, in the order of the gallery.
-pub const ALL: [(Symbol, &str); 19] = [
+pub const ALL: [(Symbol, &str); 20] = [
     (Symbol::Check, "Check"),
     (Symbol::Cross, "Cross"),
     (Symbol::Plus, "Plus"),
@@ -53,6 +54,7 @@ pub const ALL: [(Symbol, &str); 19] = [
     (Symbol::Contrast, "Contrast"),
     (Symbol::Gear, "Gear"),
     (Symbol::Network, "Network"),
+    (Symbol::Update, "Update"),
 ];
 
 impl Symbol {
@@ -77,6 +79,7 @@ impl Symbol {
             Symbol::Contrast => &CONTRAST,
             Symbol::Gear => &GEAR,
             Symbol::Network => &NETWORK,
+            Symbol::Update => &UPDATE,
         }
     }
 
@@ -444,6 +447,26 @@ const NETWORK: Art = [
     b"..#....##....#..",
     b"...##..##..##...",
     b".....######.....",
+];
+
+/// Two arrows that chase each other round: something new replaces the old.
+const UPDATE: Art = [
+    b"................",
+    b".....######..#..",
+    b"...##......###..",
+    b"..#.........##..",
+    b".#.......#####..",
+    b".#..............",
+    b"#...............",
+    b"#...............",
+    b"...............#",
+    b"...............#",
+    b"..............#.",
+    b"..#####.......#.",
+    b"..##.........#..",
+    b"..###......##...",
+    b"..#..######.....",
+    b"................",
 ];
 
 const GEAR: Art = [

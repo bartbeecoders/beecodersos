@@ -38,7 +38,8 @@ const HIVE_FILE: &str = "/system/hive";
 /// "on": the host may run commands here and look at the screen (`ai control on`).
 const CONTROL_FILE: &str = "/system/hive-control";
 /// "auto": fetch new kernels from the host and restart to try them (`update auto on`).
-const UPDATE_FILE: &str = "/system/update";
+/// Shared with the control panel, which writes it too.
+use crate::settings::UPDATE_FILE;
 /// Network settings: "dhcp", "none" or "static IP/PREFIX [GATEWAY]", and
 /// optionally a line "dns ADDRESS[:PORT]". No file: DHCP.
 const NET_FILE: &str = "/system/net";
