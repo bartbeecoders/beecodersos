@@ -7497,6 +7497,55 @@ fn ui_settings() -> TestResult {
     // Someone who is no admin sees the list, and changes nothing.
     s.show_facts(&Facts { accounts: two, me: Some(String::from("bob")), locked: true, ..facts.clone() });
     check!(!enabled(&s, s.add) && !enabled(&s, s.remove) && !enabled(&s, s.new_name) && text(&s, s.about).contains("admins"));
+    // But a new password of their own: not another's. The card asks for
+    // the current one where the name was, and the new one twice.
+    s.form.set_value(s.accounts_list, 0);
+    check_eq!((enabled(&s, s.password), s.event(Event::Clicked(s.password)), s.form.noticed()), (true, false, Some("Only an admin sets another's password: choose your own")));
+    s.form.set_value(s.accounts_list, 1);
+    s.event(Event::Clicked(s.password));
+    let hint = s.form.widget(s.new_name).map(|w| (w.hint.clone(), w.secret)).unwrap_or_default();
+    check_eq!((text(&s, s.add).as_str(), text(&s, s.password).as_str(), hint, shown(&s, s.new_admin)), ("Change", "Cancel", (String::from("Current password"), true), false));
+    check!(enabled(&s, s.new_name) && enabled(&s, s.new_password) && enabled(&s, s.add) && !enabled(&s, s.remove));
+    s.form.set_text(s.new_password, "better1");
+    s.form.set_text(s.new_again, "better1");
+    check_eq!((s.event(Event::Clicked(s.add)), s.take_action(), s.form.noticed()), (false, None, Some("Type the current password first")));
+    s.form.set_text(s.new_name, "old-one");
+    check_eq!((s.event(Event::Clicked(s.add)), s.take_action(), s.new_password()), (false, Some(Action::SetPassword), Some((String::from("bob"), Some(String::from("old-one")), String::from("better1")))));
+    // Cancel: a new account again, the fields empty (the current
+    // password too).
+    s.event(Event::Clicked(s.password));
+    check_eq!((text(&s, s.add).as_str(), text(&s, s.new_name).as_str(), text(&s, s.new_password).as_str(), s.new_password(), shown(&s, s.new_admin)), ("Add", "", "", None, true));
+    // Someone else logged in meanwhile, or another place chosen: the card
+    // is for a new account again, nothing typed stays.
+    let two = alloc::vec![(String::from("ann"), true), (String::from("bob"), false)];
+    s.event(Event::Clicked(s.password));
+    s.form.set_text(s.new_name, "old-one");
+    s.show_facts(&Facts { accounts: two.clone(), me: Some(String::from("ann")), ..facts.clone() });
+    check_eq!((s.new_password(), text(&s, s.new_name).as_str(), text(&s, s.add).as_str()), (None, "", "Add"));
+    s.show_facts(&Facts { accounts: two.clone(), me: Some(String::from("bob")), locked: true, ..facts.clone() });
+    s.form.set_value(s.accounts_list, 1);
+    s.event(Event::Clicked(s.password));
+    s.form.set_text(s.new_name, "old-one");
+    s.event(Event::Chosen(s.sidebar, AI));
+    s.event(Event::Chosen(s.sidebar, USERS));
+    check_eq!((s.new_password(), text(&s, s.new_name).as_str()), (None, ""));
+    // A disabled widget does not get the keys.
+    s.form.set_focus(s.remove);
+    check!(s.form.focus() != Some(s.remove));
+    // An admin sets another's: its name shows, not to be typed over, and
+    // no current password.
+    s.show_facts(&Facts { accounts: alloc::vec![(String::from("ann"), true), (String::from("bob"), false)], me: Some(String::from("ann")), ..facts.clone() });
+    s.form.set_value(s.accounts_list, 1);
+    s.event(Event::Clicked(s.password));
+    check_eq!((text(&s, s.new_name).as_str(), enabled(&s, s.new_name), enabled(&s, s.new_password)), ("bob", false, true));
+    s.form.set_text(s.new_password, "short");
+    s.form.set_text(s.new_again, "short");
+    check_eq!((s.event(Event::Clicked(s.add)), s.take_action(), s.form.noticed()), (false, None, Some("A password needs at least 6 characters")));
+    s.form.set_text(s.new_password, "bobs-new");
+    s.form.set_text(s.new_again, "bobs-new");
+    check_eq!((s.event(Event::Submitted(s.new_again)), s.take_action(), s.new_password()), (false, Some(Action::SetPassword), Some((String::from("bob"), None, String::from("bobs-new")))));
+    s.set_changing(None);
+    check!(refused_afar(Action::SetPassword, Some(window)));
     s.show_facts(&facts);
     check_eq!((account_row("a", true, false).as_str(), account_row("b", false, true).as_str(), account_row("c", false, false).as_str()), ("a  (admin)", "b  (you)", "c"));
     check_eq!(check_account("ann", "secret", "secret", &["bob"]), Ok(()));

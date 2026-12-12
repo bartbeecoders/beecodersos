@@ -2201,7 +2201,10 @@ desktop.
   admin or not; the first is an admin and logs in whoever made it at the
   machine, which the console's shell then knows too) and removes the
   chosen one as `userdel` does, after a question; not the account logged
-  in here, nor the last admin. For admins once there are accounts
+  in here, nor the last admin. For admins once there are accounts.
+  "Password" (a key) gives the chosen account a new one, as `passwd`
+  does: your own after the current one (a wrong one waits 2 s, as the
+  login does), another's as an admin; Cancel goes back to a new account
   (`desktop-settings-users.scn`).
   Its page "System" has Restart and Shut down under the numbers, which do
   what `reboot` and `shutdown` do (noted in the event log the same way),
