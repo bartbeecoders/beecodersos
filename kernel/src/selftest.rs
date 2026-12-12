@@ -7220,13 +7220,13 @@ fn ui_sidebar() -> TestResult {
 
 fn ui_settings() -> TestResult {
     use crate::layouts::Layout;
-    use crate::settings::{share_text, short_processor, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, WIDEST};
+    use crate::settings::{share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, WIDEST};
     use crate::time::Zone;
     check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new() };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7419,9 +7419,47 @@ fn ui_settings() -> TestResult {
     for bad in ["", "dark", "dark 5", "dark -1", "grey 1", "light 1 2", "dark x", "\u{0}"] {
         check_eq!(parse_look(bad), None);
     }
-    // About, by the keys: the sidebar has them after the click.
+    // Updates, by the keys: the sidebar has them after the click. The
+    // switch is as the machine has it; switching on asks first, off not.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
-    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[5]), ("About", true, "About"));
+    check_eq!((text(&s, s.title).as_str(), shown(&s, s.auto_update), shown(&s, s.site), PLACES[UPDATES]), ("Updates", true, false, "Updates"));
+    use crate::bootslots::{Phase, State};
+    let state = State { good: b'a', trial: b'b', phase: Phase::Failed, build: 557, default: b'a' };
+    s.show_facts(&Facts { auto_update: true, hive: (true, true), slots: Some((b'a', false, state)), ..facts.clone() });
+    check_eq!((s.form.value(s.auto_update), text(&s, s.source).as_str(), text(&s, s.slot_values[0]).as_str(), text(&s, s.slot_values[1]).as_str(), text(&s, s.slot_values[2]).as_str()), (1, "The AI host", "Slot A", "b557, slot B: rolled back", "Slot A"));
+    check_eq!((s.event(Event::Toggled(s.auto_update, false)), s.take_action(), s.form.popup()), (false, Some(Action::AutoUpdate(false)), false));
+    s.form.set_value(s.auto_update, 1);
+    s.event(Event::Toggled(s.auto_update, true));
+    check_eq!((s.form.popup(), s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action(), s.form.value(s.auto_update)), (true, Some(false), None, 0));
+    s.form.set_value(s.auto_update, 1);
+    s.event(Event::Toggled(s.auto_update, true));
+    check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (Some(false), Some(Action::AutoUpdate(true))));
+    s.show_facts(&Facts { locked: true, ..facts.clone() });
+    check!(!enabled(&s, s.auto_update) && text(&s, s.about).contains("admins") && text(&s, s.slot_values[0]) == "Not a disk with two slots");
+    s.show_facts(&facts);
+    // The words of the rows, as a trial goes.
+    check_eq!(slot_rows(Some((b'b', true, State { good: b'a', trial: b'b', phase: Phase::Armed, build: 9, default: b'a' }))), [String::from("Slot B, on trial"), String::from("b9, slot B: on trial"), String::from("Slot A")]);
+    check_eq!(slot_rows(Some((b'a', false, State { good: b'a', trial: b'-', phase: Phase::Ok, build: 0, default: b'a' })))[1].as_str(), "None yet");
+    check_eq!(slot_rows(Some((b'a', false, State { good: b'b', trial: b'b', phase: Phase::Pending, build: 12, default: b'b' })))[1].as_str(), "b12, slot B: starts next");
+    check_eq!((source_words((false, true)), source_words((true, false)), source_words((true, true))), ("The AI host (AI is off)", "The AI host (not connected)", "The AI host"));
+    // Every value fits its row, in the narrowest window too (a build of
+    // five digits included).
+    let longest = State { good: b'a', trial: b'b', phase: Phase::Pending, build: 99_999, default: b'b' };
+    for words in slot_rows(Some((b'b', true, longest))).iter().chain(slot_rows(None).iter()).map(String::as_str).chain([source_words((false, false)), source_words((true, false))]) {
+        check!(words.chars().count() <= crate::settings::MOST_VALUE);
+    }
+    // Keys from the host: a window they went to does not switch the remote
+    // desktop or automatic updates on; off it may, and an unmarked window may.
+    use crate::settings::refused_afar;
+    let window = crate::session::open().ok_or("no session")?;
+    let before = [refused_afar(Action::AutoUpdate(true), Some(window)), refused_afar(Action::RemoteDesktop(true), Some(window)), refused_afar(Action::AutoUpdate(true), None)];
+    crate::session::mark_from_host(window);
+    let after = [refused_afar(Action::AutoUpdate(true), Some(window)), refused_afar(Action::RemoteDesktop(true), Some(window)), refused_afar(Action::AutoUpdate(false), Some(window)), refused_afar(Action::Tile(true), Some(window))];
+    crate::session::remove(window);
+    check_eq!((before, after), ([false, false, false], [true, true, false, false]));
+    // About: one more down.
+    check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
+    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[6]), ("About", true, "About"));
     // Refresh asks for the numbers again.
     check!(s.event(Event::Clicked(s.refresh)));
     // The window's size: laid out for 640 x 400, the card of "Desktop" is

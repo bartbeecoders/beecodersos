@@ -1,0 +1,43 @@
+# The control panel's place "Updates": a switch for automatic updates
+# (`update auto on|off`, saved in /system/update), which asks first, and
+# where kernels come from. Started from a plain disk, the card about the
+# kernel slots says there are none (the HP shows them).
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ update auto
+automatic updates: off ('update auto on' allows them)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "Updates", the sixth row of the sidebar; its switch is at
+# 602..638, 160..184: off (gray). The symbol of the row has the accent.
+@mouse -826 -259
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 628,172=b4bfcd 138,272=bfcfe1
+# Tab to the switch, Space: the question; Esc, and nothing changes.
+@keys tab spc
+$ sleep 1
+@keys esc
+$ sleep 1
+$ update auto
+automatic updates: off ('update auto on' allows them)
+# Space and Enter ("Switch on"): on, and saved as the command saves it.
+@keys spc ret
+$ sleep 1
+@screenshot 1920x1080 pixels 612,172=3a6ea5
+$ update auto
+automatic updates: on
+$ cat /system/update
+auto
+# Space: off at once.
+@keys spc
+$ sleep 1
+$ update auto
+automatic updates: off ('update auto on' allows them)
+$ cat /system/update
+off
+@screenshot 1920x1080 pixels 628,172=b4bfcd
