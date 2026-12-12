@@ -18,16 +18,17 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// The symbols of the places in the sidebar.
-pub const SYMBOLS: [Symbol; 7] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::Info];
+pub const SYMBOLS: [Symbol; 8] = [Symbol::Chip, Symbol::Memory, Symbol::Home, Symbol::Network, Symbol::Contrast, Symbol::Update, Symbol::Star, Symbol::Info];
 
 /// The places in the sidebar, in order.
-pub const PLACES: [&str; 7] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "About"];
+pub const PLACES: [&str; 8] = ["System", "Memory", "Desktop", "Network", "Appearance", "Updates", "Users", "About"];
 /// Where each place is in the sidebar.
 pub const DESKTOP: usize = 2;
 pub const NETWORK: usize = 3;
 pub const APPEARANCE: usize = 4;
 pub const UPDATES: usize = 5;
-pub const ABOUT: usize = 6;
+pub const USERS: usize = 6;
+pub const ABOUT: usize = 7;
 
 /// The files the choices of "Desktop" are saved in: the ones the commands
 /// `desktop tile`, `layout` and `timezone` write, read again at boot.
@@ -111,6 +112,11 @@ pub enum Action {
     RemoteDesktop(bool),
     /// Automatic updates (`update auto`), on or off.
     AutoUpdate(bool),
+    /// A new account (`useradd`): its name, password and whether it is an
+    /// admin are in the form; `Settings::new_account` gives them.
+    AddUser,
+    /// Remove the account with this place in the list (`userdel`).
+    RemoveUser(usize),
     /// The wallpaper: the choice with this number in the select (0: none).
     /// `set_wallpaper` carries it out, with the picture's path.
     Wallpaper(usize),
@@ -159,6 +165,10 @@ pub struct Facts {
     /// The kernel slots, if the machine started from a disk with two: the
     /// one it runs from, whether that is still a trial, and their state.
     pub slots: Option<(u8, bool, crate::bootslots::State)>,
+    /// The accounts, in their order, and whether each is an admin.
+    pub accounts: Vec<(String, bool)>,
+    /// Who is logged in at the console.
+    pub me: Option<String>,
 }
 
 impl Facts {
@@ -191,6 +201,8 @@ impl Facts {
             pictures: if pictures { home_pictures() } else { Vec::new() },
             auto_update: crate::update::auto(),
             hive: (crate::aibridge::enabled(), crate::aibridge::enabled() && crate::aibridge::peer().is_some()),
+            accounts: storage::handle().map(|mut storage| crate::users::load(&mut storage).into_iter().map(|user| { let admin = user.is_admin(); (user.name, admin) }).collect()).unwrap_or_default(),
+            me: crate::users::console_user().map(|user| user.name),
             slots: if slots { crate::bootslots::booted_slot().zip(crate::bootslots::state()).map(|(booted, state)| (booted, crate::bootslots::on_trial(), state)) } else { None },
         }
     }
@@ -268,8 +280,18 @@ pub struct Settings {
     pending: Option<Action>,
     /// What the last event asked for, until `take_action`.
     action: Option<Action>,
+    pub accounts_list: usize,
+    pub no_accounts: usize,
+    pub remove: usize,
+    pub new_name: usize,
+    pub new_password: usize,
+    pub new_again: usize,
+    pub new_admin: usize,
+    pub add: usize,
+    /// The names in the list, in its order.
+    names: Vec<String>,
     /// The widgets of each place's page.
-    pages: [Vec<usize>; 7],
+    pages: [Vec<usize>; 8],
 }
 
 /// What the select says for a time zone.
@@ -281,7 +303,7 @@ fn zone_words(zone: Zone) -> String {
 }
 
 /// What each place says under its name.
-const ABOUT_PLACE: [&str; 7] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "New kernels, and the two slots they start from", "The system on this machine"];
+const ABOUT_PLACE: [&str; 8] = ["This machine, right now", "What is in use, and what is free", "Windows, keyboard, clock and sound", "The address, and what others may reach here", "Light or dark, and a color: for every window", "New kernels, and the two slots they start from", "Who may log in, and who may change the system", "The system on this machine"];
 
 /// What the rows of the card "Kernel slots" say: the slot running, the
 /// last new kernel and how its trial went, the slot of the next start.
@@ -305,6 +327,41 @@ pub fn slot_rows(slots: Option<(u8, bool, crate::bootslots::State)>) -> [String;
     [running, last, name(state.default)]
 }
 
+/// What the list of accounts says of one: its name, and what it is.
+pub fn account_row(name: &str, admin: bool, me: bool) -> String {
+    match (admin, me) {
+        (true, true) => format!("{name}  (admin, you)"),
+        (true, false) => format!("{name}  (admin)"),
+        (false, true) => format!("{name}  (you)"),
+        (false, false) => String::from(name),
+    }
+}
+
+/// Is this a new account that can be made, as `useradd` would? The words
+/// say why not.
+pub fn check_account(name: &str, password: &str, again: &str, names: &[&str]) -> Result<(), &'static str> {
+    if !crate::users::valid_name(name) {
+        return Err("A name: a lowercase letter, then up to 15 letters, digits, - or _");
+    }
+    if names.contains(&name) {
+        return Err("There is an account with that name already");
+    }
+    if names.len() >= crate::users::MAX_USERS {
+        return Err("Too many accounts");
+    }
+    if password.chars().count() < crate::users::MIN_PASSWORD {
+        return Err("A password needs at least 6 characters");
+    }
+    // In bytes, as the login counts them (é is two).
+    if password.len() > crate::users::MAX_PASSWORD {
+        return Err("That password is too long");
+    }
+    if password != again {
+        return Err("The two passwords differ");
+    }
+    Ok(())
+}
+
 /// Where new kernels come from, in a few words (at most `MOST_VALUE`).
 pub fn source_words((enabled, connected): (bool, bool)) -> &'static str {
     match (enabled, connected) {
@@ -319,10 +376,15 @@ pub const MOST_VALUE: usize = (CARD_WIDTH - 152 - NARROWEST) / 8;
 
 /// Is this something keys from the host may not do, in the session (the
 /// window) they went to? Switching the remote desktop or automatic
-/// updates on: the commands for them are refused afar too.
+/// updates on (the commands for them are refused afar too), and making or
+/// removing accounts: a host must not give itself an admin with a password
+/// it knows, nor lock the owner out.
 pub fn refused_afar(action: Action, session: Option<u32>) -> bool {
-    matches!(action, Action::RemoteDesktop(true) | Action::AutoUpdate(true)) && session.is_some_and(crate::session::from_host)
+    matches!(action, Action::RemoteDesktop(true) | Action::AutoUpdate(true) | Action::AddUser | Action::RemoveUser(_)) && session.is_some_and(crate::session::from_host)
 }
+
+/// Why a window the host typed in does not change the accounts.
+pub const FROM_HOST_USERS: &str = "Keys from afar went to this window: only the machine's own keyboard changes the accounts";
 
 impl Settings {
     pub fn new(facts: &Facts) -> Settings {
@@ -336,7 +398,7 @@ impl Settings {
         let title = form.add(Rect::new(CARD_X, 16, 280, 32), PLACES[0], Kind::Heading);
         let about = form.add(Rect::new(CARD_X, 52, CARD_WIDTH, 20), ABOUT_PLACE[0], Kind::Label);
         form.set_ink(about, Ink::Muted);
-        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let mut pages = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         // Cards hold what belongs together: 400 wide, 16 from their edges
         // to what is on them. A row on a card is 44 high: its name at the
         // left, what it is (or the widget that sets it) at the right.
@@ -505,6 +567,41 @@ impl Settings {
         }
         pages[UPDATES].extend([auto_update, slots_name]);
 
+        // Users: the accounts in a list on a card (Remove beside the
+        // place's name acts on the chosen one); under it a card to make a
+        // new one, as `useradd` does: name, password twice, admin or not.
+        card(&mut form, &mut pages[USERS], 88, 116);
+        let accounts_list = form.add_list(Rect::new(CARD_X + 8, 96, CARD_WIDTH - 16, 100), &[]);
+        form.set_anchor(accounts_list, wide);
+        let no_accounts = form.add(Rect::new(CARD_X + 16, 104, CARD_WIDTH - 32, 60), "No accounts yet: anyone at this machine may change everything. The first account made is an admin, and the console asks for it at boot.", Kind::Paragraph);
+        form.set_ink(no_accounts, Ink::Muted);
+        form.set_anchor(no_accounts, wide);
+        let remove = form.add(Rect::new(CARD_X + CARD_WIDTH - 104, 16, 104, 32), "Remove", Kind::Button { primary: false });
+        form.set_danger(remove, true);
+        form.set_icon(remove, Some(Symbol::Trash));
+        form.set_tip(remove, "Remove the chosen account; its home folder stays");
+        form.set_anchor(remove, at_right);
+        let new_words = form.add(Rect::new(CARD_X + 16, 220, 300, 20), "New account", Kind::Label);
+        form.set_ink(new_words, Ink::Muted);
+        // Fields 168 wide in two columns: they fit the narrowest card.
+        card(&mut form, &mut pages[USERS], 246, 3 * ROW + 8);
+        let field = |form: &mut Form, x: usize, y: usize, hint: &str| {
+            let field = form.add(Rect::new(x, y, 168, 32), "", Kind::Field { cursor: 0 });
+            form.set_hint(field, hint);
+            field
+        };
+        let new_name = field(&mut form, CARD_X + 16, 258, "Name");
+        let new_password = field(&mut form, CARD_X + 192, 258, "Password");
+        let new_again = field(&mut form, CARD_X + 192, 298, "The same again");
+        form.set_secret(new_password, true);
+        form.set_secret(new_again, true);
+        let new_admin = form.add(Rect::new(CARD_X + 16, 302, 120, 24), "Admin", Kind::Checkbox { on: false });
+        form.set_tip(new_admin, "May change the system's settings, and the accounts");
+        let add = form.add(Rect::new(right - 104, 342, 104, 32), "Add", Kind::Button { primary: true });
+        form.set_icon(add, Some(Symbol::Plus));
+        form.set_anchor(add, at_right);
+        pages[USERS].extend([accounts_list, no_accounts, remove, new_words, new_name, new_password, new_again, new_admin, add]);
+
         // About: one card.
         card(&mut form, &mut pages[ABOUT], 88, 202);
         let bee = form.add(Rect::new(CARD_X + 16, 104, 48, 48), "Bee Coders", Kind::Avatar);
@@ -519,7 +616,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, accounts_list, no_accounts, remove, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -537,7 +634,7 @@ impl Settings {
         // Someone who is no admin sees why the page does not answer.
         let about = match place {
             DESKTOP if self.locked => "For the admins to change; the volume is everyone's",
-            NETWORK | APPEARANCE | UPDATES if self.locked => "For the admins to change",
+            NETWORK | APPEARANCE | UPDATES | USERS if self.locked => "For the admins to change",
             _ => ABOUT_PLACE[place],
         };
         self.form.set_text(self.about, about);
@@ -546,7 +643,7 @@ impl Settings {
     /// Is this widget left out of its page, as things are? (A meter with
     /// nothing to measure looks broken, a slider with nothing to set too.)
     fn absent(&self, id: usize) -> bool {
-        (id == self.swap_meter && !self.swap_on) || (id == self.swap_hint && self.swap_on) || ((id == self.volume || id == self.volume_text) && !self.sound) || (id == self.no_sound && self.sound)
+        (id == self.accounts_list && self.names.is_empty()) || (id == self.no_accounts && !self.names.is_empty()) || (id == self.remove && self.names.is_empty()) || (id == self.swap_meter && !self.swap_on) || (id == self.swap_hint && self.swap_on) || ((id == self.volume || id == self.volume_text) && !self.sound) || (id == self.no_sound && self.sound)
     }
 
     /// The picture of a choice of the wallpaper select: `Some(None)` for
@@ -556,6 +653,28 @@ impl Settings {
             0 => Some(None),
             n => self.papers.get(n - 1).map(|path| Some(path.as_str())),
         }
+    }
+
+    /// The new account in the form: name, password, admin or not.
+    pub fn new_account(&self) -> (String, String, bool) {
+        let text = |id: usize| self.form.widget(id).map_or(String::new(), |w| w.text.clone());
+        (String::from(text(self.new_name).trim()), text(self.new_password), self.form.value(self.new_admin) != 0)
+    }
+
+    /// The passwords out of the form; `all`: the name and Admin too.
+    pub fn clear_account(&mut self, all: bool) {
+        for id in [self.new_password, self.new_again] {
+            self.form.set_text(id, "");
+        }
+        if all {
+            self.form.set_text(self.new_name, "");
+            self.form.set_value(self.new_admin, 0);
+        }
+    }
+
+    /// The name of the account with this place in the list.
+    pub fn account(&self, at: usize) -> Option<&str> {
+        self.names.get(at).map(String::as_str)
     }
 
     /// What the last event asked to change on the machine, once.
@@ -622,6 +741,19 @@ impl Settings {
         self.look = facts.look;
         // Updates: the switch as the machine has it, where kernels come
         // from; the slots only while their place is open (read from disk).
+        // Users: the list as the machine has it; the same one chosen.
+        let names: Vec<String> = facts.accounts.iter().map(|(name, _)| name.clone()).collect();
+        // Not while a question about one of them is open: the answer is
+        // about the row it named.
+        if names != self.names && !self.form.popup() {
+            let chosen = self.names.get(self.form.value(self.accounts_list) as usize).and_then(|name| names.iter().position(|n| n == name));
+            self.form.set_items(self.accounts_list, facts.accounts.iter().map(|(name, admin)| account_row(name, *admin, facts.me.as_deref() == Some(name))).collect());
+            self.form.set_value(self.accounts_list, chosen.unwrap_or(0) as u32);
+            self.names = names;
+        }
+        for id in [self.remove, self.new_name, self.new_password, self.new_again, self.new_admin, self.add] {
+            self.form.set_enabled(id, !facts.locked);
+        }
         self.form.set_value(self.auto_update, facts.auto_update as u32);
         self.form.set_enabled(self.auto_update, !facts.locked);
         self.form.set_text(self.source, source_words(facts.hive));
@@ -690,6 +822,23 @@ impl Settings {
             Event::Toggled(id, false) if id == self.file_server => self.action = Some(Action::FileServer(false)),
             Event::Toggled(id, false) if id == self.remote_desktop => self.action = Some(Action::RemoteDesktop(false)),
             Event::Toggled(id, false) if id == self.auto_update => self.action = Some(Action::AutoUpdate(false)),
+            // A new account: checked here first, as `useradd` checks.
+            Event::Clicked(id) if id == self.add => {
+                let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+                let text = |id: usize| self.form.widget(id).map_or(String::new(), |w| w.text.clone());
+                match check_account(text(self.new_name).trim(), &text(self.new_password), &text(self.new_again), &names) {
+                    Ok(()) => self.action = Some(Action::AddUser),
+                    Err(why) => self.form.notice(why),
+                }
+            }
+            Event::Submitted(id) if id == self.new_again => return self.event(Event::Clicked(self.add)),
+            Event::Clicked(id) if id == self.remove => {
+                let at = self.form.value(self.accounts_list) as usize;
+                if let Some(name) = self.names.get(at) {
+                    self.pending = Some(Action::RemoveUser(at));
+                    self.form.ask(&format!("Remove the account {name}?"), "It can no longer log in. Its home folder\nand its files stay.", &["Cancel", "Remove"]);
+                }
+            }
             Event::Toggled(id, true) if id == self.auto_update => {
                 self.pending = Some(Action::AutoUpdate(true));
                 self.form.ask("Switch automatic updates on?", "The machine then takes the kernels the\nAI host offers, and restarts by itself\nto try each. One that fails its check\nis rolled back to the kernel before.", &["Cancel", "Switch on"]);
@@ -743,6 +892,8 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
     let file = match action {
         Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) => return Ok(None),
         Action::AutoUpdate(_) => UPDATE_FILE,
+        // With what the form holds: `add_account`, `remove_account`.
+        Action::AddUser | Action::RemoveUser(_) => return Ok(None),
         Action::Look(..) => THEME_FILE,
         // With the picture's path: `set_wallpaper`.
         Action::Wallpaper(_) => return Ok(None),
@@ -781,7 +932,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
             crate::update::set_auto(on);
             String::from(if on { "auto\n" } else { "off\n" })
         }
-        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) => return Ok(None),
+        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) => return Ok(None),
     };
     let Some(mut storage) = storage else { return Ok(Some(String::from("No disk to save it on"))) };
     let mut fs = storage.fs();
@@ -910,6 +1061,52 @@ pub fn set_wallpaper(path: Option<&str>) -> Result<Option<String>, String> {
     })))
 }
 
+/// Make an account, as `useradd` does: for admins once the machine has
+/// accounts; the first one is an admin whatever was chosen, and whoever
+/// made it at this machine is logged in as it (not keys from afar).
+pub fn add_account(name: &str, password: &str, admin: bool) -> Result<Option<String>, String> {
+    let Some(mut storage) = storage::handle() else { return Err(String::from("No disk to keep accounts on")) };
+    if !may_change(Some(&mut storage)) {
+        return Err(String::from(ADMINS_ONLY));
+    }
+    let mut accounts = crate::users::load(&mut storage);
+    let names: Vec<&str> = accounts.iter().map(|user| user.name.as_str()).collect();
+    check_account(name, password, password, &names).map_err(String::from)?;
+    let first = accounts.is_empty();
+    let groups: &[&str] = if admin || first { &[crate::users::ADMIN] } else { &[] };
+    let user = crate::users::User::new(name, groups, &crate::users::new_salt(), password);
+    accounts.push(user.clone());
+    crate::users::save(&mut storage, &accounts)?;
+    let _ = storage.fs().mkdir_all(&format!("/home/{name}"));
+    drop(storage);
+    if first && !crate::session::current().is_some_and(crate::session::from_host) {
+        crate::users::set_console_user(Some(user));
+        return Ok(Some(format!("Account {name} made, an admin: you are logged in as it")));
+    }
+    Ok(Some(format!("Account {name} made{}", if groups.is_empty() { "" } else { ", an admin" })))
+}
+
+/// Remove an account, as `userdel` does (its home folder stays): for
+/// admins; not the last admin while others are left, and not the one
+/// logged in here (that would lock this window out).
+pub fn remove_account(name: &str) -> Result<Option<String>, String> {
+    let Some(mut storage) = storage::handle() else { return Err(String::from("No disk with accounts")) };
+    if !may_change(Some(&mut storage)) {
+        return Err(String::from(ADMINS_ONLY));
+    }
+    if crate::users::console_user().is_some_and(|me| me.name == name) {
+        return Err(String::from("You are logged in as it: another admin removes it"));
+    }
+    let mut accounts = crate::users::load(&mut storage);
+    let at = accounts.iter().position(|user| user.name == name).ok_or("No such account")?;
+    let removed = accounts.remove(at);
+    if removed.is_admin() && !accounts.is_empty() && !accounts.iter().any(crate::users::User::is_admin) {
+        return Err(String::from("That is the last admin: make another admin first"));
+    }
+    crate::users::save(&mut storage, &accounts)?;
+    Ok(Some(format!("Account {name} removed; its home folder stays")))
+}
+
 /// What is said when someone who is no admin tries.
 pub const ADMINS_ONLY: &str = "Only an admin may change this";
 
@@ -963,11 +1160,21 @@ pub fn run(window: usize) {
             // chosen goes back to how the machine is.
             let said = match action {
                 Action::Wallpaper(choice) => settings.paper(choice).map_or(Ok(None), set_wallpaper),
+                Action::AddUser | Action::RemoveUser(_) if refused_afar(action, crate::session::current()) => Err(String::from(FROM_HOST_USERS)),
+                Action::AddUser => {
+                    let (name, password, admin) = settings.new_account();
+                    let made = add_account(&name, &password, admin);
+                    // Made: the form is empty again; refused: at least
+                    // the passwords do not stay behind.
+                    settings.clear_account(made.is_ok());
+                    made
+                }
+                Action::RemoveUser(at) => settings.account(at).map(String::from).map_or(Ok(None), |name| remove_account(&name)),
                 _ => apply(action),
             };
             // A service: its port shows beside the switch.
             // The look: what the system's is now, is what this window knows.
-            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_));
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_));
             match said {
                 // Words of more than one line (a new PIN): a dialog, to
                 // be read before it goes.

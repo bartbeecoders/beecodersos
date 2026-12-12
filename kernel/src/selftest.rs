@@ -7220,13 +7220,13 @@ fn ui_sidebar() -> TestResult {
 
 fn ui_settings() -> TestResult {
     use crate::layouts::Layout;
-    use crate::settings::{share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, WIDEST};
+    use crate::settings::{account_row, check_account, share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, USERS, WIDEST};
     use crate::time::Zone;
     check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7454,12 +7454,63 @@ fn ui_settings() -> TestResult {
     let window = crate::session::open().ok_or("no session")?;
     let before = [refused_afar(Action::AutoUpdate(true), Some(window)), refused_afar(Action::RemoteDesktop(true), Some(window)), refused_afar(Action::AutoUpdate(true), None)];
     crate::session::mark_from_host(window);
-    let after = [refused_afar(Action::AutoUpdate(true), Some(window)), refused_afar(Action::RemoteDesktop(true), Some(window)), refused_afar(Action::AutoUpdate(false), Some(window)), refused_afar(Action::Tile(true), Some(window))];
+    let after = [refused_afar(Action::AutoUpdate(true), Some(window)), refused_afar(Action::RemoteDesktop(true), Some(window)), refused_afar(Action::AutoUpdate(false), Some(window)), refused_afar(Action::Tile(true), Some(window)), refused_afar(Action::AddUser, Some(window)), refused_afar(Action::RemoveUser(0), Some(window))];
     crate::session::remove(window);
-    check_eq!((before, after), ([false, false, false], [true, true, false, false]));
+    check_eq!((before, after), ([false, false, false], [true, true, false, false, true, true]));
+    // Users, one more down. No accounts: words instead of the list, and
+    // no Remove; then two, one chosen, Remove asks first.
+    check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
+    check_eq!((text(&s, s.title).as_str(), PLACES[USERS], shown(&s, s.accounts_list), shown(&s, s.no_accounts), shown(&s, s.remove), shown(&s, s.add)), ("Users", "Users", false, true, false, true));
+    let two = alloc::vec![(String::from("ann"), true), (String::from("bob"), false)];
+    s.show_facts(&Facts { accounts: two.clone(), me: Some(String::from("ann")), ..facts.clone() });
+    check_eq!((shown(&s, s.accounts_list), shown(&s, s.no_accounts), shown(&s, s.remove)), (true, false, true));
+    let items = s.form.widget(s.accounts_list).map(|w| w.items.clone()).unwrap_or_default();
+    check_eq!(items, alloc::vec![String::from("ann  (admin, you)"), String::from("bob")]);
+    s.form.set_value(s.accounts_list, 1);
+    check_eq!((s.event(Event::Clicked(s.remove)), s.take_action(), s.form.popup()), (false, None, true));
+    check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action(), s.account(1)), (Some(false), Some(Action::RemoveUser(1)), Some("bob")));
+    // The same list again keeps the choice; a new account: checked first.
+    s.show_facts(&Facts { accounts: two.clone(), me: Some(String::from("ann")), ..facts.clone() });
+    check_eq!(s.form.value(s.accounts_list), 1);
+    s.form.set_text(s.new_name, "cy");
+    s.form.set_text(s.new_password, "secret1");
+    s.form.set_text(s.new_again, "secret2");
+    check_eq!((s.event(Event::Clicked(s.add)), s.take_action(), s.form.noticed()), (false, None, Some("The two passwords differ")));
+    s.form.set_text(s.new_again, "secret1");
+    s.form.set_value(s.new_admin, 1);
+    check_eq!((s.event(Event::Submitted(s.new_again)), s.take_action(), s.new_account()), (false, Some(Action::AddUser), (String::from("cy"), String::from("secret1"), true)));
+    s.clear_account(false);
+    check_eq!(s.new_account(), (String::from("cy"), String::new(), true));
+    s.clear_account(true);
+    check_eq!(s.new_account(), (String::new(), String::new(), false));
+    // While the question is open the list stays as it was (the answer is
+    // about the row it named).
+    s.form.set_value(s.accounts_list, 1);
+    s.event(Event::Clicked(s.remove));
+    s.show_facts(&Facts { accounts: alloc::vec![(String::from("ann"), true)], me: Some(String::from("ann")), ..facts.clone() });
+    check_eq!((s.form.popup(), s.account(1)), (true, Some("bob")));
+    s.form.key(Key::Escape).map(|event| s.event(event));
+    check_eq!(s.take_action(), None);
+    // Someone who is no admin sees the list, and changes nothing.
+    s.show_facts(&Facts { accounts: two, me: Some(String::from("bob")), locked: true, ..facts.clone() });
+    check!(!enabled(&s, s.add) && !enabled(&s, s.remove) && !enabled(&s, s.new_name) && text(&s, s.about).contains("admins"));
+    s.show_facts(&facts);
+    check_eq!((account_row("a", true, false).as_str(), account_row("b", false, true).as_str(), account_row("c", false, false).as_str()), ("a  (admin)", "b  (you)", "c"));
+    check_eq!(check_account("ann", "secret", "secret", &["bob"]), Ok(()));
+    check_eq!(check_account("Ann", "secret", "secret", &[]).is_err(), true);
+    check_eq!(check_account("bob", "secret", "secret", &["bob"]), Err("There is an account with that name already"));
+    check_eq!(check_account("cy", "short", "short", &[]), Err("A password needs at least 6 characters"));
+    // Too long in bytes, as the login counts them, though not in letters.
+    let long = "é".repeat(40);
+    check_eq!(check_account("cy", &long, &long, &[]), Err("That password is too long"));
+    // The two columns of the new account stay apart in a narrow window.
+    s.form.resize(330, 300);
+    let edge = |s: &Settings, id: usize| s.form.widget(id).map(|w| (w.rect.x, w.rect.x + w.rect.width)).unwrap_or_default();
+    check!(edge(&s, s.new_name).1 < edge(&s, s.new_password).0 && edge(&s, s.new_password).1 <= 200 + 416 - NARROWEST - 16);
+    s.form.resize(640, 400);
     // About: one more down.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
-    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[6]), ("About", true, "About"));
+    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[7]), ("About", true, "About"));
     // Refresh asks for the numbers again.
     check!(s.event(Event::Clicked(s.refresh)));
     // The window's size: laid out for 640 x 400, the card of "Desktop" is

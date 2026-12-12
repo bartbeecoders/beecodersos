@@ -2150,7 +2150,7 @@ desktop.
   Esc leaves, and **q** too while no text field has the keys.
   `settings` opens the control panel (`kernel/src/settings.rs`): a real
   program made of the widgets, with a sidebar for its places (System,
-  Memory, Desktop, Network, Appearance, Updates, About), the machine's numbers, a meter for
+  Memory, Desktop, Network, Appearance, Updates, Users, About), the machine's numbers, a meter for
   the kernel's memory and one for the swap disk, and the look: the light
   or the dark theme and an accent color, saved in `/system/theme` and
   what every window made of the widgets has (the panel itself, the disk
@@ -2195,7 +2195,14 @@ desktop.
   it on either), says where kernels come from (the AI host, connected or
   not), and shows the two kernel slots as `slots` does: the one running
   (on trial or not), the last new kernel and how its trial went, and the
-  slot of the next start (`desktop-settings-updates.scn`). In a wider window (a tiled one) the cards get wider
+  slot of the next start (`desktop-settings-updates.scn`).
+  Its place "Users" lists the accounts (admin, and who is logged in
+  here), makes a new one as `useradd` does (name, the password twice,
+  admin or not; the first is an admin and logs in whoever made it at the
+  machine, which the console's shell then knows too) and removes the
+  chosen one as `userdel` does, after a question; not the account logged
+  in here, nor the last admin. For admins once there are accounts
+  (`desktop-settings-users.scn`). In a wider window (a tiled one) the cards get wider
   and what is at their right goes along, 224 pixels at most; in a
   narrower one they shrink, 40 at most (`Form::set_reach`), and below
   that the page is cut off at the right. New widgets are tried there, and a critic (an

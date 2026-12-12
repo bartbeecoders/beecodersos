@@ -1,0 +1,54 @@
+# The control panel's place "Users": the accounts, a new one made as
+# `useradd` makes it (the first is an admin, and the console is logged in
+# as it), and one removed as `userdel` removes it (asked first; the home
+# folder stays). Passwords are never shown or saved as they are.
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "Users", the seventh row of the sidebar. No accounts yet:
+# Tab goes to the name, then the password twice; Enter makes it.
+@mouse -826 -221
+@button left down
+@button left up
+$ sleep 1
+@keys tab a n n tab s e c r e t 1 tab s e c r e t 1 ret
+$ sleep 1
+$ users
+~ ^ann +admin$
+$ whoami
+ann (admin)
+$ cat /system/users
+!~ secret1
+~ ^ann:admin:[0-9a-f]{16}:[0-9a-f]{64}$
+$ ls /home
+~ ann
+# A second account, by the command; the panel shows it after a click on
+# "Appearance" and on "Users" again.
+$& useradd bob
+> bobpass1
+> bobpass1
+$wait
+account bob made, home folder /home/bob
+@mouse 0 -76
+@button left down
+@button left up
+$ sleep 1
+@mouse 0 76
+@button left down
+@button left up
+$ sleep 1
+# Tab to the list, Down to bob, Tab to Remove, Space: the question;
+# Enter ("Remove"): bob is gone, his folder stays.
+@keys tab down tab spc
+$ sleep 1
+@keys ret
+$ sleep 1
+$ users
+~ ^ann +admin$
+!~ bob
+$ ls /home
+~ bob

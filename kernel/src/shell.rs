@@ -1185,6 +1185,12 @@ impl Shell {
     }
 
     fn execute(&mut self, line: &str) {
+        // The console's own shell is whoever is logged in at the console:
+        // an account made in the control panel (the first logs in whoever
+        // made it there), or removed in a terminal window, counts here too.
+        if !self.host && session::current().is_none() {
+            self.user = users::console_user();
+        }
         // Pipes: `a | b | c` gives what a prints to b, and what b prints to c.
         let stages = split_pipes(line);
         if stages.len() > 1 {
