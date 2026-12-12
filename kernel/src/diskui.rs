@@ -121,7 +121,7 @@ pub struct Setup {
 
 impl Setup {
     pub fn new(view: &View) -> Setup {
-        let mut form = Form::new(crate::ui::system_theme());
+        let mut form = Form::of_system();
         head(&mut form, Symbol::Info, &view.model, &about(view));
         let on_it = match &view.state {
             State::New(what) | State::Left(what) => format!("On it now: {what}. "),
@@ -246,7 +246,7 @@ pub struct Ready {
 
 impl Ready {
     pub fn new(view: &View) -> Ready {
-        let mut form = Form::new(crate::ui::system_theme());
+        let mut form = Form::of_system();
         let first = view.parts.first().map(|p| p.0.clone()).unwrap_or_default();
         head(&mut form, Symbol::Folder, &first, &format!("{}, {}", view.model, about(view)));
         let mut y = 84;
@@ -302,7 +302,7 @@ pub struct Words {
 impl Words {
     /// `again`: a button that mounts the disk again.
     pub fn new(view: &View, symbol: Symbol, text: &str, again: bool) -> Words {
-        let mut form = Form::new(crate::ui::system_theme());
+        let mut form = Form::of_system();
         head(&mut form, symbol, &view.model, &about(view));
         form.add(Rect::new(EDGE, 96, INNER, 120), text, Kind::Paragraph);
         let again = again.then(|| form.add(Rect::new(WIDTH - EDGE - 248, 376, 128, 32), "Use it again", Kind::Button { primary: false }));
@@ -394,7 +394,7 @@ fn show(window: usize, uid: u32, page: &mut Page, state: &State) -> Option<Act> 
 
 /// Format the disk, with a bar that fills while it goes. `Err`: why not.
 fn format(window: usize, view: &View, name: &str, files: usize, memory_mib: u64) -> Result<(), String> {
-    let mut form = Form::new(crate::ui::system_theme());
+    let mut form = Form::of_system();
     head(&mut form, Symbol::Info, &view.model, &about(view));
     form.add(Rect::new(EDGE, 120, INNER, 24), &format!("Formatting \"{name}\"..."), Kind::Label);
     let progress = form.add(Rect::new(EDGE, 152, INNER, 24), "", Kind::Progress { value: 0, max: 100 });

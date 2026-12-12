@@ -1,0 +1,27 @@
+# The system's look and the windows that are open: an app's window (made
+# of the widgets) follows the control panel's choice at once. The window of
+# `memo` is behind the control panel's; a strip of it shows at its left
+# (38..65 across), light at first.
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ memo
+memo in a new window (closing the window ends it)
+$ sleep 1
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+@screenshot 1920x1080 pixels 44,300=f4f6fa 56,360=f4f6fa
+# Tab: the sidebar; four times Down: "Appearance"; Tab, Space: dark.
+# The control panel is dark, and the app's window behind it too.
+@keys tab down down down down tab spc
+$ sleep 1
+# (370,432 is on the control panel's own page.)
+@screenshot 1920x1080 pixels 44,300=1b2130 56,360=1b2130 370,432=1b2130
+$ cat /system/theme
+dark 0
+# Light again: both again.
+@keys spc
+$ sleep 1
+@screenshot 1920x1080 pixels 44,300=f4f6fa 56,360=f4f6fa 370,432=f4f6fa

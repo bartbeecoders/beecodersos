@@ -123,7 +123,7 @@ fn short(text: &str) -> String {
 
 impl AppUi {
     pub fn new() -> AppUi {
-        AppUi { form: Form::new(crate::ui::system_theme()), count: 0, pictures: 0, started: false }
+        AppUi { form: Form::of_system(), count: 0, pictures: 0, started: false }
     }
 
     /// One more widget; its number, or `None`: too many, no such kind, or

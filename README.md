@@ -2153,9 +2153,11 @@ desktop.
   Memory, Desktop, Network, Appearance, About), the machine's numbers, a meter for
   the kernel's memory and one for the swap disk, and the look: the light
   or the dark theme and an accent color, saved in `/system/theme` and
-  what every new window made of the widgets starts with (the panel
-  itself, the disk window, the apps; `ui::system_theme`,
-  `desktop-settings-theme.scn`). Someone who is no admin has the look
+  what every window made of the widgets has (the panel itself, the disk
+  window, the apps): new ones start with it, and open ones follow a
+  change at once (`Form::of_system` follows `ui::system_theme` until the
+  program gives the form a theme of its own; `desktop-settings-theme.scn`,
+  `desktop-settings-theme-live.scn`). Someone who is no admin has the look
   for that one window. Its place "Desktop" changes the machine: a
   switch for tiled windows, a select for the keyboard layout and one for
   the time zone (each works at once and is saved in the file its command

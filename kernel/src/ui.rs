@@ -219,14 +219,19 @@ pub const DARK: Theme = Theme {
 
 /// The theme new windows start with: the control panel's choice
 /// (`settings::set_look`), the light one until it is made.
-static SYSTEM: crate::ring::Global<Theme> = crate::ring::Global::new(LIGHT);
+/// With it a number that goes up at every change: a form that follows the
+/// system's theme (`Form::of_system`) sees by it that there is another.
+static SYSTEM: crate::ring::Global<(Theme, u64)> = crate::ring::Global::new((LIGHT, 0));
 
 pub fn system_theme() -> Theme {
-    *SYSTEM.get()
+    SYSTEM.get().0
 }
 
 pub fn set_system_theme(theme: Theme) {
-    *SYSTEM.get() = theme;
+    let system = SYSTEM.get();
+    if system.0 != theme {
+        *system = (theme, system.1 + 1);
+    }
 }
 
 /// Is this a dark theme: light words on a dark window?
@@ -744,6 +749,9 @@ pub struct Form {
     reach: Option<(usize, usize)>,
     /// A widget was added or anchored since the widgets were last placed.
     stale: bool,
+    /// The form has the system's theme and changes with it: the number of
+    /// the one it has (see `SYSTEM`). None: a theme of its own.
+    follows: Option<u64>,
     /// Was the button down at the last `pointer`?
     down: bool,
     /// The keys were used last, not the mouse: only then is there a line
@@ -771,7 +779,22 @@ pub struct Form {
 
 impl Form {
     pub fn new(theme: Theme) -> Form {
-        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), reach: None, stale: false, down: false, by_keys: true, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, clicked: None, clock: 0, notice: None, dirty: true }
+        Form { theme, widgets: Vec::new(), hover: None, pressed: None, focus: None, hover_row: None, scrolling: false, pointed: None, open: None, dialog: None, size: (640, 400), design: (640, 400), reach: None, stale: false, follows: None, down: false, by_keys: true, pointer_at: (0, 0), moved: false, rested: 0, tip: None, quiet: None, clicked: None, clock: 0, notice: None, dirty: true }
+    }
+
+    /// A form in the system's theme, which changes when that does (at the
+    /// next `tick`), until `set_theme` gives it one of its own.
+    pub fn of_system() -> Form {
+        let mut form = Form::new(LIGHT);
+        form.follow_system();
+        form
+    }
+
+    /// Take the system's theme (again), and keep following it.
+    pub fn follow_system(&mut self) {
+        let (theme, number) = *SYSTEM.get();
+        self.dirty |= self.theme != theme;
+        (self.theme, self.follows) = (theme, Some(number));
     }
 
     /// One more widget; returns its number.
@@ -1006,6 +1029,10 @@ impl Form {
     /// away a notice whose time is up. Gives the time at which it wants to
     /// be told again; `None`: not before the next `pointer` or `key`.
     pub fn tick(&mut self, now: u64) -> Option<u64> {
+        // The system has another theme: so does a form that follows it.
+        if self.follows.is_some_and(|number| number != SYSTEM.get().1) {
+            self.follow_system();
+        }
         let notice_due = match &mut self.notice {
             Some((_, until)) if until.is_some_and(|until| now >= until) => {
                 (self.notice, self.dirty) = (None, true);
@@ -1234,7 +1261,7 @@ impl Form {
 
     pub fn set_theme(&mut self, theme: Theme) {
         self.dirty |= self.theme != theme;
-        self.theme = theme;
+        (self.theme, self.follows) = (theme, None);
     }
 
     /// The widget the keys go to.
