@@ -32,10 +32,12 @@ pub enum Symbol {
     Network,
     Update,
     User,
+    Spark,
+    Disk,
 }
 
 /// Every symbol with its name, in the order of the gallery.
-pub const ALL: [(Symbol, &str); 21] = [
+pub const ALL: [(Symbol, &str); 23] = [
     (Symbol::Check, "Check"),
     (Symbol::Cross, "Cross"),
     (Symbol::Plus, "Plus"),
@@ -57,6 +59,8 @@ pub const ALL: [(Symbol, &str); 21] = [
     (Symbol::Network, "Network"),
     (Symbol::Update, "Update"),
     (Symbol::User, "User"),
+    (Symbol::Spark, "Spark"),
+    (Symbol::Disk, "Disk"),
 ];
 
 impl Symbol {
@@ -83,6 +87,8 @@ impl Symbol {
             Symbol::Network => &NETWORK,
             Symbol::Update => &UPDATE,
             Symbol::User => &USER,
+            Symbol::Spark => &SPARK,
+            Symbol::Disk => &DISK,
         }
     }
 
@@ -450,6 +456,46 @@ const NETWORK: Art = [
     b"..#....##....#..",
     b"...##..##..##...",
     b".....######.....",
+];
+
+/// A disk drive seen from the front: a box, a slot, a light at the right.
+const DISK: Art = [
+    b"................",
+    b"................",
+    b"................",
+    b"..############..",
+    b".#............#.",
+    b"#..............#",
+    b"#..............#",
+    b"#..............#",
+    b"################",
+    b"#..............#",
+    b"#.######....##.#",
+    b"#...........##.#",
+    b"#..............#",
+    b".##############.",
+    b"................",
+    b"................",
+];
+
+/// A spark, as AI is often drawn: a large four-pointed star and a small one.
+const SPARK: Art = [
+    b"................",
+    b"......#.........",
+    b"......#......#..",
+    b".....###....###.",
+    b".....###.....#..",
+    b"....#####.......",
+    b"..#########.....",
+    b"#############...",
+    b"..#########.....",
+    b"....#####.......",
+    b".....###........",
+    b".....###........",
+    b"......#.........",
+    b"......#.........",
+    b"................",
+    b"................",
 ];
 
 /// A person: a head, and shoulders under it.

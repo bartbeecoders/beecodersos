@@ -1,0 +1,39 @@
+# The control panel's place "Storage": a card for each file system, as
+# `df` lists them, with how full it is and a meter. First a USB stick,
+# formatted in its window; then the panel: two cards (white, at 150..214
+# and 222..286 on the screen), the first with its meter (at 192..200,
+# the part in use in the accent color). The stick pulled out, Refresh:
+# the second card goes.
+@disk
+@usb kbd mouse
+$ df
+~ ^disk: \d+ KiB used
+@plug stick 64
+$ usbdisk wait
+~ ^\[usb\]  new USB disk usb\d
+# Its window: Tab to the name, the stepper, the memory, "Leave it alone",
+# "Format"; Enter asks once more, Enter formats. Esc closes the window.
+@keys tab tab tab tab tab ret
+$ sleep 1
+@keys ret
+$ sleep 2
+$ usbdisk
+~ ^usb\d: "QEMU QEMU HARDDISK", 64 MiB: disk "usb\d" at /disks/usb\d$
+@keys esc
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "Storage", the ninth row of the sidebar.
+@mouse -826 -145
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 338,160=ffffff 255,196=3a6ea5 630,196=d3dae4 338,250=ffffff 338,300=f4f6fa 138,386=bfcfe1
+@unplug stick
+$ sleep 2
+# A click on Refresh (at the top right of the page): one card again.
+@mouse 466 -302
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 338,160=ffffff 338,250=f4f6fa
