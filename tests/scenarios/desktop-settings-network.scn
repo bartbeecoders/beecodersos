@@ -47,8 +47,9 @@ $ fileserver
 ~ ^file server: on, http://10\.0\.2\.15:9000/
 $ fileserver key
 ~ ^.{8,}$
-# Space again: off. Tab twice (by the sidebar) and Space: the status page too.
-@keys spc tab tab spc
+# Space again: off. Tab three times (by the remote desktop's switch and
+# the sidebar) and Space: the status page too.
+@keys spc tab tab tab spc
 $ sleep 1
 $ fileserver
 ~ ^file server: off

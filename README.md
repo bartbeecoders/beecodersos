@@ -2178,12 +2178,17 @@ desktop.
   again, and Super+T goes through it too;
   `desktop-settings-admin.scn`); the volume is everyone's.
   Its place "Network" shows the machine's address and has a switch for
-  each thing others on the network may reach: the status page (`httpd`)
-  and the file server (`fileserver`), both off until switched on, for
-  admins as the commands are, each on its usual port. Switching one on
-  asks first, with what the command would print: who can then read what
+  each thing others on the network may reach: the status page (`httpd`),
+  the file server (`fileserver`) and the remote desktop (`vnc`), all off
+  until switched on, for admins (stricter than `vnc`, which only wants the
+  console), each on its usual port. Switching one on asks first, with
+  what the command would print: who can then read what
   (`desktop-settings-network.scn` fetches the status page from the host
-  after the switch). In a wider window (a tiled one) the cards get wider
+  after the switch). A PIN made for the remote desktop is shown once, in
+  a dialog's title (`desktop-settings-vnc.scn`). A window the host typed
+  into (remote control, `keys`) is marked (`session::from_host`) and
+  does not switch the remote desktop on: the host cannot open that door
+  and read its PIN, as `vnc on` is refused afar. In a wider window (a tiled one) the cards get wider
   and what is at their right goes along, 224 pixels at most; in a
   narrower one they shrink, 40 at most (`Form::set_reach`), and below
   that the page is cut off at the right. New widgets are tried there, and a critic (an
