@@ -30,13 +30,14 @@ const BANNER_LINES: usize = 20;
 const CPU_FILE: &str = "/system/cpu";
 /// "on": the swap partition is used from boot on (`swap on`).
 const SWAP_FILE: &str = "/system/swap";
-/// Contains "off" when the AI features are switched off (`ai off`).
-const AI_SWITCH: &str = "/system/ai";
+/// Contains "off" when the AI features are switched off (`ai off`); the
+/// control panel writes it too.
+use crate::settings::AI_FILE as AI_SWITCH;
 /// The network link to beehive (`ai connect`): host, port, this machine's
 /// name and its pairing key. See aibridge::Settings.
 const HIVE_FILE: &str = "/system/hive";
 /// "on": the host may run commands here and look at the screen (`ai control on`).
-const CONTROL_FILE: &str = "/system/hive-control";
+use crate::settings::CONTROL_FILE;
 /// "auto": fetch new kernels from the host and restart to try them (`update auto on`).
 /// Shared with the control panel, which writes it too.
 use crate::settings::UPDATE_FILE;
