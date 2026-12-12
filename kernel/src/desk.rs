@@ -307,11 +307,10 @@ pub fn super_key(key: SuperKey, shift: bool) {
         (SuperKey::Char('w'), _) => console::close_focused(),
         (SuperKey::Char('f'), _) => console::toggle_fullscreen(),
         (SuperKey::Char('t'), _) => {
+            // As `desktop tile` and the control panel's switch: for the
+            // admins once the machine has accounts.
             let on = !console::tiling_on();
-            console::set_tiling(on);
-            if let Some(mut storage) = storage::handle() {
-                let _ = storage.fs().write_file(crate::settings::TILE_FILE, if on { b"on" } else { b"off" });
-            }
+            let _ = crate::settings::apply(crate::settings::Action::Tile(on));
         }
         _ => {}
     }

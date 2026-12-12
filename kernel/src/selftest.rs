@@ -7193,7 +7193,7 @@ fn ui_settings() -> TestResult {
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7235,6 +7235,18 @@ fn ui_settings() -> TestResult {
     check_eq!((s.form.value(s.tile), s.form.value(s.layout), s.form.value(s.zone), items(&s, s.zone).as_str()), (1, 0, 2, "UTC|Central Europe (CET)|UTC+05:30"));
     check_eq!((s.event(Event::Chosen(zone, 2)), s.take_action()), (false, Some(Action::Zone(Zone::Fixed(330)))));
     check_eq!((s.event(Event::Changed(volume, 35)), s.take_action(), text(&s, s.volume_text).as_str()), (false, Some(Action::Volume(35)), "35 %"));
+    // Someone who is no admin: the switch and the selects do not answer
+    // (the slider does), and the page says why.
+    let enabled = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.enabled);
+    check!(enabled(&s, tile) && enabled(&s, layout) && enabled(&s, zone));
+    let before = text(&s, s.about);
+    s.show_facts(&Facts { locked: true, volume: Some(70), ..facts.clone() });
+    check!(!enabled(&s, tile) && !enabled(&s, layout) && !enabled(&s, zone) && enabled(&s, volume));
+    check!(text(&s, s.about) != before && text(&s, s.about).contains("admins"));
+    let at = s.form.widget(tile).map(|w| (w.rect.x + 18, w.rect.y + 12)).unwrap_or_default();
+    check_eq!((s.form.pointer(at.0, at.1, true), s.form.pointer(at.0, at.1, false), s.form.value(tile), s.take_action()), (None, None, 0, None));
+    s.show_facts(&Facts { volume: Some(70), ..facts.clone() });
+    check!(enabled(&s, tile) && text(&s, s.about) == before);
     // The slider stays with its page.
     check_eq!((open(&mut s, 0), shown(&s, s.volume), shown(&s, s.tile)), (Some(true), false, false));
     // Appearance: dark, and another accent color, for this window.
