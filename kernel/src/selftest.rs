@@ -7220,13 +7220,13 @@ fn ui_sidebar() -> TestResult {
 
 fn ui_settings() -> TestResult {
     use crate::layouts::Layout;
-    use crate::settings::{account_row, check_account, link_rows, space_text, AI, STORAGE, MOST_DISKS, share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, USERS, WIDEST};
+    use crate::settings::{account_row, check_account, link_rows, mode_list, space_text, MODES, TRIAL_MS, AI, STORAGE, MOST_DISKS, share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, USERS, WIDEST};
     use crate::time::Zone;
     check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None, ai: (true, false), link: None, com2: false, disks: Vec::new() };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None, ai: (true, false), link: None, com2: false, disks: Vec::new(), screen: Some((1920, 1080, true)), font: 0 };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7361,6 +7361,43 @@ fn ui_settings() -> TestResult {
     check_eq!((s.form.widget(wallpaper).map(|w| w.items.len()), s.form.value(wallpaper), enabled(&s, wallpaper)), (Some(7), 0, true));
     // Appearance: dark, and another accent color, for this window.
     check_eq!((open(&mut s, APPEARANCE), text(&s, s.title).as_str(), shown(&s, s.dark)), (Some(true), "Appearance", true));
+    // The screen: the resolution in use chosen, offered with the others;
+    // a choice is tried, asked to keep; Go back (or Esc, or the time up)
+    // gives the one before, Keep saves it.
+    let items = |s: &Settings| s.form.widget(s.resolution).map(|w| w.items.clone()).unwrap_or_default();
+    check_eq!((items(&s).len(), items(&s)[s.form.value(s.resolution) as usize].as_str(), enabled(&s, s.resolution), s.form.value(s.text_size)), (MODES.len(), "1920 x 1080", true, 0));
+    // Every window closes with a change: asked first; Cancel shows the
+    // screen as it is again.
+    check_eq!((s.event(Event::Chosen(s.resolution, 1)), s.take_action(), s.form.popup()), (false, None, true));
+    check_eq!((s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action()), (Some(true), None));
+    s.event(Event::Chosen(s.resolution, 1));
+    check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (Some(false), Some(Action::Resolution(1280, 720, true))));
+    s.try_resolution((1920, 1080), (1280, 720), 1000);
+    check_eq!((s.form.popup(), s.trial_due()), (true, Some(1000 + TRIAL_MS)));
+    // Facts read meanwhile do not move the choice back.
+    s.form.set_value(s.resolution, 1);
+    s.show_facts(&facts);
+    check_eq!(s.form.value(s.resolution), 1);
+    check_eq!((s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action(), s.trial_due()), (Some(false), Some(Action::Resolution(1920, 1080, false)), None));
+    s.try_resolution((1920, 1080), (1280, 720), 1000);
+    check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action(), s.trial_due()), (Some(false), Some(Action::KeepResolution(1280, 720)), None));
+    // The time up: the question goes, the one before comes back.
+    s.try_resolution((1920, 1080), (1280, 720), 1000);
+    s.time_up();
+    check_eq!((s.form.popup(), s.take_action(), s.trial_due()), (false, Some(Action::Resolution(1920, 1080, false)), None));
+    s.time_up();
+    check_eq!(s.take_action(), None);
+    // A size not in the list is added in its place; a driver that cannot
+    // change it (the firmware's), or no admin: not to be chosen.
+    check_eq!(mode_list(Some((1440, 900))).iter().position(|m| *m == (1440, 900)), Some(4));
+    check_eq!(mode_list(Some((1920, 1080))).len(), MODES.len());
+    s.show_facts(&Facts { screen: Some((1366, 768, false)), font: 2, ..facts.clone() });
+    check_eq!((items(&s)[s.form.value(s.resolution) as usize].as_str(), enabled(&s, s.resolution), s.form.value(s.text_size), enabled(&s, s.text_size)), ("1366 x 768", false, 2, true));
+    s.show_facts(&Facts { locked: true, ..facts.clone() });
+    check!(!enabled(&s, s.resolution) && !enabled(&s, s.text_size));
+    s.show_facts(&facts);
+    s.event(Event::Chosen(s.text_size, 1));
+    check_eq!((s.form.popup(), s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (true, Some(false), Some(Action::TextSize(1))));
     let dark = s.dark;
     s.form.set_value(dark, 1);
     check!(!s.event(Event::Toggled(dark, true)));

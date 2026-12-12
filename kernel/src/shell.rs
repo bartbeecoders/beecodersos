@@ -17,10 +17,7 @@ use beefs::{normalize, FileKind, FsError};
 
 mod llm_cmd;
 
-use crate::settings::{LAYOUT_FILE, TILE_FILE, TIMEZONE_FILE, WALLPAPER_FILE};
-
-/// Lines "mode WIDTHxHEIGHT" and "font 1|2|auto" (`display mode`, `display font`).
-const DISPLAY_FILE: &str = "/system/display";
+use crate::settings::{DISPLAY_FILE, LAYOUT_FILE, TILE_FILE, TIMEZONE_FILE, WALLPAPER_FILE};
 /// "on" or "off": the desktop (`desktop on` / `desktop off`). No file: on.
 const DESKTOP_FILE: &str = "/system/desktop";
 /// Shown at boot when it exists (at most `BANNER_LINES` lines).
@@ -236,17 +233,7 @@ impl Shell {
 
     /// Remember one display setting ("mode" or "font"); the other one stays.
     fn save_display(&mut self, key: &str, value: &str) -> &'static str {
-        let mut fs = self.storage.fs();
-        let old = fs.read_file(DISPLAY_FILE).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default();
-        let mut text: String = old.lines().filter(|l| l.split_whitespace().next() != Some(key)).map(|l| format!("{l}\n")).collect();
-        text += &format!("{key} {value}\n");
-        let saved = fs.mkdir_all("/system").and_then(|_| fs.write_file(DISPLAY_FILE, text.as_bytes()));
-        drop(fs);
-        match (saved, self.storage.persistent) {
-            (Ok(()), true) => "saved",
-            (Ok(()), false) => "RAM disk: not kept after reboot",
-            (Err(_), _) => "could not save",
-        }
+        crate::settings::save_display(&mut self.storage, key, value)
     }
 
     /// Start where the user's files are: on an installed disk that is the

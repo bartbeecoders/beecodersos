@@ -127,6 +127,13 @@ pub enum Action {
     AddUser,
     /// Remove the account with this place in the list (`userdel`).
     RemoveUser(usize),
+    /// Another resolution (`display mode`); `true`: on trial, asked to
+    /// keep (and then saved), else back to the one before.
+    Resolution(u32, u32, bool),
+    /// Keep the resolution on trial: saved in /system/display.
+    KeepResolution(u32, u32),
+    /// The text size (`display font`): 0 automatic, 1 normal, 2 large.
+    TextSize(usize),
     /// A new password (`passwd`) for the account the form names; the
     /// current one too for your own. `Settings::new_password` gives them.
     SetPassword,
@@ -174,6 +181,10 @@ pub struct Facts {
     pub remote_desktop: Option<u16>,
     /// The look new windows start with.
     pub look: (bool, usize),
+    /// The screen's resolution, and whether its driver can change it.
+    pub screen: Option<(u32, u32, bool)>,
+    /// The text size: 0 automatic, 1, 2.
+    pub font: usize,
     /// The path of the wallpaper's picture, if one is set.
     pub wallpaper: Option<String>,
     /// The paths of the pictures in the home folder, in name order.
@@ -227,6 +238,8 @@ impl Facts {
             file_server: crate::fileserver::port(),
             remote_desktop: crate::vnc::port(),
             look: look(),
+            screen: crate::display::current().map(|(_, mode)| (mode.width, mode.height, crate::display::can_change())),
+            font: console::font(),
             wallpaper: saved_wallpaper(),
             pictures: if pictures { home_pictures() } else { Vec::new() },
             auto_update: crate::update::auto(),
@@ -257,6 +270,43 @@ pub fn short_processor(name: &str) -> String {
     let name = name.split(" @ ").next().unwrap_or("").replace("(R)", "").replace("(TM)", "").replace("(tm)", "");
     let words: Vec<&str> = name.split_whitespace().filter(|word| !matches!(*word, "CPU" | "Processor")).collect();
     words.join(" ")
+}
+
+/// The resolutions offered (`display mode`), and the one in use if it is
+/// another; the card may refuse the largest (too little video memory).
+pub const MODES: [(u32, u32); 7] = [(1024, 768), (1280, 720), (1280, 800), (1366, 768), (1600, 900), (1920, 1080), (2560, 1440)];
+/// The text sizes, as `display font` has them: auto, 1, 2.
+const TEXT_SIZES: [&str; 3] = ["Automatic", "Normal (8 x 16)", "Large (16 x 32)"];
+/// Where the screen's settings are kept (`display`), a line each.
+pub const DISPLAY_FILE: &str = "/system/display";
+/// What a change of the screen does to the windows.
+const LAID_OUT: &str = "The screen is laid out anew: every\nwindow closes (what is not saved in\nthem is lost); this one opens again.";
+/// How long a new resolution is on trial before it goes back by itself.
+pub const TRIAL_MS: u64 = 15_000;
+
+/// The resolutions to choose from: `MODES` and the one in use, in order.
+pub fn mode_list(now: Option<(u32, u32)>) -> Vec<(u32, u32)> {
+    let mut modes: Vec<(u32, u32)> = MODES.to_vec();
+    if let Some(now) = now.filter(|now| !modes.contains(now)) {
+        modes.push(now);
+        modes.sort();
+    }
+    modes
+}
+
+/// Remember one display setting ("mode" or "font"); the other one stays.
+pub fn save_display(storage: &mut storage::Storage, key: &str, value: &str) -> &'static str {
+    let mut fs = storage.fs();
+    let old = fs.read_file(DISPLAY_FILE).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default();
+    let mut text: String = old.lines().filter(|l| l.split_whitespace().next() != Some(key)).map(|l| format!("{l}\n")).collect();
+    text += &format!("{key} {value}\n");
+    let saved = fs.mkdir_all("/system").and_then(|_| fs.write_file(DISPLAY_FILE, text.as_bytes()));
+    drop(fs);
+    match (saved, storage.persistent) {
+        (Ok(()), true) => "saved",
+        (Ok(()), false) => "RAM disk: not kept after reboot",
+        (Err(_), _) => "could not save",
+    }
 }
 
 /// How full a disk is: "13 of 867 GiB", in MiB below 10 GiB; both
@@ -347,6 +397,13 @@ pub struct Settings {
     pub source: usize,
     pub slot_values: [usize; 3],
     pub wallpaper: usize,
+    pub resolution: usize,
+    pub text_size: usize,
+    /// The resolutions `resolution` offers, in its order.
+    modes: Vec<(u32, u32)>,
+    /// A resolution on trial: the one before, and when it comes back by
+    /// itself if nobody says Keep.
+    trial: Option<((u32, u32), u64)>,
     /// The pictures the select offers after "None": their paths.
     papers: Vec<String>,
     /// The system's look when the facts were last read.
@@ -691,16 +748,23 @@ impl Settings {
         name(&mut form, &mut pages[APPEARANCE], 88 + 2 * ROW, "Wallpaper");
         let wallpaper = form.add_select(Rect::new(right - 216, 88 + 2 * ROW + 6, 216, 32), &["None"]);
         form.set_tip(wallpaper, "A picture from the home folder, behind the windows");
-        let preview = form.add(Rect::new(CARD_X + 16, 194 + ROW, 200, 20), "Preview", Kind::Label);
-        form.set_ink(preview, Ink::Muted);
-        card(&mut form, &mut pages[APPEARANCE], 220 + ROW, 66);
-        let sample = form.add(Rect::new(CARD_X + 16, 236 + ROW, 104, 32), "Button", Kind::Button { primary: true });
-        let slider = form.add(Rect::new(CARD_X + 140, 240 + ROW, 136, 24), "", Kind::Slider { value: 60, max: 100 });
-        let check = form.add(Rect::new(CARD_X + 300, 240 + ROW, 84, 24), "Check", Kind::Checkbox { on: true });
+        // The screen (`display`): its resolution, where the graphics card
+        // can change it, and the size of the text.
+        let screen_words = form.add(Rect::new(CARD_X + 16, 194 + ROW, 200, 20), "Screen", Kind::Label);
+        form.set_ink(screen_words, Ink::Muted);
+        card(&mut form, &mut pages[APPEARANCE], 220 + ROW, 2 * ROW + 2);
+        name(&mut form, &mut pages[APPEARANCE], 220 + ROW, "Resolution");
+        let resolution = form.add_select(Rect::new(right - 216, 220 + ROW + 6, 216, 32), &[]);
+        rule(&mut form, &mut pages[APPEARANCE], 220 + 2 * ROW);
+        name(&mut form, &mut pages[APPEARANCE], 220 + 2 * ROW, "Text size");
+        let text_size = form.add_select(Rect::new(right - 216, 220 + 2 * ROW + 6, 216, 32), &TEXT_SIZES);
+        form.set_tip(text_size, "How large the letters of the terminals are");
         form.set_anchor(dark, at_right);
         form.set_anchor(accent, at_right);
         form.set_anchor(wallpaper, at_right);
-        pages[APPEARANCE].extend([dark, accent, wallpaper, preview, sample, slider, check]);
+        form.set_anchor(resolution, at_right);
+        form.set_anchor(text_size, at_right);
+        pages[APPEARANCE].extend([dark, accent, wallpaper, screen_words, resolution, text_size]);
 
         // Updates: a switch for automatic updates and where they come
         // from; under it a card about the two kernel slots (`slots`).
@@ -829,7 +893,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, ai_switch, control, link_values, disk_widgets, more_disks, disk_count: 0, accounts_list, no_accounts, remove, password, new_words, changing: None, me: None, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, ai_switch, control, link_values, disk_widgets, more_disks, disk_count: 0, accounts_list, no_accounts, remove, password, new_words, changing: None, me: None, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, resolution, text_size, modes: Vec::new(), trial: None, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -937,6 +1001,40 @@ impl Settings {
         self.names.get(at).map(String::as_str)
     }
 
+    /// A new resolution is on: ask to keep it, `TRIAL_MS` long; the one
+    /// before comes back if nobody says Keep.
+    pub fn try_resolution(&mut self, before: (u32, u32), now: (u32, u32), at_ms: u64) {
+        self.trial = Some((before, at_ms + TRIAL_MS));
+        self.pending = Some(Action::KeepResolution(now.0, now.1));
+        let secs = TRIAL_MS / 1000;
+        self.form.ask("Keep this resolution?", &format!("The screen is {} x {} now. Without an\nanswer the one before comes back in\n{secs} seconds.", now.0, now.1), &["Go back", "Keep"]);
+    }
+
+    /// Open on Appearance, the place of the screen's settings.
+    pub fn open_appearance(&mut self) {
+        self.form.set_value(self.sidebar, APPEARANCE as u32);
+        self.event(Event::Chosen(self.sidebar, APPEARANCE));
+        self.form.set_focus(self.resolution);
+    }
+
+    /// The resolution on trial was not kept in time: its question goes,
+    /// and the one before comes back.
+    pub fn time_up(&mut self) {
+        let Some((before, _)) = self.trial.take() else { return };
+        if self.form.popup() {
+            if let Some(event) = self.form.key(Key::Escape) {
+                self.event(event);
+            }
+        }
+        self.pending = None;
+        self.action = Some(Action::Resolution(before.0, before.1, false));
+    }
+
+    /// When a resolution on trial goes back by itself, if one is.
+    pub fn trial_due(&self) -> Option<u64> {
+        self.trial.map(|(_, due)| due)
+    }
+
     /// What the last event asked to change on the machine, once.
     pub fn take_action(&mut self) -> Option<Action> {
         self.action.take()
@@ -999,6 +1097,22 @@ impl Settings {
             self.form.set_theme(theme_of(facts.look));
         }
         self.look = facts.look;
+        // The screen, as the machine has it (not while a resolution is on
+        // trial: its question is open).
+        if self.trial.is_none() {
+            let now = facts.screen.map(|(width, height, _)| (width, height));
+            let modes = mode_list(now);
+            if modes != self.modes {
+                self.form.set_items(self.resolution, modes.iter().map(|(w, h)| format!("{w} x {h}")).collect());
+                self.modes = modes;
+            }
+            let at = now.and_then(|now| self.modes.iter().position(|m| *m == now));
+            self.form.set_value(self.resolution, at.unwrap_or(0) as u32);
+            self.form.set_enabled(self.resolution, facts.screen.is_some_and(|(.., change)| change) && !facts.locked);
+            self.form.set_tip(self.resolution, if facts.screen.is_some_and(|(.., change)| change) { "The size of the picture on the screen" } else { "Set by the machine's firmware: this graphics driver keeps it" });
+        }
+        self.form.set_value(self.text_size, facts.font.min(2) as u32);
+        self.form.set_enabled(self.text_size, facts.screen.is_some() && !facts.locked);
         // Updates: the switch as the machine has it, where kernels come
         // from; the slots only while their place is open (read from disk).
         // Users: the list as the machine has it; the same one chosen.
@@ -1193,7 +1307,19 @@ impl Settings {
             }
             // Yes: do it. No (or Esc): the switch goes back.
             Event::Answered(button) => match self.pending.take() {
+                Some(action @ Action::KeepResolution(..)) if button == 1 => {
+                    self.trial = None;
+                    self.action = Some(action);
+                }
+                // "Go back", Esc, or the time is up: the one before.
+                Some(Action::KeepResolution(..)) => {
+                    if let Some(((width, height), _)) = self.trial.take() {
+                        self.action = Some(Action::Resolution(width, height, false));
+                    }
+                }
                 Some(action) if button == 1 => self.action = Some(action),
+                // Not changed: the selects show the screen as it is.
+                Some(Action::Resolution(..) | Action::TextSize(_)) => return true,
                 Some(Action::StatusPage(_)) => self.form.set_value(self.status_page, 0),
                 Some(Action::FileServer(_)) => self.form.set_value(self.file_server, 0),
                 Some(Action::RemoteDesktop(_)) => self.form.set_value(self.remote_desktop, 0),
@@ -1203,6 +1329,18 @@ impl Settings {
                 _ => {}
             },
             Event::Chosen(id, n) if id == self.wallpaper && n <= self.papers.len() => self.action = Some(Action::Wallpaper(n)),
+            // Either lays the screen out anew, which closes every window:
+            // asked first.
+            Event::Chosen(id, n) if id == self.resolution => {
+                if let Some(&(width, height)) = self.modes.get(n) {
+                    self.pending = Some(Action::Resolution(width, height, true));
+                    self.form.ask(&format!("Change to {width} x {height}?"), LAID_OUT, &["Cancel", "Change"]);
+                }
+            }
+            Event::Chosen(id, n) if id == self.text_size => {
+                self.pending = Some(Action::TextSize(n));
+                self.form.ask("Change the text size?", LAID_OUT, &["Cancel", "Change"]);
+            }
             Event::Toggled(id, _) if id == self.dark => self.show_theme(),
             Event::Chosen(id, _) if id == self.accent => self.show_theme(),
             Event::Clicked(id) if id == self.site => self.form.notice("The web viewer opens it: browse os.beecoders.com"),
@@ -1235,6 +1373,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
         // With what the form holds: `add_account`, `remove_account`.
         Action::AddUser | Action::RemoveUser(_) | Action::SetPassword => return Ok(None),
         Action::Restart | Action::ShutDown => return power(action),
+        Action::Resolution(..) | Action::KeepResolution(..) | Action::TextSize(_) => return screen(action),
         Action::Look(..) => THEME_FILE,
         // With the picture's path: `set_wallpaper`.
         Action::Wallpaper(_) => return Ok(None),
@@ -1285,7 +1424,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
             }
             String::from(if on { "on\n" } else { "off\n" })
         }
-        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::SetPassword | Action::Restart | Action::ShutDown => return Ok(None),
+        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::SetPassword | Action::Restart | Action::ShutDown | Action::Resolution(..) | Action::KeepResolution(..) | Action::TextSize(_) => return Ok(None),
     };
     let Some(mut storage) = storage else { return Ok(Some(String::from("No disk to save it on"))) };
     let mut fs = storage.fs();
@@ -1460,6 +1599,34 @@ pub fn remove_account(name: &str) -> Result<Option<String>, String> {
     Ok(Some(format!("Account {name} removed; its home folder stays")))
 }
 
+/// The screen's settings, as `display mode` and `display font` set them:
+/// for admins once there are accounts (`users::needs_admin`). A
+/// resolution is saved only once kept.
+fn screen(action: Action) -> Result<Option<String>, String> {
+    let mut storage = storage::handle();
+    // Back to the resolution before a trial: never refused.
+    if !matches!(action, Action::Resolution(_, _, false)) && !may_change(storage.as_mut()) {
+        return Err(String::from(ADMINS_ONLY));
+    }
+    let save = |storage: Option<&mut storage::Storage>, key: &str, value: &str| storage.map_or("not saved: no disk", |storage| save_display(storage, key, value));
+    match action {
+        Action::Resolution(width, height, _) => {
+            drop(storage);
+            console::set_display_mode(width, height).map(|()| None).map_err(|why| format!("{width} x {height}: {}", why.message()))
+        }
+        Action::KeepResolution(width, height) => {
+            let note = save(storage.as_mut(), "mode", &format!("{width}x{height}"));
+            Ok(Some(format!("Resolution {width} x {height} ({note})")))
+        }
+        Action::TextSize(size) => {
+            console::set_font(size.min(2));
+            let note = save(storage.as_mut(), "font", ["auto", "1", "2"][size.min(2)]);
+            Ok(Some(format!("Text size: {} ({note})", TEXT_SIZES[size.min(2)])))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Restart or switch off, as `reboot` and `shutdown` do (and noted in the
 /// event log as they note it): for admins once the machine has accounts.
 /// Gives back only when refused.
@@ -1489,8 +1656,17 @@ fn may_change(storage: Option<&mut storage::Storage>) -> bool {
 
 /// The thread of the control panel's window: until Esc or its close box.
 pub fn run(window: usize) {
-    console::pane_pointer(window);
     let mut settings = Settings::new(&Facts::now(false, false, false, false));
+    run_in(&mut settings, window);
+    // However the window ended (its close box, Ctrl+Q, no new window after
+    // the screen was laid out): a resolution nobody kept goes back.
+    if let Some((width, height)) = settings.trial.take().map(|(before, _)| before) {
+        let _ = console::set_display_mode(width, height);
+    }
+}
+
+fn run_in(settings: &mut Settings, mut window: usize) {
+    console::pane_pointer(window);
     // The sound card is asked when "Desktop" opens; one that did not
     // answer is not asked again (a start that fails takes a while).
     let mut silent = false;
@@ -1499,14 +1675,25 @@ pub fn run(window: usize) {
         if settings.form.take_dirty() && !console::pane_draw(window, |canvas| settings.form.draw(canvas)) {
             return;
         }
-        if let Some(due) = tip_due.filter(|_| !input::pending()) {
+        // A resolution on trial: its time up is waited for as a tip is.
+        let trial_due = settings.trial_due();
+        let up = |due: Option<u64>| due.is_some_and(|due| time::uptime_ms() >= due);
+        let due = match (tip_due, trial_due) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if let Some(due) = due.filter(|_| !input::pending() && !up(trial_due)) {
             crate::thread::pause(|| input::pending() || time::uptime_ms() >= due);
-            if !input::pending() {
+            if !input::pending() && !up(trial_due) {
                 continue;
             }
         }
         let mut resized = false;
-        let event = match input::read_key() {
+        // Nobody said Keep in time: as if "Go back".
+        let event = if up(trial_due) {
+            settings.time_up();
+            None
+        } else { match input::read_key() {
             Key::Ctrl('q') => return,
             Key::Escape if !settings.form.popup() => return,
             Key::Char('q') if !settings.form.typing() && !settings.form.popup() => return,
@@ -1520,7 +1707,7 @@ pub fn run(window: usize) {
                 None
             }
             key => settings.form.key(key),
-        };
+        } };
         // A new size, or word that the system's look changed (another
         // control panel, perhaps): the machine is looked at again.
         let again = event.is_some_and(|event| settings.event(event)) || resized;
@@ -1530,6 +1717,31 @@ pub fn run(window: usize) {
             // chosen goes back to how the machine is.
             let said = match action {
                 Action::Wallpaper(choice) => settings.paper(choice).map_or(Ok(None), set_wallpaper),
+                // The screen laid out anew: every window closed, this one
+                // too; it goes on in a new one, on Appearance (asking to
+                // keep a resolution on trial, the one before known).
+                Action::Resolution(..) | Action::TextSize(_) => {
+                    let before = crate::display::current().map(|(_, mode)| (mode.width, mode.height));
+                    let said = apply(action);
+                    if said.is_ok() {
+                        let Ok(new) = crate::desk::reopen(window, "Settings") else {
+                            // No window to ask in (too small for one?): the
+                            // resolution tried goes back at once.
+                            if let (Action::Resolution(_, _, true), Some((width, height))) = (action, before) {
+                                let _ = console::set_display_mode(width, height);
+                            }
+                            return;
+                        };
+                        window = new;
+                        console::pane_pointer(window);
+                        settings.form.touch();
+                        settings.open_appearance();
+                        if let (Action::Resolution(width, height, true), Some(before)) = (action, before) {
+                            settings.try_resolution(before, (width, height), time::uptime_ms());
+                        }
+                    }
+                    said
+                }
                 Action::AddUser | Action::RemoveUser(_) | Action::SetPassword if refused_afar(action, crate::session::current()) => {
                     // A current password typed goes too.
                     settings.clear_account(false);
@@ -1568,7 +1780,7 @@ pub fn run(window: usize) {
             };
             // A service: its port shows beside the switch.
             // The look: what the system's is now, is what this window knows.
-            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::Ai(_) | Action::RemoteControl(_));
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::Ai(_) | Action::RemoteControl(_) | Action::Resolution(..) | Action::TextSize(_));
             match said {
                 // Words of more than one line (a new PIN): a dialog, to
                 // be read before it goes.

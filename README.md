@@ -2164,7 +2164,18 @@ desktop.
   wallpaper: none, or one of the pictures in the home folder (the first
   six by name), set and saved as `desktop wallpaper` does
   (`settings::set_wallpaper`, `desktop-settings-wallpaper.scn`). Someone who is no admin has the look
-  for that one window. Its place "Desktop" changes the machine: a
+  for that one window. Under it a card "Screen": the resolution (as
+  `display mode`, where the graphics driver can change it: QEMU's can,
+  a mode the firmware set cannot; `display::can_change`) and the text
+  size (as `display font`), for admins, saved in `/system/display`. A
+  new resolution is on trial: "Keep" saves it, "Go back", Esc or 15 s
+  without an answer bring the one before back (going back needs no
+  admin; one nobody kept also goes back when the panel ends some other
+  way). Either lays the screen out anew, which closes every window, so
+  it asks first; the panel goes on in a new one (`desk::reopen`) with
+  its question. A new desktop numbers its windows on from the old one's
+  (`wm::Desktop::continue_ids`), so no program keeps a window that is
+  now another's (`desktop-settings-display.scn`). Its place "Desktop" changes the machine: a
   switch for tiled windows, a select for the keyboard layout and one for
   the time zone (each works at once and is saved in the file its command
   writes: `desktop tile`, `layout`, `timezone`), and a slider for the
