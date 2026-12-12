@@ -18,14 +18,15 @@ $ sleep 1
 $ sleep 1
 @screenshot 1920x1080 pixels 138,158=bfcfe1 628,172=b4bfcd 610,172=ffffff 338,162=ffffff
 # Tab goes from the sidebar to the switch; Space: the windows are tiled,
-# this one takes the right half of the screen (its switch is at 1532..1568,
-# 166..190 now, the track in the accent color, the knob at the right).
+# this one takes the right half of the screen, and its card is wider there
+# (224 more, the most): the switch is at 1756..1792, 166..190 now, the
+# track in the accent color, the knob at the right.
 @keys tab spc
 $ sleep 1
 $ desktop
 ~ the terminal window has 117x62 characters
 ~ windows are tiled
-@screenshot 1920x1080 pixels 1542,178=3a6ea5 1560,178=ffffff
+@screenshot 1920x1080 pixels 1766,178=3a6ea5 1784,178=ffffff 1560,178=ffffff 1830,178=f4f6fa
 # Tab: the select "Keyboard"; Down chooses the next layout.
 @keys tab down
 $ sleep 1

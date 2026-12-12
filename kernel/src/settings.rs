@@ -88,6 +88,10 @@ impl Facts {
 const CARD_X: usize = 200;
 const CARD_WIDTH: usize = 416;
 const ROW: usize = 44;
+/// The most the cards get wider than `CARD_WIDTH`.
+pub const WIDEST: usize = 224;
+/// The most they get narrower.
+pub const NARROWEST: usize = 40;
 
 /// A processor's name without what every name has: "Intel(R) Core(TM)
 /// i5-4590S CPU @ 3.00GHz" is "Intel Core i5-4590S".
@@ -120,6 +124,8 @@ pub struct Settings {
     pub swap_text: usize,
     pub swap_hint: usize,
     swap_on: bool,
+    /// The card of "Desktop".
+    pub desktop_card: usize,
     pub tile: usize,
     pub layout: usize,
     pub zone: usize,
@@ -163,13 +169,27 @@ impl Settings {
         // Cards hold what belongs together: 400 wide, 16 from their edges
         // to what is on them. A row on a card is 44 high: its name at the
         // left, what it is (or the widget that sets it) at the right.
-        let card = |form: &mut Form, page: &mut Vec<usize>, y: usize, height: usize| page.push(form.add(Rect::new(CARD_X, y, CARD_WIDTH, height), "", Kind::Card));
+        // In a wider window the cards get wider (up to `WIDEST` more) and
+        // what is at their right stays there; in a narrower one they shrink
+        // (by `NARROWEST` at most: the selects would reach the names).
+        form.set_reach(NARROWEST, WIDEST);
+        let (at_right, wide) = (Anchor { right: true, ..Anchor::default() }, Anchor { wide: true, ..Anchor::default() });
+        let card = |form: &mut Form, page: &mut Vec<usize>, y: usize, height: usize| {
+            let card = form.add(Rect::new(CARD_X, y, CARD_WIDTH, height), "", Kind::Card);
+            form.set_anchor(card, wide);
+            page.push(card);
+        };
         let name = |form: &mut Form, page: &mut Vec<usize>, y: usize, text: &str| page.push(form.add(Rect::new(CARD_X + 16, y + 10, 176, 24), text, Kind::Label));
-        let rule = |form: &mut Form, page: &mut Vec<usize>, y: usize| page.push(form.add(Rect::new(CARD_X + 16, y, CARD_WIDTH - 32, 1), "", Kind::Line));
+        let rule = |form: &mut Form, page: &mut Vec<usize>, y: usize| {
+            let rule = form.add(Rect::new(CARD_X + 16, y, CARD_WIDTH - 32, 1), "", Kind::Line);
+            form.set_anchor(rule, wide);
+            page.push(rule);
+        };
         let value = |form: &mut Form, page: &mut Vec<usize>, y: usize| {
             let value = form.add(Rect::new(CARD_X + 136, y + 10, CARD_WIDTH - 152, 24), "", Kind::Label);
             form.set_align(value, Align::Right);
             form.set_ink(value, Ink::Muted);
+            form.set_anchor(value, at_right);
             page.push(value);
             value
         };
@@ -189,7 +209,7 @@ impl Settings {
         // Beside the place's name, out of the way.
         let refresh = form.add(Rect::new(CARD_X + CARD_WIDTH - 104, 16, 104, 32), "Refresh", Kind::Button { primary: false });
         form.set_tip(refresh, "Read the numbers again");
-        form.set_anchor(refresh, Anchor { right: true, ..Anchor::default() });
+        form.set_anchor(refresh, at_right);
         pages[0].push(refresh);
 
         // Memory: a card with a meter for the kernel's memory, one for the swap disk.
@@ -198,6 +218,7 @@ impl Settings {
             name(form, &mut pages[1], y, text);
             let amount = value(form, &mut pages[1], y);
             let meter = form.add(Rect::new(CARD_X + 16, y + 46, CARD_WIDTH - 32, 8), "", Kind::Meter { value: 0, max: 100 });
+            form.set_anchor(meter, wide);
             pages[1].push(meter);
             (amount, meter)
         };
@@ -211,6 +232,7 @@ impl Settings {
         // Desktop: what the commands `desktop tile`, `layout`, `timezone`
         // and `sound volume` set, a row each; the widget at the right.
         card(&mut form, &mut pages[DESKTOP], 88, 4 * ROW + 2);
+        let desktop_card = pages[DESKTOP][0];
         let mut volume_name = 0;
         for (i, text) in ["Tile windows", "Keyboard", "Time zone", "Volume"].into_iter().enumerate() {
             name(&mut form, &mut pages[DESKTOP], 88 + i * ROW, text);
@@ -231,6 +253,9 @@ impl Settings {
         form.set_ink(volume_text, Ink::Muted);
         let no_sound = value(&mut form, &mut pages[DESKTOP], 88 + 3 * ROW);
         form.set_text(no_sound, "No sound card");
+        for id in [tile, layout, zone, volume, volume_text] {
+            form.set_anchor(id, at_right);
+        }
         pages[DESKTOP].extend([tile, layout, zone, volume, volume_text]);
 
         // Appearance: light or dark, and the accent color; under them a
@@ -247,6 +272,8 @@ impl Settings {
         let sample = form.add(Rect::new(CARD_X + 16, 236, 104, 32), "Button", Kind::Button { primary: true });
         let slider = form.add(Rect::new(CARD_X + 140, 240, 136, 24), "", Kind::Slider { value: 60, max: 100 });
         let check = form.add(Rect::new(CARD_X + 300, 240, 84, 24), "Check", Kind::Checkbox { on: true });
+        form.set_anchor(dark, at_right);
+        form.set_anchor(accent, at_right);
         pages[APPEARANCE].extend([dark, accent, preview, sample, slider, check]);
 
         // About: one card.
@@ -263,7 +290,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings

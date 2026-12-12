@@ -2160,7 +2160,10 @@ desktop.
   gives what the user chose as an `Action`, the window's thread carries
   it out (`settings::apply`), so the self-test checks the form without
   touching the machine; `desktop-settings-desktop.scn` uses it with the
-  keys and restarts. New widgets are tried there, and a critic (an
+  keys and restarts. In a wider window (a tiled one) the cards get wider
+  and what is at their right goes along, 224 pixels at most; in a
+  narrower one they shrink, 40 at most (`Form::set_reach`), and below
+  that the page is cut off at the right. New widgets are tried there, and a critic (an
   AI agent that gets its screenshots) says each round what looks dated;
   `desktop-settings.scn`.
   `desktop-widgets.scn` hovers, drags the slider, flips the theme, opens

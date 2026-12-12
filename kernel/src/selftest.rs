@@ -7187,7 +7187,7 @@ fn ui_sidebar() -> TestResult {
 
 fn ui_settings() -> TestResult {
     use crate::layouts::Layout;
-    use crate::settings::{share_text, short_processor, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, PLACES};
+    use crate::settings::{share_text, short_processor, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, PLACES, NARROWEST, WIDEST};
     use crate::time::Zone;
     check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
@@ -7255,6 +7255,22 @@ fn ui_settings() -> TestResult {
     check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[4]), ("About", true, "About"));
     // Refresh asks for the numbers again.
     check!(s.event(Event::Clicked(s.refresh)));
+    // The window's size: laid out for 640 x 400, the card of "Desktop" is
+    // at 200..616 and its switch ends 16 before that. Wider: the card
+    // grows and the switch goes along, but no more than WIDEST; narrower:
+    // the card shrinks, the switch stays on it, but no more than NARROWEST
+    // (the selects stay clear of the names, which end before 392).
+    let place = |s: &Settings, id: usize| s.form.widget(id).map(|w| (w.rect.x, w.rect.width)).unwrap_or_default();
+    let card = s.desktop_card;
+    check_eq!((place(&s, card), place(&s, s.tile), place(&s, s.sidebar)), ((200, 416), (564, 36), (0, 176)));
+    s.form.resize(740, 500);
+    check_eq!((place(&s, card), place(&s, s.tile), place(&s, s.zone), place(&s, s.sidebar)), ((200, 516), (664, 36), (484, 216), (0, 176)));
+    s.form.resize(1600, 900);
+    check_eq!((place(&s, card), place(&s, s.tile)), ((200, 416 + WIDEST), (564 + WIDEST, 36)));
+    s.form.resize(600, 400);
+    check_eq!((place(&s, card), place(&s, s.tile), place(&s, s.volume)), ((200, 376), (524, 36), (424, 136)));
+    s.form.resize(330, 300);
+    check_eq!((place(&s, card), place(&s, s.tile), place(&s, s.zone)), ((200, 416 - NARROWEST), (564 - NARROWEST, 36), (384 - NARROWEST, 216)));
     Ok(())
 }
 
