@@ -7457,6 +7457,8 @@ fn ui_settings() -> TestResult {
     let after = [refused_afar(Action::AutoUpdate(true), Some(window)), refused_afar(Action::RemoteDesktop(true), Some(window)), refused_afar(Action::AutoUpdate(false), Some(window)), refused_afar(Action::Tile(true), Some(window)), refused_afar(Action::AddUser, Some(window)), refused_afar(Action::RemoveUser(0), Some(window))];
     crate::session::remove(window);
     check_eq!((before, after), ([false, false, false], [true, true, false, false, true, true]));
+    // Restarting is not refused afar: the host's own shell may `reboot`.
+    check!(!refused_afar(Action::Restart, Some(window)) && !refused_afar(Action::ShutDown, Some(window)));
     // Users, one more down. No accounts: words instead of the list, and
     // no Remove; then two, one chosen, Remove asks first.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
@@ -7511,6 +7513,21 @@ fn ui_settings() -> TestResult {
     // About: one more down.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
     check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[7]), ("About", true, "About"));
+    // Restart and Shut down: on the System page, each asks first; Esc
+    // and nothing happens, the second button gives the action.
+    check_eq!(open(&mut s, 0), Some(true));
+    check!(shown(&s, s.restart) && shown(&s, s.shut_down) && !shown(&s, s.add));
+    // Tab goes Refresh, Restart, Shut down: left to right.
+    check!(s.refresh < s.restart && s.restart < s.shut_down);
+    for (button, action) in [(s.restart, Action::Restart), (s.shut_down, Action::ShutDown)] {
+        check_eq!((s.event(Event::Clicked(button)), s.take_action(), s.form.popup()), (false, None, true));
+        check_eq!((s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action()), (Some(false), None));
+        s.event(Event::Clicked(button));
+        check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (Some(false), Some(action)));
+    }
+    s.show_facts(&Facts { locked: true, ..facts.clone() });
+    check!(!enabled(&s, s.restart) && !enabled(&s, s.shut_down));
+    s.show_facts(&facts);
     // Refresh asks for the numbers again.
     check!(s.event(Event::Clicked(s.refresh)));
     // The window's size: laid out for 640 x 400, the card of "Desktop" is
