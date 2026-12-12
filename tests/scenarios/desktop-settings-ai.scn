@@ -1,0 +1,62 @@
+# The control panel's place "AI": the kill switch (`ai on|off`, saved in
+# /system/ai) and remote control by the AI host (`ai control on|off`,
+# /system/hive-control). Off at once; on after a question.
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ ai control
+remote control by the AI host: off ('ai control on' allows it)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "AI", the eighth row of the sidebar; its switches at
+# 602..638, 160..184 (on: accent) and 204..228 (off: gray).
+@mouse -826 -183
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 612,172=3a6ea5 628,216=b4bfcd
+# Tab to the AI switch, Space: off at once, and saved.
+@keys tab spc
+$ sleep 1
+$ ai
+~ ^AI features: off
+$ cat /system/ai
+off
+# Space and Enter ("Switch on"): on again.
+@keys spc ret
+$ sleep 1
+$ ai
+~ ^AI features: on$
+$ cat /system/ai
+on
+# Tab to remote control, Space: the question; Enter ("Allow"): on.
+@keys tab spc ret
+$ sleep 1
+$ ai control
+remote control by the AI host: on
+$ cat /system/hive-control
+on
+@screenshot 1920x1080 pixels 612,216=3a6ea5
+# Space: off at once.
+@keys spc
+$ sleep 1
+$ ai control
+remote control by the AI host: off ('ai control on' allows it)
+$ cat /system/hive-control
+off
+# What the panel saved is what the machine starts with: the AI off, by
+# the switch, stays off after a restart.
+# A click on the AI switch (the pointer is still on the sidebar's row).
+@mouse 486 -185
+@button left down
+@button left up
+$ sleep 1
+$ cat /system/ai
+off
+@reboot
+$ ai
+~ ^AI features: off
+$ ai control
+remote control by the AI host: off ('ai control on' allows it)

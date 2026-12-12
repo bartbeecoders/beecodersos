@@ -17,10 +17,7 @@ use beefs::{normalize, FileKind, FsError};
 
 mod llm_cmd;
 
-use crate::settings::{LAYOUT_FILE, TILE_FILE, TIMEZONE_FILE, WALLPAPER_FILE};
-
-/// Lines "mode WIDTHxHEIGHT" and "font 1|2|auto" (`display mode`, `display font`).
-const DISPLAY_FILE: &str = "/system/display";
+use crate::settings::{DISPLAY_FILE, LAYOUT_FILE, TILE_FILE, TIMEZONE_FILE, WALLPAPER_FILE};
 /// "on" or "off": the desktop (`desktop on` / `desktop off`). No file: on.
 const DESKTOP_FILE: &str = "/system/desktop";
 /// Shown at boot when it exists (at most `BANNER_LINES` lines).
@@ -30,13 +27,14 @@ const BANNER_LINES: usize = 20;
 const CPU_FILE: &str = "/system/cpu";
 /// "on": the swap partition is used from boot on (`swap on`).
 const SWAP_FILE: &str = "/system/swap";
-/// Contains "off" when the AI features are switched off (`ai off`).
-const AI_SWITCH: &str = "/system/ai";
+/// Contains "off" when the AI features are switched off (`ai off`); the
+/// control panel writes it too.
+use crate::settings::AI_FILE as AI_SWITCH;
 /// The network link to beehive (`ai connect`): host, port, this machine's
 /// name and its pairing key. See aibridge::Settings.
 const HIVE_FILE: &str = "/system/hive";
 /// "on": the host may run commands here and look at the screen (`ai control on`).
-const CONTROL_FILE: &str = "/system/hive-control";
+use crate::settings::CONTROL_FILE;
 /// "auto": fetch new kernels from the host and restart to try them (`update auto on`).
 /// Shared with the control panel, which writes it too.
 use crate::settings::UPDATE_FILE;
@@ -235,17 +233,7 @@ impl Shell {
 
     /// Remember one display setting ("mode" or "font"); the other one stays.
     fn save_display(&mut self, key: &str, value: &str) -> &'static str {
-        let mut fs = self.storage.fs();
-        let old = fs.read_file(DISPLAY_FILE).map(|d| String::from_utf8_lossy(&d).into_owned()).unwrap_or_default();
-        let mut text: String = old.lines().filter(|l| l.split_whitespace().next() != Some(key)).map(|l| format!("{l}\n")).collect();
-        text += &format!("{key} {value}\n");
-        let saved = fs.mkdir_all("/system").and_then(|_| fs.write_file(DISPLAY_FILE, text.as_bytes()));
-        drop(fs);
-        match (saved, self.storage.persistent) {
-            (Ok(()), true) => "saved",
-            (Ok(()), false) => "RAM disk: not kept after reboot",
-            (Err(_), _) => "could not save",
-        }
+        crate::settings::save_display(&mut self.storage, key, value)
     }
 
     /// Start where the user's files are: on an installed disk that is the
@@ -1601,7 +1589,7 @@ impl Shell {
             ("wget", [url]) => self.wget(url, None),
             ("wget", [url, file]) => self.wget(url, Some(file)),
             ("wget", _) => error("usage: wget URL [FILE]   (or: wget URL > FILE)"),
-            ("ntp", []) => self.ntp("pool.ntp.org"),
+            ("ntp", []) => self.ntp(&crate::settings::time_server()),
             ("ntp", [server]) => self.ntp(server),
             ("tftp", ["get", host, remote]) => self.tftp_get(host, remote, None),
             ("tftp", ["get", host, remote, local]) => self.tftp_get(host, remote, Some(local)),
@@ -2592,32 +2580,13 @@ impl Shell {
 
     /// `ntp [SERVER[:PORT]]`: set the clock from a time server.
     fn ntp(&mut self, server: &str) {
-        let Some((host, port)) = net::split_host_port(server, beenet::sntp::PORT) else {
+        if net::split_host_port(server, beenet::sntp::PORT).is_none() {
             return error("usage: ntp [SERVER[:PORT]]");
-        };
-        let ip = match net::resolve(host) {
-            Ok(ip) => ip,
-            Err(e) => return error(&e),
-        };
-        let before = time::now_unix_ms();
-        let (secs, millis, stratum) = match net::sntp_query(ip, port) {
-            Ok(t) => t,
-            Err(e) => return error(&format!("{host}: {e}")),
-        };
-        time::set_unix(secs, millis);
-        let offset = before.map(|old| (secs * 1000 + millis as u64) as i64 - old as i64);
-        let was = match offset {
-            None => String::from("there was no clock before"),
-            Some(ms) if ms.abs() < 1000 => String::from("it was right to within a second"),
-            Some(ms) => format!(
-                "it was {} {}",
-                time::format_duration(ms.unsigned_abs()),
-                if ms > 0 { "behind" } else { "ahead" }
-            ),
-        };
-        println!("clock set to {} ({was}; server stratum {stratum})", time::iso8601(secs));
-        let ev = eventlog::event("ntp").num("offset_s", offset.unwrap_or(0) / 1000).finish();
-        eventlog::write(&mut self.storage.fs(), ev);
+        }
+        match crate::settings::set_clock(server) {
+            Ok((secs, offset, stratum)) => println!("clock set to {} ({}; server stratum {stratum})", time::iso8601(secs), crate::settings::clock_was(offset)),
+            Err(e) => error(&e),
+        }
     }
 
     /// `tftp get HOST[:PORT] FILE [LOCAL]`: fetch a file from a TFTP server.
@@ -3723,7 +3692,7 @@ impl Shell {
             let kib = |b: u32| b as u64 * s.block_size as u64 / 1024;
             println!(
                 "{name}: {} KiB used, {} KiB free, {} KiB total; {} of {} inodes free",
-                kib(s.total_blocks - s.free_blocks),
+                kib(s.total_blocks.saturating_sub(s.free_blocks)),
                 kib(s.free_blocks),
                 kib(s.total_blocks),
                 s.free_inodes,
@@ -3818,7 +3787,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("vnc [on|off|password]", "remote desktop: see and use this screen from a VNC viewer (off by default; not encrypted)"),
     ("remote [on|off]", "remote shell with a password, not encrypted (off by default)"),
     ("wget URL [FILE]", "fetch a web address (http://): show it or save it"),
-    ("ntp [SERVER]", "set the clock from a time server"),
+    ("ntp [SERVER]", "set the clock from a time server (the one named is remembered)"),
     ("tftp get|put HOST FILE", "copy a file from / to a TFTP server"),
     ("arp", "neighbours learned on the local network"),
     ("lspci [-v]", "list PCI devices (-v: what each one can do)"),

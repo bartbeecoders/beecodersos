@@ -7220,13 +7220,13 @@ fn ui_sidebar() -> TestResult {
 
 fn ui_settings() -> TestResult {
     use crate::layouts::Layout;
-    use crate::settings::{account_row, check_account, share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, USERS, WIDEST};
+    use crate::settings::{account_row, check_account, link_rows, mode_list, space_text, MODES, TRIAL_MS, AI, STORAGE, MOST_DISKS, share_text, short_processor, slot_rows, source_words, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, UPDATES, USERS, WIDEST};
     use crate::time::Zone;
     check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None, ai: (true, false), link: None, com2: false, disks: Vec::new(), screen: Some((1920, 1080, true)), font: 0, clock: Some(String::from("2026-12-12 14:30 CET")), server: String::from("pool.ntp.org") };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7251,6 +7251,21 @@ fn ui_settings() -> TestResult {
     check_eq!((open(&mut s, 0), shown(&s, s.swap_meter), shown(&s, s.swap_hint)), (Some(true), false, false));
     // Desktop: the machine as it is. No sound card: words, no slider.
     check_eq!((open(&mut s, DESKTOP), text(&s, s.title).as_str(), s.take_action()), (Some(true), "Desktop", None));
+    // The clock: the date and time without seconds; the time server's
+    // field empty for the default (its hint says it), else the one used.
+    check_eq!((text(&s, s.clock).as_str(), text(&s, s.server).as_str(), s.server_text().as_str()), ("2026-12-12 14:30 CET", "", "pool.ntp.org"));
+    s.show_facts(&Facts { server: String::from("10.0.2.2:1234"), clock: None, ..facts.clone() });
+    check_eq!((text(&s, s.clock).as_str(), text(&s, s.server).as_str()), ("No clock", "10.0.2.2:1234"));
+    // What was typed stays while the machine's server is the same.
+    s.form.set_text(s.server, "time.example");
+    s.show_facts(&Facts { server: String::from("10.0.2.2:1234"), ..facts.clone() });
+    check_eq!((s.server_text().as_str(), s.event(Event::Clicked(s.set_clock)), s.take_action()), ("time.example", false, Some(Action::SetClock)));
+    check_eq!((s.event(Event::Submitted(s.server)), s.take_action()), (false, Some(Action::SetClock)));
+    s.show_facts(&facts);
+    // Read again at the next minute, only while this place is open.
+    check_eq!((s.clock_due(Some(1_000_065_000), 500), s.clock_due(None, 500)), (Some(500 + 15_000), None));
+    check_eq!((crate::settings::clock_text(crate::time::Zone::Utc, 0).as_str(), crate::settings::clock_text(crate::time::Zone::Cet, 1_781_270_000).as_str()), ("1970-01-01 00:00 UTC", "2026-06-12 15:13 CEST"));
+    check_eq!((crate::settings::clock_was(None).as_str(), crate::settings::clock_was(Some(-400)).as_str(), crate::settings::clock_was(Some(185_000)).as_str()), ("there was no clock before", "it was right to within a second", "it was 3m 05s behind"));
     let items = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.items.join("|")).unwrap_or_default();
     check_eq!((s.form.value(s.tile), s.form.value(s.layout), s.form.value(s.zone), items(&s, s.zone).as_str()), (0, 1, 1, "UTC|Central Europe (CET)"));
     check!(shown(&s, s.tile) && shown(&s, s.no_sound) && !shown(&s, s.volume) && !shown(&s, s.volume_text) && !shown(&s, s.dark));
@@ -7361,6 +7376,43 @@ fn ui_settings() -> TestResult {
     check_eq!((s.form.widget(wallpaper).map(|w| w.items.len()), s.form.value(wallpaper), enabled(&s, wallpaper)), (Some(7), 0, true));
     // Appearance: dark, and another accent color, for this window.
     check_eq!((open(&mut s, APPEARANCE), text(&s, s.title).as_str(), shown(&s, s.dark)), (Some(true), "Appearance", true));
+    // The screen: the resolution in use chosen, offered with the others;
+    // a choice is tried, asked to keep; Go back (or Esc, or the time up)
+    // gives the one before, Keep saves it.
+    let items = |s: &Settings| s.form.widget(s.resolution).map(|w| w.items.clone()).unwrap_or_default();
+    check_eq!((items(&s).len(), items(&s)[s.form.value(s.resolution) as usize].as_str(), enabled(&s, s.resolution), s.form.value(s.text_size)), (MODES.len(), "1920 x 1080", true, 0));
+    // Every window closes with a change: asked first; Cancel shows the
+    // screen as it is again.
+    check_eq!((s.event(Event::Chosen(s.resolution, 1)), s.take_action(), s.form.popup()), (false, None, true));
+    check_eq!((s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action()), (Some(true), None));
+    s.event(Event::Chosen(s.resolution, 1));
+    check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (Some(false), Some(Action::Resolution(1280, 720, true))));
+    s.try_resolution((1920, 1080), (1280, 720), 1000);
+    check_eq!((s.form.popup(), s.trial_due()), (true, Some(1000 + TRIAL_MS)));
+    // Facts read meanwhile do not move the choice back.
+    s.form.set_value(s.resolution, 1);
+    s.show_facts(&facts);
+    check_eq!(s.form.value(s.resolution), 1);
+    check_eq!((s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action(), s.trial_due()), (Some(false), Some(Action::Resolution(1920, 1080, false)), None));
+    s.try_resolution((1920, 1080), (1280, 720), 1000);
+    check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action(), s.trial_due()), (Some(false), Some(Action::KeepResolution(1280, 720)), None));
+    // The time up: the question goes, the one before comes back.
+    s.try_resolution((1920, 1080), (1280, 720), 1000);
+    s.time_up();
+    check_eq!((s.form.popup(), s.take_action(), s.trial_due()), (false, Some(Action::Resolution(1920, 1080, false)), None));
+    s.time_up();
+    check_eq!(s.take_action(), None);
+    // A size not in the list is added in its place; a driver that cannot
+    // change it (the firmware's), or no admin: not to be chosen.
+    check_eq!(mode_list(Some((1440, 900))).iter().position(|m| *m == (1440, 900)), Some(4));
+    check_eq!(mode_list(Some((1920, 1080))).len(), MODES.len());
+    s.show_facts(&Facts { screen: Some((1366, 768, false)), font: 2, ..facts.clone() });
+    check_eq!((items(&s)[s.form.value(s.resolution) as usize].as_str(), enabled(&s, s.resolution), s.form.value(s.text_size), enabled(&s, s.text_size)), ("1366 x 768", false, 2, true));
+    s.show_facts(&Facts { locked: true, ..facts.clone() });
+    check!(!enabled(&s, s.resolution) && !enabled(&s, s.text_size));
+    s.show_facts(&facts);
+    s.event(Event::Chosen(s.text_size, 1));
+    check_eq!((s.form.popup(), s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (true, Some(false), Some(Action::TextSize(1))));
     let dark = s.dark;
     s.form.set_value(dark, 1);
     check!(!s.event(Event::Toggled(dark, true)));
@@ -7457,6 +7509,9 @@ fn ui_settings() -> TestResult {
     let after = [refused_afar(Action::AutoUpdate(true), Some(window)), refused_afar(Action::RemoteDesktop(true), Some(window)), refused_afar(Action::AutoUpdate(false), Some(window)), refused_afar(Action::Tile(true), Some(window)), refused_afar(Action::AddUser, Some(window)), refused_afar(Action::RemoveUser(0), Some(window))];
     crate::session::remove(window);
     check_eq!((before, after), ([false, false, false], [true, true, false, false, true, true]));
+    // Restarting is not refused afar: the host's own shell may `reboot`.
+    check!(!refused_afar(Action::Restart, Some(window)) && !refused_afar(Action::ShutDown, Some(window)));
+    check!(refused_afar(Action::Ai(true), Some(window)) && refused_afar(Action::RemoteControl(true), Some(window)) && !refused_afar(Action::Ai(false), Some(window)));
     // Users, one more down. No accounts: words instead of the list, and
     // no Remove; then two, one chosen, Remove asks first.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
@@ -7494,6 +7549,55 @@ fn ui_settings() -> TestResult {
     // Someone who is no admin sees the list, and changes nothing.
     s.show_facts(&Facts { accounts: two, me: Some(String::from("bob")), locked: true, ..facts.clone() });
     check!(!enabled(&s, s.add) && !enabled(&s, s.remove) && !enabled(&s, s.new_name) && text(&s, s.about).contains("admins"));
+    // But a new password of their own: not another's. The card asks for
+    // the current one where the name was, and the new one twice.
+    s.form.set_value(s.accounts_list, 0);
+    check_eq!((enabled(&s, s.password), s.event(Event::Clicked(s.password)), s.form.noticed()), (true, false, Some("Only an admin sets another's password: choose your own")));
+    s.form.set_value(s.accounts_list, 1);
+    s.event(Event::Clicked(s.password));
+    let hint = s.form.widget(s.new_name).map(|w| (w.hint.clone(), w.secret)).unwrap_or_default();
+    check_eq!((text(&s, s.add).as_str(), text(&s, s.password).as_str(), hint, shown(&s, s.new_admin)), ("Change", "Cancel", (String::from("Current password"), true), false));
+    check!(enabled(&s, s.new_name) && enabled(&s, s.new_password) && enabled(&s, s.add) && !enabled(&s, s.remove));
+    s.form.set_text(s.new_password, "better1");
+    s.form.set_text(s.new_again, "better1");
+    check_eq!((s.event(Event::Clicked(s.add)), s.take_action(), s.form.noticed()), (false, None, Some("Type the current password first")));
+    s.form.set_text(s.new_name, "old-one");
+    check_eq!((s.event(Event::Clicked(s.add)), s.take_action(), s.new_password()), (false, Some(Action::SetPassword), Some((String::from("bob"), Some(String::from("old-one")), String::from("better1")))));
+    // Cancel: a new account again, the fields empty (the current
+    // password too).
+    s.event(Event::Clicked(s.password));
+    check_eq!((text(&s, s.add).as_str(), text(&s, s.new_name).as_str(), text(&s, s.new_password).as_str(), s.new_password(), shown(&s, s.new_admin)), ("Add", "", "", None, true));
+    // Someone else logged in meanwhile, or another place chosen: the card
+    // is for a new account again, nothing typed stays.
+    let two = alloc::vec![(String::from("ann"), true), (String::from("bob"), false)];
+    s.event(Event::Clicked(s.password));
+    s.form.set_text(s.new_name, "old-one");
+    s.show_facts(&Facts { accounts: two.clone(), me: Some(String::from("ann")), ..facts.clone() });
+    check_eq!((s.new_password(), text(&s, s.new_name).as_str(), text(&s, s.add).as_str()), (None, "", "Add"));
+    s.show_facts(&Facts { accounts: two.clone(), me: Some(String::from("bob")), locked: true, ..facts.clone() });
+    s.form.set_value(s.accounts_list, 1);
+    s.event(Event::Clicked(s.password));
+    s.form.set_text(s.new_name, "old-one");
+    s.event(Event::Chosen(s.sidebar, AI));
+    s.event(Event::Chosen(s.sidebar, USERS));
+    check_eq!((s.new_password(), text(&s, s.new_name).as_str()), (None, ""));
+    // A disabled widget does not get the keys.
+    s.form.set_focus(s.remove);
+    check!(s.form.focus() != Some(s.remove));
+    // An admin sets another's: its name shows, not to be typed over, and
+    // no current password.
+    s.show_facts(&Facts { accounts: alloc::vec![(String::from("ann"), true), (String::from("bob"), false)], me: Some(String::from("ann")), ..facts.clone() });
+    s.form.set_value(s.accounts_list, 1);
+    s.event(Event::Clicked(s.password));
+    check_eq!((text(&s, s.new_name).as_str(), enabled(&s, s.new_name), enabled(&s, s.new_password)), ("bob", false, true));
+    s.form.set_text(s.new_password, "short");
+    s.form.set_text(s.new_again, "short");
+    check_eq!((s.event(Event::Clicked(s.add)), s.take_action(), s.form.noticed()), (false, None, Some("A password needs at least 6 characters")));
+    s.form.set_text(s.new_password, "bobs-new");
+    s.form.set_text(s.new_again, "bobs-new");
+    check_eq!((s.event(Event::Submitted(s.new_again)), s.take_action(), s.new_password()), (false, Some(Action::SetPassword), Some((String::from("bob"), None, String::from("bobs-new")))));
+    s.set_changing(None);
+    check!(refused_afar(Action::SetPassword, Some(window)));
     s.show_facts(&facts);
     check_eq!((account_row("a", true, false).as_str(), account_row("b", false, true).as_str(), account_row("c", false, false).as_str()), ("a  (admin)", "b  (you)", "c"));
     check_eq!(check_account("ann", "secret", "secret", &["bob"]), Ok(()));
@@ -7508,9 +7612,77 @@ fn ui_settings() -> TestResult {
     let edge = |s: &Settings, id: usize| s.form.widget(id).map(|w| (w.rect.x, w.rect.x + w.rect.width)).unwrap_or_default();
     check!(edge(&s, s.new_name).1 < edge(&s, s.new_password).0 && edge(&s, s.new_password).1 <= 200 + 416 - NARROWEST - 16);
     s.form.resize(640, 400);
+    // AI, one more down: the kill switch and remote control as the
+    // machine has them; switching either on asks first, off does not.
+    check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
+    check_eq!((text(&s, s.title).as_str(), PLACES[AI], shown(&s, s.ai_switch), shown(&s, s.control)), ("AI", "AI", true, true));
+    let link = Some((String::from("hp"), true, None, true, 125_000));
+    s.show_facts(&Facts { ai: (true, true), link: link.clone(), ..facts.clone() });
+    check_eq!((s.form.value(s.ai_switch), s.form.value(s.control), enabled(&s, s.control), text(&s, s.link_values[0]).as_str(), text(&s, s.link_values[1]).as_str()), (1, 1, true, "hp", "Connected, 2m 05s"));
+    check_eq!((s.event(Event::Toggled(s.ai_switch, false)), s.take_action(), s.form.popup()), (false, Some(Action::Ai(false)), false));
+    check_eq!((s.event(Event::Toggled(s.control, false)), s.take_action(), s.form.popup()), (false, Some(Action::RemoteControl(false)), false));
+    for (switch, action) in [(s.ai_switch, Action::Ai(true)), (s.control, Action::RemoteControl(true))] {
+        s.form.set_value(switch, 1);
+        s.event(Event::Toggled(switch, true));
+        check_eq!((s.form.popup(), s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action(), s.form.value(switch)), (true, Some(false), None, 0));
+        s.form.set_value(switch, 1);
+        s.event(Event::Toggled(switch, true));
+        check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (Some(false), Some(action)));
+    }
+    // AI off, the link closed: remote control still on can be switched
+    // off, but once off not on again until the AI is on.
+    s.show_facts(&Facts { ai: (false, true), link: link.clone(), ..facts.clone() });
+    check_eq!((enabled(&s, s.control), text(&s, s.link_values[1]).as_str()), (true, "Closed: AI is off"));
+    check_eq!((s.event(Event::Toggled(s.control, false)), s.take_action()), (false, Some(Action::RemoteControl(false))));
+    s.show_facts(&Facts { ai: (false, false), link: link.clone(), ..facts.clone() });
+    check!(!enabled(&s, s.control));
+    s.show_facts(&Facts { locked: true, ..facts.clone() });
+    check!(!enabled(&s, s.ai_switch) && !enabled(&s, s.control) && text(&s, s.about).contains("admins"));
+    s.show_facts(&facts);
+    check_eq!(link_rows(true, None, false), [String::from("-"), String::from("Not set up (ai connect)")]);
+    check_eq!(link_rows(true, None, true)[1].as_str(), "Over COM2");
+    check_eq!(link_rows(true, Some(&(String::from("hp"), false, None, false, 0)), false)[1].as_str(), "Not connected");
+    check_eq!(link_rows(true, Some(&(String::from("hp"), true, None, false, 0)), false)[1].as_str(), "Connecting");
+    let long = (String::from("a-machine-name-that-is-far-too-long"), false, Some(String::from("the host refused the pairing key")), false, 360_000_000);
+    for words in link_rows(true, Some(&long), false) {
+        check!(words.chars().count() <= crate::settings::MOST_VALUE);
+    }
+    // Storage, one more down: a card for each disk, at most four; the
+    // rest named in a line.
+    check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
+    check_eq!((text(&s, s.title).as_str(), PLACES[STORAGE], shown(&s, s.disk_widgets[0][0])), ("Storage", "Storage", false));
+    let disk = |name: &str, place: &str, used: u64, all: u64| (String::from(name), String::from(place), used, all);
+    s.show_facts(&Facts { disks: alloc::vec![disk("System", "/", 3 << 20, 100 << 20), disk("", "/disks/usb5", 13 << 30, 867 << 30)], ..facts.clone() });
+    check_eq!((shown(&s, s.disk_widgets[0][0]), shown(&s, s.disk_widgets[1][3]), shown(&s, s.disk_widgets[2][0]), text(&s, s.more_disks).as_str()), (true, true, false, ""));
+    check_eq!((text(&s, s.disk_widgets[1][1]).as_str(), text(&s, s.disk_widgets[1][2]).as_str(), s.form.value(s.disk_widgets[1][3]), s.form.value(s.disk_widgets[0][3])), ("/disks/usb5", "13 of 867 GiB", 2, 3));
+    check!(shown(&s, s.refresh));
+    let many: Vec<_> = (0..6).map(|i| disk("d", "/disks/d", i, 10)).collect();
+    s.show_facts(&Facts { disks: many, ..facts.clone() });
+    check_eq!((shown(&s, s.disk_widgets[MOST_DISKS - 1][0]), text(&s, s.more_disks).as_str()), (true, "And 2 more: the command df lists them all"));
+    check_eq!((space_text(1, 100 << 20).as_str(), space_text(10 << 30, 20 << 30).as_str()), ("1 of 100 MiB", "10 of 20 GiB"));
+    // Full is full, not more; a little in use shows on the meter.
+    let all = (867u64 << 30) + 12345;
+    check_eq!((space_text(all, all).as_str(), crate::settings::disk_percent(1 << 20, all), crate::settings::disk_percent(0, all)), ("868 of 868 GiB", 1, 0));
+    // The line about more disks is inside the window (400 high).
+    check!(s.form.widget(s.more_disks).is_some_and(|w| w.rect.y + w.rect.height <= 400));
     // About: one more down.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
-    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[7]), ("About", true, "About"));
+    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), shown(&s, s.refresh), PLACES[crate::settings::ABOUT]), ("About", true, false, "About"));
+    // Restart and Shut down: on the System page, each asks first; Esc
+    // and nothing happens, the second button gives the action.
+    check_eq!(open(&mut s, 0), Some(true));
+    check!(shown(&s, s.restart) && shown(&s, s.shut_down) && !shown(&s, s.add));
+    // Tab goes Refresh, Restart, Shut down: left to right.
+    check!(s.refresh < s.restart && s.restart < s.shut_down);
+    for (button, action) in [(s.restart, Action::Restart), (s.shut_down, Action::ShutDown)] {
+        check_eq!((s.event(Event::Clicked(button)), s.take_action(), s.form.popup()), (false, None, true));
+        check_eq!((s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action()), (Some(false), None));
+        s.event(Event::Clicked(button));
+        check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (Some(false), Some(action)));
+    }
+    s.show_facts(&Facts { locked: true, ..facts.clone() });
+    check!(!enabled(&s, s.restart) && !enabled(&s, s.shut_down));
+    s.show_facts(&facts);
     // Refresh asks for the numbers again.
     check!(s.event(Event::Clicked(s.refresh)));
     // The window's size: laid out for 640 x 400, the card of "Desktop" is

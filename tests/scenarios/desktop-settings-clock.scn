@@ -1,0 +1,40 @@
+# The control panel's place "Desktop", its card for the clock: the date
+# and time, the time server and "Set clock", which does what `ntp` does
+# (a fake time server here, its clock at 2030). `ntp SERVER` remembers
+# the server in /system/ntp: plain `ntp` and the panel ask it too.
+@net
+@ntp
+@disk
+@usb kbd mouse
+$ net dhcp
+~ ^address 10\.0\.2\.15/24 \(DHCP\)
+$ ntp {ntp}
+~ ^clock set to 2030-01-02T03:0[45]:\d\dZ
+$ cat /system/ntp
+~ ^10\.0\.2\.2:\d+$
+$ ntp
+~ ^clock set to 2030-01-02T03:0[45]:\d\dZ \(it was right to within a second; server stratum 2\)$
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "Desktop", the third row of the sidebar; then on "Set clock"
+# (at the right of the card's second row).
+@mouse -826 -373
+@button left down
+@button left up
+$ sleep 1
+@mouse 452 269
+@button left down
+@button left up
+$ sleep 2
+# Three times set: by `ntp {ntp}`, `ntp` and the panel (only the time
+# server's answers note an offset).
+$ grep offset_s /system/log/events.jsonl
+~ "ev":"ntp"
+~ "ev":"ntp"
+~ "ev":"ntp"
+# A server that does not answer the time: the clock stays, nothing noted.
+$ ntp {ntp-unsynced}
+~ the server does not know the time itself$
+$ cat /system/ntp
+~ ^10\.0\.2\.2:\d+$

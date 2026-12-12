@@ -14,7 +14,7 @@ $ sleep 1
 @button left up
 @keys tab spc
 $ sleep 1
-@screenshot 1920x1080 pixels 338,400=1b2130 338,162=2a3347
+@screenshot 1920x1080 pixels 338,450=1b2130 338,162=2a3347
 $ cat /system/theme
 dark 0
 # Tab: the accent colors; Right: the second, green.
@@ -29,7 +29,7 @@ $ sleep 1
 $ settings
 the control panel in a new window: Esc leaves
 $ sleep 1
-@screenshot 1920x1080 pixels 338,400=1b2130 338,162=2a3347 66,85=5cc98a
+@screenshot 1920x1080 pixels 338,450=1b2130 338,162=2a3347 66,85=5cc98a
 @keys esc
 # The kernel's self-tests build many windows' forms: under this look too.
 $ selftest
@@ -39,13 +39,13 @@ $ selftest
 $ settings
 the control panel in a new window: Esc leaves
 $ sleep 1
-@screenshot 1920x1080 pixels 338,400=1b2130 66,85=5cc98a
+@screenshot 1920x1080 pixels 338,450=1b2130 66,85=5cc98a
 # Light again, by the keys: "Appearance" is the fifth place.
 @mouse -826 -297
 @button left down
 @button left up
 @keys tab spc
 $ sleep 1
-@screenshot 1920x1080 pixels 338,400=f4f6fa
+@screenshot 1920x1080 pixels 338,450=f4f6fa
 $ cat /system/theme
 light 1
