@@ -1,0 +1,61 @@
+# The control panel's place "Network": the machine's address, and a switch
+# for each thing others on the network may reach, the status page (`httpd`)
+# and the file server (`fileserver`). Both start off; a switch does what
+# the command does, and saves it as the command does.
+@disk
+@net
+@forward
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ httpd
+status page: off (httpd on [PORT] starts it)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "Network", the fourth row of the sidebar. Its second card has
+# the switches at 602..638: the status page's at 248..272, off (gray).
+@mouse -826 -335
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 138,196=bfcfe1 628,260=b4bfcd 628,304=b4bfcd
+# Tab goes from the sidebar to the first switch; Space asks first (anyone
+# can read the page, without a password): Esc, and nothing is switched on.
+@keys tab spc
+$ sleep 1
+@keys esc
+$ sleep 1
+@screenshot 1920x1080 pixels 628,260=b4bfcd
+$ httpd
+status page: off (httpd on [PORT] starts it)
+# Space again, and Enter ("Switch on"): the status page is on.
+@keys spc ret
+$ sleep 1
+@screenshot 1920x1080 pixels 612,260=3a6ea5 628,304=b4bfcd
+$ httpd
+~ ^status page: on
+$ cat /system/httpd
+on 80
+@request GET /
+~ ^HTTP/1.[01] 200
+# Tab, Space, Enter: the file server too, on its port, with a key made for it.
+@keys tab spc ret
+$ sleep 1
+@screenshot 1920x1080 pixels 612,260=3a6ea5 612,304=3a6ea5
+$ fileserver
+~ ^file server: on, http://10\.0\.2\.15:9000/
+$ fileserver key
+~ ^.{8,}$
+# Space again: off. Tab twice (by the sidebar) and Space: the status page too.
+@keys spc tab tab spc
+$ sleep 1
+$ fileserver
+~ ^file server: off
+$ httpd
+status page: off (httpd on [PORT] starts it)
+$ cat /system/httpd
+off
+@request GET /
+(no answer)
+@screenshot 1920x1080 pixels 628,260=b4bfcd 628,304=b4bfcd

@@ -29,10 +29,11 @@ pub enum Symbol {
     Memory,
     Contrast,
     Gear,
+    Network,
 }
 
 /// Every symbol with its name, in the order of the gallery.
-pub const ALL: [(Symbol, &str); 18] = [
+pub const ALL: [(Symbol, &str); 19] = [
     (Symbol::Check, "Check"),
     (Symbol::Cross, "Cross"),
     (Symbol::Plus, "Plus"),
@@ -51,6 +52,7 @@ pub const ALL: [(Symbol, &str); 18] = [
     (Symbol::Memory, "Memory"),
     (Symbol::Contrast, "Contrast"),
     (Symbol::Gear, "Gear"),
+    (Symbol::Network, "Network"),
 ];
 
 impl Symbol {
@@ -74,6 +76,7 @@ impl Symbol {
             Symbol::Memory => &MEMORY,
             Symbol::Contrast => &CONTRAST,
             Symbol::Gear => &GEAR,
+            Symbol::Network => &NETWORK,
         }
     }
 
@@ -420,6 +423,26 @@ const CONTRAST: Art = [
     b".######.......#.",
     b"..#####......#..",
     b"...####....##...",
+    b".....######.....",
+];
+
+/// A globe: the network.
+const NETWORK: Art = [
+    b".....######.....",
+    b"...##..##..##...",
+    b"..#....##....#..",
+    b".#....#..#....#.",
+    b".#....#..#....#.",
+    b"#.....#..#.....#",
+    b"################",
+    b"#.....#..#.....#",
+    b"#.....#..#.....#",
+    b"################",
+    b"#.....#..#.....#",
+    b".#....#..#....#.",
+    b".#....#..#....#.",
+    b"..#....##....#..",
+    b"...##..##..##...",
     b".....######.....",
 ];
 

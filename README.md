@@ -2150,7 +2150,7 @@ desktop.
   Esc leaves, and **q** too while no text field has the keys.
   `settings` opens the control panel (`kernel/src/settings.rs`): a real
   program made of the widgets, with a sidebar for its places (System,
-  Memory, Desktop, Appearance, About), the machine's numbers, a meter for
+  Memory, Desktop, Network, Appearance, About), the machine's numbers, a meter for
   the kernel's memory and one for the swap disk, and the theme and accent
   color of its own window. Its place "Desktop" changes the machine: a
   switch for tiled windows, a select for the keyboard layout and one for
@@ -2165,7 +2165,13 @@ desktop.
   selects do not answer and the page says so (`settings::apply` checks
   again, and Super+T goes through it too;
   `desktop-settings-admin.scn`); the volume is everyone's.
-  In a wider window (a tiled one) the cards get wider
+  Its place "Network" shows the machine's address and has a switch for
+  each thing others on the network may reach: the status page (`httpd`)
+  and the file server (`fileserver`), both off until switched on, for
+  admins as the commands are, each on its usual port. Switching one on
+  asks first, with what the command would print: who can then read what
+  (`desktop-settings-network.scn` fetches the status page from the host
+  after the switch). In a wider window (a tiled one) the cards get wider
   and what is at their right goes along, 224 pixels at most; in a
   narrower one they shrink, 40 at most (`Form::set_reach`), and below
   that the page is cut off at the right. New widgets are tried there, and a critic (an

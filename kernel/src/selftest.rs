@@ -7187,13 +7187,13 @@ fn ui_sidebar() -> TestResult {
 
 fn ui_settings() -> TestResult {
     use crate::layouts::Layout;
-    use crate::settings::{share_text, short_processor, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, PLACES, NARROWEST, WIDEST};
+    use crate::settings::{share_text, short_processor, Action, Facts, Settings, ACCENTS, APPEARANCE, DESKTOP, NETWORK, PLACES, NARROWEST, WIDEST};
     use crate::time::Zone;
     check_eq!(short_processor("Intel(R) Core(TM) i5-4590S CPU @ 3.00GHz").as_str(), "Intel Core i5-4590S");
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7249,6 +7249,34 @@ fn ui_settings() -> TestResult {
     check!(enabled(&s, tile) && text(&s, s.about) == before);
     // The slider stays with its page.
     check_eq!((open(&mut s, 0), shown(&s, s.volume), shown(&s, s.tile)), (Some(true), false, false));
+    // Network. No card: it says so, and the switches do not answer.
+    check_eq!((open(&mut s, NETWORK), text(&s, s.title).as_str(), text(&s, s.address).as_str()), (Some(true), "Network", "No network card"));
+    let (status_page, file_server) = (s.status_page, s.file_server);
+    check!(shown(&s, status_page) && !enabled(&s, status_page) && !enabled(&s, file_server) && !shown(&s, s.tile));
+    // A card without an address yet, then with one; the file server is on:
+    // its switch is, and its port is beside it.
+    s.show_facts(&Facts { card: true, ..facts.clone() });
+    check_eq!((text(&s, s.address).as_str(), enabled(&s, status_page), s.form.value(file_server)), ("None yet", true, 0));
+    s.show_facts(&Facts { card: true, address: Some(String::from("10.0.2.15")), file_server: Some(9000), ..facts.clone() });
+    check_eq!((text(&s, s.address).as_str(), s.form.value(status_page), text(&s, s.status_port).as_str(), s.form.value(file_server), text(&s, s.file_port).as_str()), ("10.0.2.15", 0, "", 1, "Port 9000"));
+    // A switch gives an action; the numbers are not read again by the form.
+    // Switching off gives an action at once. Switching on asks first, with
+    // what it means: Esc (or "Cancel") puts the switch back and nothing
+    // happens; Enter ("Switch on") gives the action.
+    check_eq!((s.event(Event::Toggled(file_server, false)), s.take_action(), s.form.popup()), (false, Some(Action::FileServer(false)), false));
+    s.form.set_value(status_page, 1);
+    check_eq!((s.event(Event::Toggled(status_page, true)), s.take_action(), s.form.popup()), (false, None, true));
+    check_eq!((s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action(), s.form.value(status_page), s.form.popup()), (Some(false), None, 0, false));
+    s.form.set_value(status_page, 1);
+    s.event(Event::Toggled(status_page, true));
+    check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action(), s.form.value(status_page)), (Some(false), Some(Action::StatusPage(true)), 1));
+    s.form.set_value(file_server, 1);
+    s.event(Event::Toggled(file_server, true));
+    check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action(), s.take_action()), (Some(false), Some(Action::FileServer(true)), None));
+    // For the admins: someone else's switches do not answer, with a card too.
+    s.show_facts(&Facts { card: true, locked: true, ..facts.clone() });
+    check!(!enabled(&s, status_page) && !enabled(&s, file_server) && text(&s, s.about).contains("admins"));
+    s.show_facts(&facts);
     // Appearance: dark, and another accent color, for this window.
     check_eq!((open(&mut s, APPEARANCE), text(&s, s.title).as_str(), shown(&s, s.dark)), (Some(true), "Appearance", true));
     let dark = s.dark;
@@ -7264,7 +7292,7 @@ fn ui_settings() -> TestResult {
     check_eq!(s.form.theme(), Theme { accent: ACCENTS[2].0, ..LIGHT });
     // About, by the keys: the sidebar has them after the click.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
-    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[4]), ("About", true, "About"));
+    check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[5]), ("About", true, "About"));
     // Refresh asks for the numbers again.
     check!(s.event(Event::Clicked(s.refresh)));
     // The window's size: laid out for 640 x 400, the card of "Desktop" is
