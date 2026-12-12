@@ -1589,7 +1589,7 @@ impl Shell {
             ("wget", [url]) => self.wget(url, None),
             ("wget", [url, file]) => self.wget(url, Some(file)),
             ("wget", _) => error("usage: wget URL [FILE]   (or: wget URL > FILE)"),
-            ("ntp", []) => self.ntp("pool.ntp.org"),
+            ("ntp", []) => self.ntp(&crate::settings::time_server()),
             ("ntp", [server]) => self.ntp(server),
             ("tftp", ["get", host, remote]) => self.tftp_get(host, remote, None),
             ("tftp", ["get", host, remote, local]) => self.tftp_get(host, remote, Some(local)),
@@ -2580,32 +2580,13 @@ impl Shell {
 
     /// `ntp [SERVER[:PORT]]`: set the clock from a time server.
     fn ntp(&mut self, server: &str) {
-        let Some((host, port)) = net::split_host_port(server, beenet::sntp::PORT) else {
+        if net::split_host_port(server, beenet::sntp::PORT).is_none() {
             return error("usage: ntp [SERVER[:PORT]]");
-        };
-        let ip = match net::resolve(host) {
-            Ok(ip) => ip,
-            Err(e) => return error(&e),
-        };
-        let before = time::now_unix_ms();
-        let (secs, millis, stratum) = match net::sntp_query(ip, port) {
-            Ok(t) => t,
-            Err(e) => return error(&format!("{host}: {e}")),
-        };
-        time::set_unix(secs, millis);
-        let offset = before.map(|old| (secs * 1000 + millis as u64) as i64 - old as i64);
-        let was = match offset {
-            None => String::from("there was no clock before"),
-            Some(ms) if ms.abs() < 1000 => String::from("it was right to within a second"),
-            Some(ms) => format!(
-                "it was {} {}",
-                time::format_duration(ms.unsigned_abs()),
-                if ms > 0 { "behind" } else { "ahead" }
-            ),
-        };
-        println!("clock set to {} ({was}; server stratum {stratum})", time::iso8601(secs));
-        let ev = eventlog::event("ntp").num("offset_s", offset.unwrap_or(0) / 1000).finish();
-        eventlog::write(&mut self.storage.fs(), ev);
+        }
+        match crate::settings::set_clock(server) {
+            Ok((secs, offset, stratum)) => println!("clock set to {} ({}; server stratum {stratum})", time::iso8601(secs), crate::settings::clock_was(offset)),
+            Err(e) => error(&e),
+        }
     }
 
     /// `tftp get HOST[:PORT] FILE [LOCAL]`: fetch a file from a TFTP server.
@@ -3806,7 +3787,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("vnc [on|off|password]", "remote desktop: see and use this screen from a VNC viewer (off by default; not encrypted)"),
     ("remote [on|off]", "remote shell with a password, not encrypted (off by default)"),
     ("wget URL [FILE]", "fetch a web address (http://): show it or save it"),
-    ("ntp [SERVER]", "set the clock from a time server"),
+    ("ntp [SERVER]", "set the clock from a time server (the one named is remembered)"),
     ("tftp get|put HOST FILE", "copy a file from / to a TFTP server"),
     ("arp", "neighbours learned on the local network"),
     ("lspci [-v]", "list PCI devices (-v: what each one can do)"),

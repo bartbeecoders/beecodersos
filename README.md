@@ -879,7 +879,11 @@ sent 1834 bytes as notes.txt
     them (most of the public web), are refused with a clear message. TLS is
     an open decision in the network plan.
 - **`ntp [SERVER[:PORT]]`** sets the clock with one SNTP request (default
-  server `pool.ntp.org`), corrected for half the round trip. The clock is
+  server `pool.ntp.org`), corrected for half the round trip. A server
+  named is remembered in `/system/ntp` (by an admin, once there are
+  accounts: the clock is what TLS and the file server's links are checked
+  against; `pool.ntp.org` again forgets it): plain `ntp` and the control
+  panel's "Set clock" ask it next time (`settings::set_clock`). The clock is
   kept in memory: it is not written back to the machine's clock chip, so
   after a reboot the OS starts from the chip's time again.
 - **`tftp get HOST[:PORT] FILE [LOCAL]`** and **`tftp put HOST[:PORT] FILE
@@ -2187,7 +2191,10 @@ desktop.
   admins, as their commands are: for anyone else the switch and the
   selects do not answer and the page says so (`settings::apply` checks
   again, and Super+T goes through it too;
-  `desktop-settings-admin.scn`); the volume is everyone's.
+  `desktop-settings-admin.scn`); the volume is everyone's. Under these a
+  card for the clock: the date and time (read again every minute while
+  the place is open), the time server and "Set clock", which does what
+  `ntp` does, for everyone as the command is (`desktop-settings-clock.scn`).
   Its place "Network" shows the machine's address and has a switch for
   each thing others on the network may reach: the status page (`httpd`),
   the file server (`fileserver`) and the remote desktop (`vnc`), all off

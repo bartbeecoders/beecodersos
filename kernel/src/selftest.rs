@@ -7226,7 +7226,7 @@ fn ui_settings() -> TestResult {
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None, ai: (true, false), link: None, com2: false, disks: Vec::new(), screen: Some((1920, 1080, true)), font: 0 };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new(), auto_update: false, hive: (true, false), slots: None, accounts: Vec::new(), me: None, ai: (true, false), link: None, com2: false, disks: Vec::new(), screen: Some((1920, 1080, true)), font: 0, clock: Some(String::from("2026-12-12 14:30 CET")), server: String::from("pool.ntp.org") };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7251,6 +7251,21 @@ fn ui_settings() -> TestResult {
     check_eq!((open(&mut s, 0), shown(&s, s.swap_meter), shown(&s, s.swap_hint)), (Some(true), false, false));
     // Desktop: the machine as it is. No sound card: words, no slider.
     check_eq!((open(&mut s, DESKTOP), text(&s, s.title).as_str(), s.take_action()), (Some(true), "Desktop", None));
+    // The clock: the date and time without seconds; the time server's
+    // field empty for the default (its hint says it), else the one used.
+    check_eq!((text(&s, s.clock).as_str(), text(&s, s.server).as_str(), s.server_text().as_str()), ("2026-12-12 14:30 CET", "", "pool.ntp.org"));
+    s.show_facts(&Facts { server: String::from("10.0.2.2:1234"), clock: None, ..facts.clone() });
+    check_eq!((text(&s, s.clock).as_str(), text(&s, s.server).as_str()), ("No clock", "10.0.2.2:1234"));
+    // What was typed stays while the machine's server is the same.
+    s.form.set_text(s.server, "time.example");
+    s.show_facts(&Facts { server: String::from("10.0.2.2:1234"), ..facts.clone() });
+    check_eq!((s.server_text().as_str(), s.event(Event::Clicked(s.set_clock)), s.take_action()), ("time.example", false, Some(Action::SetClock)));
+    check_eq!((s.event(Event::Submitted(s.server)), s.take_action()), (false, Some(Action::SetClock)));
+    s.show_facts(&facts);
+    // Read again at the next minute, only while this place is open.
+    check_eq!((s.clock_due(Some(1_000_065_000), 500), s.clock_due(None, 500)), (Some(500 + 15_000), None));
+    check_eq!((crate::settings::clock_text(crate::time::Zone::Utc, 0).as_str(), crate::settings::clock_text(crate::time::Zone::Cet, 1_781_270_000).as_str()), ("1970-01-01 00:00 UTC", "2026-06-12 15:13 CEST"));
+    check_eq!((crate::settings::clock_was(None).as_str(), crate::settings::clock_was(Some(-400)).as_str(), crate::settings::clock_was(Some(185_000)).as_str()), ("there was no clock before", "it was right to within a second", "it was 3m 05s behind"));
     let items = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.items.join("|")).unwrap_or_default();
     check_eq!((s.form.value(s.tile), s.form.value(s.layout), s.form.value(s.zone), items(&s, s.zone).as_str()), (0, 1, 1, "UTC|Central Europe (CET)"));
     check!(shown(&s, s.tile) && shown(&s, s.no_sound) && !shown(&s, s.volume) && !shown(&s, s.volume_text) && !shown(&s, s.dark));

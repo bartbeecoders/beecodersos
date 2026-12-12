@@ -134,6 +134,8 @@ pub enum Action {
     KeepResolution(u32, u32),
     /// The text size (`display font`): 0 automatic, 1 normal, 2 large.
     TextSize(usize),
+    /// Set the clock from the time server the form names (`ntp`).
+    SetClock,
     /// A new password (`passwd`) for the account the form names; the
     /// current one too for your own. `Settings::new_password` gives them.
     SetPassword,
@@ -168,6 +170,10 @@ pub struct Facts {
     pub tiling: bool,
     pub layout: Layout,
     pub zone: Zone,
+    /// The local date and time ("2026-12-12 14:30 CET"), if there is a
+    /// clock; the time server `ntp` asks.
+    pub clock: Option<String>,
+    pub server: String,
     /// The sound card's volume, if there is a card that can play.
     pub volume: Option<u32>,
     /// Whoever is logged in is no admin: the system's settings are to look at.
@@ -230,6 +236,8 @@ impl Facts {
             tiling: console::tiling_on(),
             layout: keyboard::layout(),
             zone: time::zone(),
+            clock: time::now_unix().map(|unix| clock_text(time::zone(), unix)),
+            server: time_server(),
             volume: if sound { crate::hda::volume() } else { None },
             locked: !may_change(storage::handle().as_mut()),
             card: crate::net::present(),
@@ -279,6 +287,64 @@ pub const MODES: [(u32, u32); 7] = [(1024, 768), (1280, 720), (1280, 800), (1366
 const TEXT_SIZES: [&str; 3] = ["Automatic", "Normal (8 x 16)", "Large (16 x 32)"];
 /// Where the screen's settings are kept (`display`), a line each.
 pub const DISPLAY_FILE: &str = "/system/display";
+/// Where the time server `ntp` asks is kept, and the one without it.
+pub const NTP_FILE: &str = "/system/ntp";
+pub const NTP_DEFAULT: &str = "pool.ntp.org";
+
+/// The time server: the one last used (`ntp SERVER`, or the control
+/// panel), else `NTP_DEFAULT`.
+pub fn time_server() -> String {
+    let saved = storage::handle().and_then(|mut storage| storage.fs().read_file(NTP_FILE).ok());
+    // The first line (a file edited by hand may hold more).
+    let saved = saved.map(|data| String::from(String::from_utf8_lossy(&data).lines().next().unwrap_or("").trim())).unwrap_or_default();
+    if saved.is_empty() || saved.len() > 255 { String::from(NTP_DEFAULT) } else { saved }
+}
+
+/// The date and time for the clock's row: "2026-12-12 14:30 CET".
+pub fn clock_text(zone: Zone, unix: u64) -> String {
+    let full = time::local(zone, unix);
+    // "YYYY-MM-DD HH:MM:SS ZONE" without the seconds.
+    match full.split_once(' ').and_then(|(day, rest)| rest.split_once(' ').map(|(hms, zone)| (day, hms, zone))) {
+        Some((day, hms, zone)) if hms.len() == 8 => format!("{day} {} {zone}", &hms[..5]),
+        _ => full,
+    }
+}
+
+/// How far off the clock was: "it was 3m 05s behind".
+pub fn clock_was(offset: Option<i64>) -> String {
+    match offset {
+        None => String::from("there was no clock before"),
+        Some(ms) if ms.abs() < 1000 => String::from("it was right to within a second"),
+        Some(ms) => format!("it was {} {}", time::format_duration(ms.unsigned_abs()), if ms > 0 { "behind" } else { "ahead" }),
+    }
+}
+
+/// Set the clock from a time server, as `ntp` does (noted in the event
+/// log, the offset only), for everyone. The server is remembered for next
+/// time, by admins only (once there are accounts): what the machine
+/// trusts for its time is a setting of the system (TLS and the file
+/// server's links check dates). The default server: nothing kept.
+/// Gives the new time, how far off the clock was, the server's stratum.
+pub fn set_clock(server: &str) -> Result<(u64, Option<i64>, u8), String> {
+    let (host, port) = crate::net::split_host_port(server, beenet::sntp::PORT).ok_or_else(|| format!("Not a time server: NAME or NAME:PORT"))?;
+    let ip = crate::net::resolve(host)?;
+    let before = time::now_unix_ms();
+    let (secs, millis, stratum) = crate::net::sntp_query(ip, port).map_err(|e| format!("{host}: {e}"))?;
+    time::set_unix(secs, millis);
+    let offset = before.map(|old| (secs * 1000 + millis as u64) as i64 - old as i64);
+    if let Some(mut storage) = storage::handle() {
+        let keep = may_change(Some(&mut storage));
+        let mut fs = storage.fs();
+        crate::eventlog::write(&mut fs, crate::eventlog::event("ntp").num("offset_s", offset.unwrap_or(0) / 1000).finish());
+        if keep && server == NTP_DEFAULT {
+            let _ = fs.remove(NTP_FILE);
+        } else if keep && server.len() <= 255 {
+            let _ = fs.mkdir_all("/system").and_then(|_| fs.write_file(NTP_FILE, format!("{server}\n").as_bytes()));
+        }
+    }
+    Ok((secs, offset, stratum))
+}
+
 /// What a change of the screen does to the windows.
 const LAID_OUT: &str = "The screen is laid out anew: every\nwindow closes (what is not saved in\nthem is lost); this one opens again.";
 /// How long a new resolution is on trial before it goes back by itself.
@@ -382,6 +448,13 @@ pub struct Settings {
     zones: Vec<Zone>,
     pub volume: usize,
     pub volume_text: usize,
+    /// The clock: the date and time, the time server, "Set clock".
+    pub clock: usize,
+    pub server: usize,
+    pub set_clock: usize,
+    /// The time server last read from the machine (the field keeps what
+    /// was typed until that changes).
+    known_server: String,
     pub no_sound: usize,
     volume_name: usize,
     sound: bool,
@@ -706,6 +779,25 @@ impl Settings {
             form.set_anchor(id, at_right);
         }
         pages[DESKTOP].extend([tile, layout, zone, volume, volume_text]);
+        // The clock: the date and time; the time server and a button that
+        // sets the clock from it, as `ntp` does.
+        let clock_words = form.add(Rect::new(CARD_X + 16, 282, 300, 20), "Clock", Kind::Label);
+        form.set_ink(clock_words, Ink::Muted);
+        pages[DESKTOP].push(clock_words);
+        let y = 132 + 4 * ROW;
+        card(&mut form, &mut pages[DESKTOP], y, 2 * ROW + 2);
+        name(&mut form, &mut pages[DESKTOP], y, "Date and time");
+        let clock = value(&mut form, &mut pages[DESKTOP], y);
+        rule(&mut form, &mut pages[DESKTOP], y + ROW);
+        name(&mut form, &mut pages[DESKTOP], y + ROW, "Time server");
+        let server = form.add(Rect::new(right - 248, y + ROW + 6, 136, 32), "", Kind::Field { cursor: 0 });
+        form.set_hint(server, NTP_DEFAULT);
+        form.set_tip(server, "A name or address, :PORT if not 123");
+        let set_clock = form.add(Rect::new(right - 104, y + ROW + 6, 104, 32), "Set clock", Kind::Button { primary: false });
+        form.set_tip(set_clock, "Ask the time server for the time, as ntp does");
+        form.set_anchor(server, at_right);
+        form.set_anchor(set_clock, at_right);
+        pages[DESKTOP].extend([server, set_clock]);
 
         // Network: the address, and a switch for each thing others on the
         // network may reach (`httpd`, `fileserver`, `vnc`): off until switched on.
@@ -893,7 +985,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, ai_switch, control, link_values, disk_widgets, more_disks, disk_count: 0, accounts_list, no_accounts, remove, password, new_words, changing: None, me: None, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, resolution, text_size, modes: Vec::new(), trial: None, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, clock, server, set_clock, known_server: String::new(), no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, ai_switch, control, link_values, disk_widgets, more_disks, disk_count: 0, accounts_list, no_accounts, remove, password, new_words, changing: None, me: None, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, resolution, text_size, modes: Vec::new(), trial: None, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -1030,6 +1122,19 @@ impl Settings {
         self.action = Some(Action::Resolution(before.0, before.1, false));
     }
 
+    /// The time server in the form: what was typed, else the default.
+    pub fn server_text(&self) -> String {
+        let typed = self.form.widget(self.server).map(|w| String::from(w.text.trim())).unwrap_or_default();
+        if typed.is_empty() { String::from(NTP_DEFAULT) } else { typed }
+    }
+
+    /// While "Desktop" is open its clock goes on: the next minute, when
+    /// the numbers are read again.
+    pub fn clock_due(&self, now_unix_ms: Option<u64>, uptime: u64) -> Option<u64> {
+        let now = now_unix_ms.filter(|_| self.form.value(self.sidebar) as usize == DESKTOP)?;
+        Some(uptime + 60_000 - now % 60_000)
+    }
+
     /// When a resolution on trial goes back by itself, if one is.
     pub fn trial_due(&self) -> Option<u64> {
         self.trial.map(|(_, due)| due)
@@ -1060,6 +1165,12 @@ impl Settings {
             }
         }
         self.swap_on = facts.swap.is_some();
+        // The clock; the time server, unless another was typed since.
+        self.form.set_text(self.clock, facts.clock.as_deref().unwrap_or("No clock"));
+        if facts.server != self.known_server {
+            self.form.set_text(self.server, if facts.server == NTP_DEFAULT { "" } else { &facts.server });
+            self.known_server = facts.server.clone();
+        }
         // Desktop: as the machine is now (a command may have changed it).
         self.form.set_value(self.tile, facts.tiling as u32);
         self.form.set_value(self.layout, Layout::ALL.iter().position(|l| *l == facts.layout).unwrap_or(0) as u32);
@@ -1214,6 +1325,8 @@ impl Settings {
                 self.show_place(place);
                 return true;
             }
+            Event::Clicked(id) if id == self.set_clock => self.action = Some(Action::SetClock),
+            Event::Submitted(id) if id == self.server => self.action = Some(Action::SetClock),
             Event::Clicked(id) if id == self.refresh => {
                 self.form.notice("Read again");
                 return true;
@@ -1374,6 +1487,8 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
         Action::AddUser | Action::RemoveUser(_) | Action::SetPassword => return Ok(None),
         Action::Restart | Action::ShutDown => return power(action),
         Action::Resolution(..) | Action::KeepResolution(..) | Action::TextSize(_) => return screen(action),
+        // With the server in the form: `set_clock`.
+        Action::SetClock => return Ok(None),
         Action::Look(..) => THEME_FILE,
         // With the picture's path: `set_wallpaper`.
         Action::Wallpaper(_) => return Ok(None),
@@ -1424,7 +1539,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
             }
             String::from(if on { "on\n" } else { "off\n" })
         }
-        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::SetPassword | Action::Restart | Action::ShutDown | Action::Resolution(..) | Action::KeepResolution(..) | Action::TextSize(_) => return Ok(None),
+        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::SetPassword | Action::Restart | Action::ShutDown | Action::Resolution(..) | Action::KeepResolution(..) | Action::TextSize(_) | Action::SetClock => return Ok(None),
     };
     let Some(mut storage) = storage else { return Ok(Some(String::from("No disk to save it on"))) };
     let mut fs = storage.fs();
@@ -1678,13 +1793,14 @@ fn run_in(settings: &mut Settings, mut window: usize) {
         // A resolution on trial: its time up is waited for as a tip is.
         let trial_due = settings.trial_due();
         let up = |due: Option<u64>| due.is_some_and(|due| time::uptime_ms() >= due);
-        let due = match (tip_due, trial_due) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        // The clock's minute: read again then (only while Desktop is open).
+        let clock_due = settings.clock_due(time::now_unix_ms(), time::uptime_ms());
+        let due = [tip_due, trial_due, clock_due].into_iter().flatten().min();
+        let mut minute = false;
         if let Some(due) = due.filter(|_| !input::pending() && !up(trial_due)) {
             crate::thread::pause(|| input::pending() || time::uptime_ms() >= due);
-            if !input::pending() && !up(trial_due) {
+            minute = !input::pending() && up(clock_due);
+            if !input::pending() && !up(trial_due) && !minute {
                 continue;
             }
         }
@@ -1692,6 +1808,8 @@ fn run_in(settings: &mut Settings, mut window: usize) {
         // Nobody said Keep in time: as if "Go back".
         let event = if up(trial_due) {
             settings.time_up();
+            None
+        } else if minute {
             None
         } else { match input::read_key() {
             Key::Ctrl('q') => return,
@@ -1710,6 +1828,11 @@ fn run_in(settings: &mut Settings, mut window: usize) {
         } };
         // A new size, or word that the system's look changed (another
         // control panel, perhaps): the machine is looked at again.
+        // The minute: only the clock's row (the rest stays as it is).
+        if minute {
+            let now = time::now_unix().map(|unix| clock_text(time::zone(), unix));
+            settings.form.set_text(settings.clock, now.as_deref().unwrap_or("No clock"));
+        }
         let again = event.is_some_and(|event| settings.event(event)) || resized;
         let mut again = again;
         if let Some(action) = settings.take_action() {
@@ -1717,6 +1840,15 @@ fn run_in(settings: &mut Settings, mut window: usize) {
             // chosen goes back to how the machine is.
             let said = match action {
                 Action::Wallpaper(choice) => settings.paper(choice).map_or(Ok(None), set_wallpaper),
+                // The network is asked: the window says so first.
+                Action::SetClock => {
+                    let server = settings.server_text();
+                    settings.form.notice("Asking the time server... (Esc stops)");
+                    if !console::pane_draw(window, |canvas| settings.form.draw(canvas)) {
+                        return;
+                    }
+                    set_clock(&server).map(|(secs, offset, _)| Some(format!("Clock set: {} ({})", clock_text(time::zone(), secs), clock_was(offset))))
+                }
                 // The screen laid out anew: every window closed, this one
                 // too; it goes on in a new one, on Appearance (asking to
                 // keep a resolution on trial, the one before known).
@@ -1780,7 +1912,7 @@ fn run_in(settings: &mut Settings, mut window: usize) {
             };
             // A service: its port shows beside the switch.
             // The look: what the system's is now, is what this window knows.
-            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::Ai(_) | Action::RemoteControl(_) | Action::Resolution(..) | Action::TextSize(_));
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::AutoUpdate(_) | Action::Look(..) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::Ai(_) | Action::RemoteControl(_) | Action::Resolution(..) | Action::TextSize(_) | Action::SetClock);
             match said {
                 // Words of more than one line (a new PIN): a dialog, to
                 // be read before it goes.
