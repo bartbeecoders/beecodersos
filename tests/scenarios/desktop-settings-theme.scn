@@ -1,0 +1,51 @@
+# The control panel's place "Appearance": dark or light and the accent
+# color are the system's look: saved, and what new windows start with.
+@disk
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "Appearance", the fifth row of the sidebar; Tab: the switch
+# "Dark theme", Space: this window is dark (see desktop-settings.scn).
+@mouse -826 -297
+@button left down
+@button left up
+@keys tab spc
+$ sleep 1
+@screenshot 1920x1080 pixels 338,400=1b2130 338,162=2a3347
+$ cat /system/theme
+dark 0
+# Tab: the accent colors; Right: the second, green.
+@keys tab right
+$ sleep 1
+$ cat /system/theme
+dark 1
+@keys esc
+$ sleep 1
+# A window opened now is dark from the start: the control panel again,
+# with the chip of "System" in the green of the dark theme.
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+@screenshot 1920x1080 pixels 338,400=1b2130 338,162=2a3347 66,85=5cc98a
+@keys esc
+# The kernel's self-tests build many windows' forms: under this look too.
+$ selftest
+~ passed, 0 failed
+# And after a restart.
+@reboot
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+@screenshot 1920x1080 pixels 338,400=1b2130 66,85=5cc98a
+# Light again, by the keys: "Appearance" is the fifth place.
+@mouse -826 -297
+@button left down
+@button left up
+@keys tab spc
+$ sleep 1
+@screenshot 1920x1080 pixels 338,400=f4f6fa
+$ cat /system/theme
+light 1

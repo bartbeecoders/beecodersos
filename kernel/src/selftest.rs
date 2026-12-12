@@ -2121,8 +2121,12 @@ fn ui_for_apps() -> TestResult {
     check!(!ui.set(99, 0, 1) && !ui.set(button, 11, 1) && !ui.set_text(99, "x"));
     check!(ui.set(button, 2, 0));
     check_eq!(ui.form.widget(button).map(|w| w.visible), Some(false));
+    // Dark, as the app asks, in the accent color of the system's look
+    // (the plain dark theme unless the control panel chose another).
     check!(ui.set(0, 4, 1));
-    check_eq!(ui.form.theme, crate::ui::DARK);
+    let accent = crate::settings::look().1;
+    check_eq!(ui.form.theme, crate::settings::theme_of((true, accent)));
+    check!(crate::ui::is_dark(&ui.form.theme) && (accent != 0 || ui.form.theme == crate::ui::DARK));
     // Other lines for a list; a control character is no text; long texts are cut.
     check!(ui.set_text(list, "a\nb") && ui.set_text(field, "be\u{7}ep"));
     check_eq!((ui.text(list), ui.text(field)), (String::from("a"), String::from("beep")));
@@ -7193,7 +7197,7 @@ fn ui_settings() -> TestResult {
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, look: (false, 0) };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7290,6 +7294,29 @@ fn ui_settings() -> TestResult {
     s.form.set_value(dark, 0);
     s.event(Event::Toggled(dark, false));
     check_eq!(s.form.theme(), Theme { accent: ACCENTS[2].0, ..LIGHT });
+    // Each choice is an action too: the look for every new window.
+    check_eq!(s.take_action(), Some(Action::Look(false, 2)));
+    // The numbers read again: what was chosen here stays (someone who is
+    // no admin has it for this window). When the system's look is another
+    // than it was, the window follows it.
+    s.show_facts(&facts);
+    check_eq!((s.form.theme(), s.form.value(accent)), (Theme { accent: ACCENTS[2].0, ..LIGHT }, 2));
+    s.show_facts(&Facts { look: (true, 4), ..facts.clone() });
+    check_eq!((s.form.theme(), s.form.value(dark), s.form.value(accent)), (Theme { accent: ACCENTS[4].1, ..DARK }, 1, 4));
+    s.show_facts(&facts);
+    check_eq!((s.form.theme(), s.form.value(dark), s.form.value(accent)), (LIGHT, 0, 0));
+    // A window opened under a dark look is dark from the start.
+    let night = Settings::new(&Facts { look: (true, 1), ..facts.clone() });
+    check_eq!((night.form.theme(), night.form.value(night.dark), night.form.value(night.accent)), (Theme { accent: ACCENTS[1].1, ..DARK }, 1, 1));
+    // The saved look, there and back; nonsense is no look.
+    use crate::settings::{look_text, parse_look, theme_of};
+    for look in [(false, 0), (true, 4), (true, 0), (false, 3)] {
+        check_eq!(parse_look(&look_text(look)), Some(look));
+    }
+    check_eq!((look_text((true, 2)).as_str(), theme_of((false, 0)), theme_of((true, 0))), ("dark 2\n", LIGHT, DARK));
+    for bad in ["", "dark", "dark 5", "dark -1", "grey 1", "light 1 2", "dark x", "\u{0}"] {
+        check_eq!(parse_look(bad), None);
+    }
     // About, by the keys: the sidebar has them after the click.
     check_eq!(s.form.key(Key::Down).map(|event| s.event(event)), Some(true));
     check_eq!((text(&s, s.title).as_str(), shown(&s, s.site), PLACES[5]), ("About", true, "About"));
