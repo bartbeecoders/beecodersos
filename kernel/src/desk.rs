@@ -349,6 +349,9 @@ pub fn type_keys(keys: &[Key]) -> Result<usize, &'static str> {
         let Some(terminal) = terminal else {
             return Err("the console's own window has the focus: keys from the host only go to the other windows ({alt+tab} changes window)");
         };
+        // A window the host typed in may not do what only the machine's
+        // own keyboard may (the control panel's remote desktop switch).
+        session::mark_from_host(terminal.session);
         session::push_key(terminal.session, *key);
     }
     Ok(keys.len())

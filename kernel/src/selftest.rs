@@ -7226,7 +7226,7 @@ fn ui_settings() -> TestResult {
     check_eq!((short_processor("AMD Ryzen 9 7950X 16-Core Processor").as_str(), short_processor("QEMU Virtual CPU version 2.5+").as_str(), short_processor("").as_str()), ("AMD Ryzen 9 7950X 16-Core", "QEMU Virtual version 2.5+", ""));
     use crate::ui::{Event, Theme, DARK, LIGHT};
     check_eq!((share_text(0, 64 << 20).as_str(), share_text(1, 64 << 20).as_str(), share_text(23 << 20, 1 << 30).as_str()), ("0 MiB of 64 MiB", "1 MiB of 64 MiB", "23 MiB of 1024 MiB"));
-    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, look: (false, 0), wallpaper: None, pictures: Vec::new() };
+    let facts = Facts { version: String::from("1.2 b3"), processor: String::from("Bee 9000"), processors: (2, 4), uptime_ms: 65_000, heap: (32 << 20, 128 << 20), swap: None, tiling: false, layout: Layout::BelgianPeriod, zone: Zone::Cet, volume: None, locked: false, card: false, address: None, status_page: None, file_server: None, remote_desktop: None, look: (false, 0), wallpaper: None, pictures: Vec::new() };
     let mut s = Settings::new(&facts);
     let text = |s: &Settings, id: usize| s.form.widget(id).map(|w| w.text.clone()).unwrap_or_default();
     let shown = |s: &Settings, id: usize| s.form.widget(id).is_some_and(|w| w.visible);
@@ -7306,9 +7306,30 @@ fn ui_settings() -> TestResult {
     s.form.set_value(file_server, 1);
     s.event(Event::Toggled(file_server, true));
     check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action(), s.take_action()), (Some(false), Some(Action::FileServer(true)), None));
+    // The remote desktop: a third switch, on its port when it is on; it
+    // asks first as well, and a new PIN is said in a dialog of its own.
+    let remote = s.remote_desktop;
+    s.show_facts(&Facts { card: true, remote_desktop: Some(5900), ..facts.clone() });
+    check_eq!((enabled(&s, remote), s.form.value(remote), text(&s, s.remote_port).as_str()), (true, 1, "Port 5900"));
+    check_eq!((s.event(Event::Toggled(remote, false)), s.take_action()), (false, Some(Action::RemoteDesktop(false))));
+    s.form.set_value(remote, 1);
+    s.event(Event::Toggled(remote, true));
+    check_eq!((s.form.popup(), s.form.key(Key::Escape).map(|event| s.event(event)), s.take_action(), s.form.value(remote)), (true, Some(false), None, 0));
+    s.form.set_value(remote, 1);
+    s.event(Event::Toggled(remote, true));
+    check_eq!((s.form.key(Key::Enter).map(|event| s.event(event)), s.take_action()), (Some(false), Some(Action::RemoteDesktop(true))));
+    let words = crate::settings::pin_words(5900, "123456");
+    check!(words.starts_with("Remote desktop on: PIN 123456\n") && words.contains("port 5900"));
+    // A session the host typed in stays marked; switching on is refused there.
+    let id = crate::session::open().ok_or("no session")?;
+    let fresh = crate::session::from_host(id);
+    crate::session::mark_from_host(id);
+    let marked = crate::session::from_host(id);
+    crate::session::remove(id);
+    check_eq!((fresh, marked, crate::session::from_host(id)), (false, true, true));
     // For the admins: someone else's switches do not answer, with a card too.
     s.show_facts(&Facts { card: true, locked: true, ..facts.clone() });
-    check!(!enabled(&s, status_page) && !enabled(&s, file_server) && text(&s, s.about).contains("admins"));
+    check!(!enabled(&s, status_page) && !enabled(&s, file_server) && !enabled(&s, remote) && text(&s, s.about).contains("admins"));
     s.show_facts(&facts);
     // Appearance, the wallpaper: none, or a picture of the home folder;
     // one set from elsewhere (by the command) is a choice too, by its path.

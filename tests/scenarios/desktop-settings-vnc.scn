@@ -1,0 +1,65 @@
+# The control panel's place "Network" switches the remote desktop (`vnc`)
+# too: its third switch. Switching it on asks first; a PIN made for it is
+# shown once, in a dialog. Off again with the same switch.
+@disk
+@net
+@usb kbd mouse
+$ layout us
+keyboard layout: English (US) (saved)
+$ vnc
+remote desktop (VNC): off (vnc on [PORT] starts it)
+$ settings
+the control panel in a new window: Esc leaves
+$ sleep 1
+# A click on "Network"; the switches are at 602..638, the remote desktop's
+# in the third row, at 336..360: off (gray).
+@mouse -826 -335
+@button left down
+@button left up
+$ sleep 1
+@screenshot 1920x1080 pixels 628,348=b4bfcd
+# Tab three times (status page, file server, remote desktop), Space: the
+# question; Esc and nothing is switched on.
+@keys tab tab tab spc
+$ sleep 1
+@keys esc
+$ sleep 1
+@screenshot 1920x1080 pixels 628,348=b4bfcd
+$ vnc
+remote desktop (VNC): off (vnc on [PORT] starts it)
+# Space and Enter ("Switch on"): on, and a dialog with the new PIN; Enter
+# closes it.
+@keys spc ret
+$ sleep 1
+$ vnc
+~ ^remote desktop \(VNC\): on, connect a VNC viewer to 10\.0\.2\.15$
+$ cat /system/vnc
+on 5900
+$ cat /system/vnc-password
+~ ^\d{4}$
+@keys ret
+$ sleep 1
+@screenshot 1920x1080 pixels 612,348=3a6ea5 628,260=b4bfcd
+# Space: off at once, and saved.
+@keys spc
+$ sleep 1
+$ vnc
+remote desktop (VNC): off (vnc on [PORT] starts it)
+$ cat /system/vnc
+off
+@screenshot 1920x1080 pixels 628,348=b4bfcd
+# On again: the PIN it had, said in a notice that goes by itself (no
+# dialog: the next Space switches it off again).
+$ cat /system/vnc-password
+~ ^\d{4}$
+@capture pin ^(\d{4})$
+@keys spc ret
+$ sleep 1
+$ vnc
+~ ^remote desktop \(VNC\): on
+$ grep {pin} /system/vnc-password
+!~ no match
+@keys spc
+$ sleep 1
+$ vnc
+remote desktop (VNC): off (vnc on [PORT] starts it)

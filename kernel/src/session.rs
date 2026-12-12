@@ -23,6 +23,9 @@ struct Session {
     output: String,
     /// No more input will come: the shell ends when the queue is empty.
     closed: bool,
+    /// Keys from the host (remote control, `desk::type_keys`) went in:
+    /// what only the machine's own keyboard may do is refused here.
+    from_host: bool,
 }
 
 static SESSIONS: Global<Vec<Session>> = Global::new(Vec::new());
@@ -44,13 +47,26 @@ pub fn open() -> Option<u32> {
     }
     let id = *NEXT_ID.get();
     *NEXT_ID.get() += 1;
-    sessions.push(Session { id, input: VecDeque::new(), output: String::new(), closed: false });
+    sessions.push(Session { id, input: VecDeque::new(), output: String::new(), closed: false, from_host: false });
     Some(id)
 }
 
 /// Forget the session (after its thread has ended).
 pub fn remove(id: u32) {
     SESSIONS.get().retain(|s| s.id != id);
+}
+
+/// Keys from the host went into this session: for as long as it lasts.
+pub fn mark_from_host(id: u32) {
+    if let Some(s) = find(id) {
+        s.from_host = true;
+    }
+}
+
+/// Did keys from the host go into this session? (A session that is gone:
+/// yes, to be safe.)
+pub fn from_host(id: u32) -> bool {
+    find(id).is_none_or(|s| s.from_host)
 }
 
 /// Type text into the session; a newline is the Enter key.

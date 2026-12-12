@@ -104,6 +104,8 @@ pub enum Action {
     StatusPage(bool),
     /// The file server (`fileserver`), on or off.
     FileServer(bool),
+    /// The remote desktop (`vnc`), on or off.
+    RemoteDesktop(bool),
     /// The wallpaper: the choice with this number in the select (0: none).
     /// `set_wallpaper` carries it out, with the picture's path.
     Wallpaper(usize),
@@ -138,6 +140,7 @@ pub struct Facts {
     /// The ports the status page and the file server listen on, if they are on.
     pub status_page: Option<u16>,
     pub file_server: Option<u16>,
+    pub remote_desktop: Option<u16>,
     /// The look new windows start with.
     pub look: (bool, usize),
     /// The path of the wallpaper's picture, if one is set.
@@ -168,6 +171,7 @@ impl Facts {
             address: crate::net::address().map(|ip| format!("{ip}")),
             status_page: crate::httpd::port(),
             file_server: crate::fileserver::port(),
+            remote_desktop: crate::vnc::port(),
             look: look(),
             wallpaper: saved_wallpaper(),
             pictures: if pictures { home_pictures() } else { Vec::new() },
@@ -233,6 +237,8 @@ pub struct Settings {
     pub status_port: usize,
     pub file_server: usize,
     pub file_port: usize,
+    pub remote_desktop: usize,
+    pub remote_port: usize,
     pub wallpaper: usize,
     /// The pictures the select offers after "None": their paths.
     papers: Vec<String>,
@@ -363,13 +369,13 @@ impl Settings {
         pages[DESKTOP].extend([tile, layout, zone, volume, volume_text]);
 
         // Network: the address, and a switch for each thing others on the
-        // network may reach (`httpd`, `fileserver`): off until switched on.
+        // network may reach (`httpd`, `fileserver`, `vnc`): off until switched on.
         card(&mut form, &mut pages[NETWORK], 88, ROW + 2);
         name(&mut form, &mut pages[NETWORK], 88, "Address");
         let address = value(&mut form, &mut pages[NETWORK], 88);
         let shared = form.add(Rect::new(CARD_X + 16, 150, 300, 20), "Reachable from the network", Kind::Label);
         form.set_ink(shared, Ink::Muted);
-        card(&mut form, &mut pages[NETWORK], 176, 2 * ROW + 2);
+        card(&mut form, &mut pages[NETWORK], 176, 3 * ROW + 2);
         let mut service = |form: &mut Form, y: usize, text: &str, tip: &str| {
             name(form, &mut pages[NETWORK], y, text);
             let switch = form.add(Rect::new(right - 36, y + 10, 36, 24), "", Kind::Switch { on: false });
@@ -385,7 +391,9 @@ impl Settings {
         };
         let (status_page, status_port) = service(&mut form, 176, "Status page", "A web page about this machine and the files in /public: no password");
         let (file_server, file_port) = service(&mut form, 176 + ROW, "File server", "One folder for programs on the network, with a key: fileserver key shows it");
+        let (remote_desktop, remote_port) = service(&mut form, 176 + 2 * ROW, "Remote desktop", "This screen, mouse and keyboard for a VNC viewer, with a PIN");
         rule(&mut form, &mut pages[NETWORK], 176 + ROW);
+        rule(&mut form, &mut pages[NETWORK], 176 + 2 * ROW);
         pages[NETWORK].push(shared);
 
         // Appearance: light or dark, and the accent color; under them a
@@ -426,7 +434,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -514,7 +522,7 @@ impl Settings {
             (None, true) => "None yet",
             (None, false) => "No network card",
         });
-        for (switch, words, port) in [(self.status_page, self.status_port, facts.status_page), (self.file_server, self.file_port, facts.file_server)] {
+        for (switch, words, port) in [(self.status_page, self.status_port, facts.status_page), (self.file_server, self.file_port, facts.file_server), (self.remote_desktop, self.remote_port, facts.remote_desktop)] {
             self.form.set_value(switch, port.is_some() as u32);
             self.form.set_enabled(switch, facts.card && !facts.locked);
             self.form.set_text(words, &port.map(|port| format!("Port {port}")).unwrap_or_default());
@@ -585,6 +593,7 @@ impl Settings {
             // `httpd on` and `fileserver on` print), and a question.
             Event::Toggled(id, false) if id == self.status_page => self.action = Some(Action::StatusPage(false)),
             Event::Toggled(id, false) if id == self.file_server => self.action = Some(Action::FileServer(false)),
+            Event::Toggled(id, false) if id == self.remote_desktop => self.action = Some(Action::RemoteDesktop(false)),
             Event::Toggled(id, true) if id == self.status_page => {
                 self.pending = Some(Action::StatusPage(true));
                 self.form.ask("Switch the status page on?", "Anyone who can reach this machine can\nread it, and the files in /public,\nwithout a password.", &["Cancel", "Switch on"]);
@@ -593,11 +602,16 @@ impl Settings {
                 self.pending = Some(Action::FileServer(true));
                 self.form.ask("Switch the file server on?", "With its key, a program on the network\ncan read, write and delete the files in\nits folder. The link is not encrypted.\nThe command fileserver key shows the key.", &["Cancel", "Switch on"]);
             }
+            Event::Toggled(id, true) if id == self.remote_desktop => {
+                self.pending = Some(Action::RemoteDesktop(true));
+                self.form.ask("Switch the remote desktop on?", "With its PIN, a VNC viewer on the network\nsees this screen and uses its mouse and\nkeyboard. The link is not encrypted:\nuse it on your own network only.", &["Cancel", "Switch on"]);
+            }
             // Yes: do it. No (or Esc): the switch goes back.
             Event::Answered(button) => match self.pending.take() {
                 Some(action) if button == 1 => self.action = Some(action),
                 Some(Action::StatusPage(_)) => self.form.set_value(self.status_page, 0),
                 Some(Action::FileServer(_)) => self.form.set_value(self.file_server, 0),
+                Some(Action::RemoteDesktop(_)) => self.form.set_value(self.remote_desktop, 0),
                 _ => {}
             },
             Event::Chosen(id, n) if id == self.wallpaper && n <= self.papers.len() => self.action = Some(Action::Wallpaper(n)),
@@ -613,7 +627,7 @@ impl Settings {
 /// Carry out what the user chose, and save it where the command for it
 /// does. Gives what to tell the user, if anything.
 pub fn apply(action: Action) -> Result<Option<String>, String> {
-    if let Action::StatusPage(_) | Action::FileServer(_) = action {
+    if let Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) = action {
         return serve(action);
     }
     // The look is the system's too; someone who is no admin has it for
@@ -622,7 +636,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
         return Ok(Some(String::from("For this window: an admin chooses for all")));
     }
     let file = match action {
-        Action::StatusPage(_) | Action::FileServer(_) => return Ok(None),
+        Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) => return Ok(None),
         Action::Look(..) => THEME_FILE,
         // With the picture's path: `set_wallpaper`.
         Action::Wallpaper(_) => return Ok(None),
@@ -657,7 +671,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
             set_look((dark, accent));
             look_text((dark, accent))
         }
-        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::Wallpaper(_) => return Ok(None),
+        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) => return Ok(None),
     };
     let Some(mut storage) = storage else { return Ok(Some(String::from("No disk to save it on"))) };
     let mut fs = storage.fs();
@@ -670,12 +684,16 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
     })))
 }
 
-/// Switch the status page or the file server on or off, as `httpd on|off`
-/// and `fileserver on|off` do (they save it themselves): for admins once
-/// the machine has accounts, and each on the port it had before.
+/// Switch the status page, the file server or the remote desktop on or
+/// off, as `httpd on|off`, `fileserver on|off` and `vnc on|off` do (they
+/// save it themselves): for admins once the machine has accounts, and each
+/// on the port it had before (the remote desktop: on its usual one).
 fn serve(action: Action) -> Result<Option<String>, String> {
     if !may_change(storage::handle().as_mut()) {
         return Err(String::from(ADMINS_ONLY));
+    }
+    if let Action::RemoteDesktop(on) = action {
+        return remote_desktop(on);
     }
     let (what, on, port) = match action {
         Action::StatusPage(on) => ("Status page", on, crate::httpd::DEFAULT_PORT),
@@ -692,6 +710,33 @@ fn serve(action: Action) -> Result<Option<String>, String> {
         Some(port) => format!("{what} on, port {port}"),
         None => format!("{what} off"),
     }))
+}
+
+/// The remote desktop on or off, as `vnc on|off`. The command takes only
+/// the console's own window; this one is on the machine's own screen, used
+/// with its mouse and keyboard, so it may too, unless keys from the host
+/// went into it (remote control): then switching on is refused, as the
+/// command is refused afar. A PIN made for it now is said once, in the
+/// words given back (the window shows them in a dialog).
+fn remote_desktop(on: bool) -> Result<Option<String>, String> {
+    if on && crate::session::current().is_some_and(crate::session::from_host) {
+        return Err(String::from(FROM_HOST));
+    }
+    let port = on.then_some(crate::vnc::DEFAULT_PORT);
+    let fresh = crate::vnc::set(port).map_err(|why| format!("Remote desktop: {why}"))?;
+    Ok(Some(match (port, fresh) {
+        (None, _) => String::from("Remote desktop off"),
+        (Some(port), Some(pin)) => pin_words(port, &pin),
+        (Some(port), None) => format!("Remote desktop on, port {port}, with the PIN it had"),
+    }))
+}
+
+/// Why a window the host typed in does not switch the remote desktop on.
+pub const FROM_HOST: &str = "Keys from afar went to this window: only the machine's own keyboard switches the remote desktop on";
+
+/// What the dialog says of a new PIN: the first line is its title.
+pub fn pin_words(port: u16, pin: &str) -> String {
+    format!("Remote desktop on: PIN {pin}\nA VNC viewer reaches port {port} and asks\nfor this PIN as its password. It is shown\nonly now: typing vnc password in the\nconsole's own window makes a new one.")
 }
 
 /// The path in `WALLPAPER_FILE`, if a wallpaper is set.
@@ -809,9 +854,16 @@ pub fn run(window: usize) {
             };
             // A service: its port shows beside the switch.
             // The look: what the system's is now, is what this window knows.
-            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::Look(..) | Action::Wallpaper(_));
-            if let Ok(Some(words)) | Err(words) = said {
-                settings.form.notice(&words);
+            again |= said.is_err() || matches!(action, Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Look(..) | Action::Wallpaper(_));
+            match said {
+                // Words of more than one line (a new PIN): a dialog, to
+                // be read before it goes.
+                Ok(Some(words)) if words.contains('\n') => {
+                    let (title, rest) = words.split_once('\n').unwrap_or((&words, ""));
+                    settings.form.ask(title, rest, &["OK"]);
+                }
+                Ok(Some(words)) | Err(words) => settings.form.notice(&words),
+                Ok(None) => {}
             }
         }
         if again {
