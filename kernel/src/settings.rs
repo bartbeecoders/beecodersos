@@ -117,6 +117,9 @@ pub enum Action {
     AddUser,
     /// Remove the account with this place in the list (`userdel`).
     RemoveUser(usize),
+    /// Start the machine again (`reboot`), or switch it off (`shutdown`).
+    Restart,
+    ShutDown,
     /// The wallpaper: the choice with this number in the select (0: none).
     /// `set_wallpaper` carries it out, with the picture's path.
     Wallpaper(usize),
@@ -280,6 +283,8 @@ pub struct Settings {
     pending: Option<Action>,
     /// What the last event asked for, until `take_action`.
     action: Option<Action>,
+    pub restart: usize,
+    pub shut_down: usize,
     pub accounts_list: usize,
     pub no_accounts: usize,
     pub remove: usize,
@@ -444,6 +449,22 @@ impl Settings {
         form.set_tip(refresh, "Read the numbers again");
         form.set_anchor(refresh, at_right);
         pages[0].push(refresh);
+        // Under the numbers: start again or switch off, as `reboot` and
+        // `shutdown` do; each asks first.
+        let power_words = form.add(Rect::new(CARD_X + 16, 106 + 4 * ROW, 300, 20), "Power", Kind::Label);
+        form.set_ink(power_words, Ink::Muted);
+        card(&mut form, &mut pages[0], 132 + 4 * ROW, ROW + 18);
+        name(&mut form, &mut pages[0], 132 + 4 * ROW + 9, "This machine");
+        let edge = CARD_X + CARD_WIDTH - 16;
+        // Restart first: Tab goes from left to right.
+        let restart = form.add(Rect::new(edge - 232, 132 + 4 * ROW + 15, 104, 32), "Restart", Kind::Button { primary: false });
+        let shut_down = form.add(Rect::new(edge - 120, 132 + 4 * ROW + 15, 120, 32), "Shut down", Kind::Button { primary: false });
+        form.set_danger(shut_down, true);
+        form.set_tip(restart, "Start this machine again");
+        form.set_tip(shut_down, "Switch this machine off");
+        form.set_anchor(restart, at_right);
+        form.set_anchor(shut_down, at_right);
+        pages[0].extend([power_words, restart, shut_down]);
 
         // Memory: a card with a meter for the kernel's memory, one for the swap disk.
         let mut meter = |form: &mut Form, y: usize, text: &str| {
@@ -616,7 +637,7 @@ impl Settings {
         // In a larger window: the sidebar and its edge reach to the bottom.
         let tall = Anchor { tall: true, ..Anchor::default() };
         form.set_anchor(sidebar, tall);
-        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, accounts_list, no_accounts, remove, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
+        let mut settings = Settings { form, sidebar, title, about, refresh, dark, accent, site, processor, in_use, up, heap_meter, heap_text, swap_meter, swap_text, swap_hint, swap_on: false, desktop_card, tile, layout, zone, zones: Vec::new(), volume, volume_text, no_sound, volume_name, sound: false, locked: false, address, status_page, status_port, file_server, file_port, remote_desktop, remote_port, auto_update, source, slot_values, restart, shut_down, accounts_list, no_accounts, remove, new_name, new_password, new_again, new_admin, add, names: Vec::new(), wallpaper, papers: Vec::new(), look: (false, 0), pending: None, action: None, pages };
         settings.show_facts(facts);
         settings.show_place(0);
         settings
@@ -751,7 +772,7 @@ impl Settings {
             self.form.set_value(self.accounts_list, chosen.unwrap_or(0) as u32);
             self.names = names;
         }
-        for id in [self.remove, self.new_name, self.new_password, self.new_again, self.new_admin, self.add] {
+        for id in [self.restart, self.shut_down, self.remove, self.new_name, self.new_password, self.new_again, self.new_admin, self.add] {
             self.form.set_enabled(id, !facts.locked);
         }
         self.form.set_value(self.auto_update, facts.auto_update as u32);
@@ -832,6 +853,14 @@ impl Settings {
                 }
             }
             Event::Submitted(id) if id == self.new_again => return self.event(Event::Clicked(self.add)),
+            Event::Clicked(id) if id == self.restart => {
+                self.pending = Some(Action::Restart);
+                self.form.ask("Restart this machine?", "What is not saved in open windows is lost.", &["Cancel", "Restart"]);
+            }
+            Event::Clicked(id) if id == self.shut_down => {
+                self.pending = Some(Action::ShutDown);
+                self.form.ask("Shut this machine down?", "What is not saved in open windows is lost;\nthe machine is switched off.", &["Cancel", "Shut down"]);
+            }
             Event::Clicked(id) if id == self.remove => {
                 let at = self.form.value(self.accounts_list) as usize;
                 if let Some(name) = self.names.get(at) {
@@ -894,6 +923,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
         Action::AutoUpdate(_) => UPDATE_FILE,
         // With what the form holds: `add_account`, `remove_account`.
         Action::AddUser | Action::RemoveUser(_) => return Ok(None),
+        Action::Restart | Action::ShutDown => return power(action),
         Action::Look(..) => THEME_FILE,
         // With the picture's path: `set_wallpaper`.
         Action::Wallpaper(_) => return Ok(None),
@@ -932,7 +962,7 @@ pub fn apply(action: Action) -> Result<Option<String>, String> {
             crate::update::set_auto(on);
             String::from(if on { "auto\n" } else { "off\n" })
         }
-        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) => return Ok(None),
+        Action::Volume(_) | Action::StatusPage(_) | Action::FileServer(_) | Action::RemoteDesktop(_) | Action::Wallpaper(_) | Action::AddUser | Action::RemoveUser(_) | Action::Restart | Action::ShutDown => return Ok(None),
     };
     let Some(mut storage) = storage else { return Ok(Some(String::from("No disk to save it on"))) };
     let mut fs = storage.fs();
@@ -1105,6 +1135,23 @@ pub fn remove_account(name: &str) -> Result<Option<String>, String> {
     }
     crate::users::save(&mut storage, &accounts)?;
     Ok(Some(format!("Account {name} removed; its home folder stays")))
+}
+
+/// Restart or switch off, as `reboot` and `shutdown` do (and noted in the
+/// event log as they note it): for admins once the machine has accounts.
+/// Gives back only when refused.
+fn power(action: Action) -> Result<Option<String>, String> {
+    if !may_change(storage::handle().as_mut()) {
+        return Err(String::from("Only an admin may restart or switch off from here"));
+    }
+    let what = if action == Action::Restart { "reboot" } else { "shutdown" };
+    if let Some(mut storage) = storage::handle() {
+        crate::eventlog::write(&mut storage.fs(), crate::eventlog::event(what).finish());
+    }
+    match action {
+        Action::Restart => crate::power::reboot(),
+        _ => crate::power::shutdown(),
+    }
 }
 
 /// What is said when someone who is no admin tries.

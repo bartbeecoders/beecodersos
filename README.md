@@ -2202,7 +2202,11 @@ desktop.
   machine, which the console's shell then knows too) and removes the
   chosen one as `userdel` does, after a question; not the account logged
   in here, nor the last admin. For admins once there are accounts
-  (`desktop-settings-users.scn`). In a wider window (a tiled one) the cards get wider
+  (`desktop-settings-users.scn`).
+  Its page "System" has Restart and Shut down under the numbers, which do
+  what `reboot` and `shutdown` do (noted in the event log the same way),
+  for admins once there are accounts; each asks first
+  (`desktop-settings-power.scn`). In a wider window (a tiled one) the cards get wider
   and what is at their right goes along, 224 pixels at most; in a
   narrower one they shrink, 40 at most (`Form::set_reach`), and below
   that the page is cut off at the right. New widgets are tried there, and a critic (an
