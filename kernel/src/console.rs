@@ -797,9 +797,12 @@ fn lay_out(target: Target, desktop: bool) -> bool {
     let canvas = shadow.as_ref().map_or(Canvas::new(target.framebuffer, target.mode), |s| s.back);
     let scale = font_scale(*FONT.get(), canvas.height());
     // The desktop needs the screen in memory, and memory for what the window shows.
+    // Window numbers go on from the old desktop's (see `continue_ids`).
+    let first_id = DESKTOP.get().as_ref().map_or(0, |desk| desk.next_id());
     let windowed = (if desktop && shadow.is_some() { wm::terminal_frame(canvas.width(), canvas.height(), scale) } else { None })
         .and_then(|frame| {
             let mut desk = wm::Desktop::new();
+            desk.continue_ids(first_id);
             let id = desk.open("Terminal", frame);
             desk.set_cell(GLYPH_WIDTH * scale, GLYPH_HEIGHT * scale);
             let inside = desk.window(id)?.content();
@@ -856,6 +859,11 @@ pub fn set_display_mode(width: u32, height: u32) -> Result<(), DisplayError> {
     let target = display::set_mode(width, height)?;
     lay_out(target, desktop_on());
     Ok(())
+}
+
+/// The font size chosen: 1, 2, or 0 for automatic.
+pub fn font() -> usize {
+    *FONT.get()
 }
 
 /// Choose the font size (`display font`): 1, 2, or 0 for automatic.

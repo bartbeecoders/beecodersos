@@ -17,11 +17,11 @@ $ sleep 1
 # The control panel is dark, and the app's window behind it too.
 @keys tab down down down down tab spc
 $ sleep 1
-# (370,432 is on the control panel's own page.)
-@screenshot 1920x1080 pixels 44,300=1b2130 56,360=1b2130 370,432=1b2130
+# (370,462 is on the control panel's own page.)
+@screenshot 1920x1080 pixels 44,300=1b2130 56,360=1b2130 370,462=1b2130
 $ cat /system/theme
 dark 0
 # Light again: both again.
 @keys spc
 $ sleep 1
-@screenshot 1920x1080 pixels 44,300=f4f6fa 56,360=f4f6fa 370,432=f4f6fa
+@screenshot 1920x1080 pixels 44,300=f4f6fa 56,360=f4f6fa 370,462=f4f6fa

@@ -165,6 +165,18 @@ pub fn open_settings() -> Result<usize, &'static str> {
     open("Settings", "settings", false, crate::settings::run)
 }
 
+/// The screen was laid out anew and `old` went with every other window:
+/// a new window for the same program, which goes on in it (its thread and
+/// session stay). Only before that program waits again, or the desktop
+/// would end it as a window that is gone.
+pub fn reopen(old: usize, title: &str) -> Result<usize, &'static str> {
+    let window = console::open_pane(title)?;
+    if let Some(terminal) = TERMINALS.get().iter_mut().find(|t| t.window == old) {
+        terminal.window = window;
+    }
+    Ok(window)
+}
+
 /// Open the system monitor in a window.
 pub fn open_monitor() -> Result<usize, &'static str> {
     open("Monitor", "monitor", false, crate::monitor::run)

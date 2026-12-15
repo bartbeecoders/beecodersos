@@ -129,12 +129,12 @@ impl Gallery {
         pages[1].extend([hint, field, area, list, chosen, hidden, secret]);
 
         let mut favorite = 0;
-        // The third: every symbol with its name, seven in a row (three rows), and buttons with one.
+        // The third: every symbol with its name, eight in a row (three rows), and buttons with one.
         for (i, (symbol, name)) in symbols::ALL.iter().enumerate() {
-            let (x, y) = (24 + i % 7 * 84, 94 + i / 7 * 55);
-            pages[2].push(form.add_icon(Rect::new(x, y, 84, 40), *symbol));
+            let (x, y) = (24 + i % 8 * 74, 94 + i / 8 * 55);
+            pages[2].push(form.add_icon(Rect::new(x, y, 72, 40), *symbol));
             let width = name.len() * 8;
-            pages[2].push(form.add(Rect::new(x + (84 - width) / 2, y + 38, width, 18), name, Kind::Label));
+            pages[2].push(form.add(Rect::new(x + (72 - width) / 2, y + 38, width, 18), name, Kind::Label));
         }
         for (x, width, name, symbol, primary) in [(24, 96, "Add", Symbol::Plus, true), (132, 112, "Delete", Symbol::Trash, false), (256, 112, "Search", Symbol::Search, false), (380, 40, "", Symbol::Star, false)] {
             // The star alone is a toggle: a click and it stays down, a favorite.

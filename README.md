@@ -879,7 +879,11 @@ sent 1834 bytes as notes.txt
     them (most of the public web), are refused with a clear message. TLS is
     an open decision in the network plan.
 - **`ntp [SERVER[:PORT]]`** sets the clock with one SNTP request (default
-  server `pool.ntp.org`), corrected for half the round trip. The clock is
+  server `pool.ntp.org`), corrected for half the round trip. A server
+  named is remembered in `/system/ntp` (by an admin, once there are
+  accounts: the clock is what TLS and the file server's links are checked
+  against; `pool.ntp.org` again forgets it): plain `ntp` and the control
+  panel's "Set clock" ask it next time (`settings::set_clock`). The clock is
   kept in memory: it is not written back to the machine's clock chip, so
   after a reboot the OS starts from the chip's time again.
 - **`tftp get HOST[:PORT] FILE [LOCAL]`** and **`tftp put HOST[:PORT] FILE
@@ -2150,7 +2154,7 @@ desktop.
   Esc leaves, and **q** too while no text field has the keys.
   `settings` opens the control panel (`kernel/src/settings.rs`): a real
   program made of the widgets, with a sidebar for its places (System,
-  Memory, Desktop, Network, Appearance, Updates, Users, About), the machine's numbers, a meter for
+  Memory, Desktop, Network, Appearance, Updates, Users, AI, Storage, About), the machine's numbers, a meter for
   the kernel's memory and one for the swap disk, and the look: the light
   or the dark theme and an accent color, saved in `/system/theme` and
   what every window made of the widgets has (the panel itself, the disk
@@ -2164,7 +2168,18 @@ desktop.
   wallpaper: none, or one of the pictures in the home folder (the first
   six by name), set and saved as `desktop wallpaper` does
   (`settings::set_wallpaper`, `desktop-settings-wallpaper.scn`). Someone who is no admin has the look
-  for that one window. Its place "Desktop" changes the machine: a
+  for that one window. Under it a card "Screen": the resolution (as
+  `display mode`, where the graphics driver can change it: QEMU's can,
+  a mode the firmware set cannot; `display::can_change`) and the text
+  size (as `display font`), for admins, saved in `/system/display`. A
+  new resolution is on trial: "Keep" saves it, "Go back", Esc or 15 s
+  without an answer bring the one before back (going back needs no
+  admin; one nobody kept also goes back when the panel ends some other
+  way). Either lays the screen out anew, which closes every window, so
+  it asks first; the panel goes on in a new one (`desk::reopen`) with
+  its question. A new desktop numbers its windows on from the old one's
+  (`wm::Desktop::continue_ids`), so no program keeps a window that is
+  now another's (`desktop-settings-display.scn`). Its place "Desktop" changes the machine: a
   switch for tiled windows, a select for the keyboard layout and one for
   the time zone (each works at once and is saved in the file its command
   writes: `desktop tile`, `layout`, `timezone`), and a slider for the
@@ -2176,7 +2191,10 @@ desktop.
   admins, as their commands are: for anyone else the switch and the
   selects do not answer and the page says so (`settings::apply` checks
   again, and Super+T goes through it too;
-  `desktop-settings-admin.scn`); the volume is everyone's.
+  `desktop-settings-admin.scn`); the volume is everyone's. Under these a
+  card for the clock: the date and time (read again every minute while
+  the place is open), the time server and "Set clock", which does what
+  `ntp` does, for everyone as the command is (`desktop-settings-clock.scn`).
   Its place "Network" shows the machine's address and has a switch for
   each thing others on the network may reach: the status page (`httpd`),
   the file server (`fileserver`) and the remote desktop (`vnc`), all off
@@ -2201,8 +2219,29 @@ desktop.
   admin or not; the first is an admin and logs in whoever made it at the
   machine, which the console's shell then knows too) and removes the
   chosen one as `userdel` does, after a question; not the account logged
-  in here, nor the last admin. For admins once there are accounts
-  (`desktop-settings-users.scn`). In a wider window (a tiled one) the cards get wider
+  in here, nor the last admin. For admins once there are accounts.
+  "Password" (a key) gives the chosen account a new one, as `passwd`
+  does: your own after the current one (a wrong one waits 2 s, as the
+  login does), another's as an admin; Cancel goes back to a new account
+  (`desktop-settings-users.scn`).
+  Its page "System" has Restart and Shut down under the numbers, which do
+  what `reboot` and `shutdown` do (noted in the event log the same way),
+  for admins once there are accounts; each asks first
+  (`desktop-settings-power.scn`).
+  Its place "AI" (a spark) has the kill switch (`ai on|off`, saved in
+  `/system/ai`) and remote control by the AI host (`ai control on|off`):
+  off at once, on after a question, for admins, and never switched on by
+  keys from the host; remote control can be switched off while the AI
+  is off, but on only while it is on, and switching the AI on says
+  whether remote control is on. Under them the link to the AI host as `ai` shows it: this
+  machine's name there, and whether it is connected and for how long
+  (`desktop-settings-ai.scn`). The widget gallery's Icons page shows the
+  symbols eight in a row.
+  Its place "Storage" (a new symbol: a disk drive) has a card for each
+  file system `df` lists (the system's, /data, the disks under /disks):
+  where it is, how full ("13 of 867 GiB") and a meter that warns as it
+  fills; four at most, a line names how many more. Refresh reads them
+  again, after a USB disk came or went (`desktop-settings-storage.scn`). In a wider window (a tiled one) the cards get wider
   and what is at their right goes along, 224 pixels at most; in a
   narrower one they shrink, 40 at most (`Form::set_reach`), and below
   that the page is cut off at the right. New widgets are tried there, and a critic (an

@@ -1269,6 +1269,14 @@ impl Form {
         self.focus
     }
 
+    /// Send the keys to this widget, if it can take them.
+    pub fn set_focus(&mut self, id: usize) {
+        if self.widgets.get(id).is_some_and(Widget::takes_keys) {
+            self.dirty |= self.focus != Some(id);
+            self.focus = Some(id);
+        }
+    }
+
     /// The form must be drawn again (its window has another size).
     pub fn touch(&mut self) {
         self.dirty = true;

@@ -1,0 +1,1 @@
+Can you add the option to install on the os an integrated small LLM that runs in the os. Write your own code (rust,c,c++ or assembler) to serve the llm. Pick a small LLM from huggingface that can run on a cpu

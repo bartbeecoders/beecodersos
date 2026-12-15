@@ -373,6 +373,18 @@ const BUTTON_HEIGHT: usize = GLYPH_HEIGHT + 8;
 const BUTTON_GAP: usize = 8;
 
 impl Desktop {
+    /// The number the next window gets.
+    pub fn next_id(&self) -> usize {
+        self.next_id
+    }
+
+    /// Number new windows from `first` on: a desktop that replaces another
+    /// (the screen laid out anew) never gives a number the old one gave,
+    /// so a program that still knows its old window cannot take a new one.
+    pub fn continue_ids(&mut self, first: usize) {
+        self.next_id = self.next_id.max(first);
+    }
+
     pub fn new() -> Self {
         Desktop {
             windows: Vec::new(),
