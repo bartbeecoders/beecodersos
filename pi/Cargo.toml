@@ -1,0 +1,18 @@
+[package]
+name = "beecoders_pi"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "beecoders_pi"
+path = "src/main.rs"
+test = false
+bench = false
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+codegen-units = 1
