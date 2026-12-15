@@ -28,7 +28,7 @@ TIMEOUT = 20
 
 
 class Machine:
-    def __init__(self, kernel: Path, verbose: bool):
+    def __init__(self, kernel: Path, verbose: bool, extra: tuple = ()):
         self.verbose = verbose
         self.dir = tempfile.mkdtemp(prefix="beepi-")
         self.qmp_path = os.path.join(self.dir, "qmp")
@@ -37,7 +37,8 @@ class Machine:
             sys.exit("boot_pi: qemu-system-aarch64 not found (see pi/README.md)")
         self.proc = subprocess.Popen(
             [qemu, "-M", "raspi3b", "-kernel", str(kernel), "-display", "none", "-monitor", "none",
-             "-serial", "stdio", "-no-reboot", "-qmp", f"unix:{self.qmp_path},server=on,wait=off"],
+             "-serial", "stdio", "-no-reboot", "-qmp", f"unix:{self.qmp_path},server=on,wait=off",
+             *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
         os.set_blocking(self.proc.stdout.fileno(), False)
         self.seen = b""
@@ -130,7 +131,9 @@ def main():
               and "of 63 MiB" in banner, banner)
         check("EL2 to EL1, MMU on", "Cortex-A53, started at EL2, running at EL1, MMU and caches on" in banner, banner)
         check("screen found", "screen: 1280x720, 80 columns x 21 rows" in banner, banner)
-        check("self-tests pass at start", "self-tests: 9 passed, 0 failed" in banner, banner)
+        check("USB controller found, nothing on it",
+              "usb:    DWC2 controller 2.94a, 8 channels, set up way 1\n  nothing plugged in\n" in banner, banner)
+        check("self-tests pass at start", "self-tests: 12 passed, 0 failed" in banner, banner)
 
         # The HDMI picture, before more lines scroll the banner away: the size
         # we asked for, the background colour, and text in the banner's two colours.
@@ -158,10 +161,10 @@ def main():
 
         out = m.command("help")
         check("help lists the commands",
-              all(c in out for c in ("help", "info", "uptime", "selftest", "crash", "reboot")), out)
+              all(c in out for c in ("help", "info", "usb", "uptime", "selftest", "crash", "reboot")), out)
         out = m.command("selftest")
-        check("selftest lists every test", out.count("  ok    ") == 9 and "FAIL" not in out
-              and "timer interrupts" in out and out.endswith("self-tests: 9 passed, 0 failed"), out)
+        check("selftest lists every test", out.count("  ok    ") == 12 and "FAIL" not in out
+              and "timer interrupts" in out and out.endswith("self-tests: 12 passed, 0 failed"), out)
         out = m.command("info")
         check("info repeats the board", "Raspberry Pi 3 Model B" in out and "screen:" in out, out)
         out = m.command("uptime")
@@ -206,6 +209,37 @@ def main():
             check("reboot resets the board", False, "QEMU still runs")
     except AssertionError as e:
         check("boot", False, str(e))
+    finally:
+        m.close()
+
+    # With USB devices: a hub on the root port, a keyboard and a mouse on
+    # its ports 1 and 3 (QEMU's hub is full speed, the Pi's own is high speed).
+    m = Machine(kernel, verbose, ("-nic", "none", "-device", "usb-hub,bus=usb-bus.0,port=1",
+                                  "-device", "usb-kbd,bus=usb-bus.0,port=1.1",
+                                  "-device", "usb-mouse,bus=usb-bus.0,port=1.3"))
+    try:
+        banner = m.read_until(PROMPT)
+        tree = ("usb:    DWC2 controller 2.94a, 8 channels, set up way 1\n"
+                "  port 1: 0409:55aa hub, full speed, 8 ports\n"
+                "    port 1: 0627:0001 keyboard, full speed\n"
+                "    port 3: 0627:0001 mouse, full speed\n")
+        check("hub, keyboard and mouse are listed at start", tree in banner, banner)
+        check("usb shows the same list", m.command("usb") == tree.strip("\n"), m.command("usb"))
+        check("self-tests pass with devices", "self-tests: 12 passed, 0 failed" in banner, banner)
+    except AssertionError as e:
+        check("usb devices", False, str(e))
+    finally:
+        m.close()
+
+    # A device straight on the root port (QEMU's keyboard talks high speed
+    # there, and full speed behind the full-speed hub).
+    m = Machine(kernel, verbose, ("-nic", "none", "-device", "usb-kbd,bus=usb-bus.0,port=1"))
+    try:
+        banner = m.read_until(PROMPT)
+        check("a keyboard on the root port is listed",
+              "  port 1: 0627:0001 keyboard, high speed\n" in banner, banner)
+    except AssertionError as e:
+        check("usb root device", False, str(e))
     finally:
         m.close()
 

@@ -10,6 +10,7 @@ test = false
 bench = false
 
 [dependencies]
+beenet = { path = "../beenet" }   # the shared USB code names its camera formats; the network stack itself comes with Ethernet
 linked_list_allocator = "0.10"
 
 [profile.dev]

@@ -6,11 +6,14 @@
 #![no_main]
 
 mod board;
+mod dwc2;
 mod console;
 mod fb;
 #[path = "../../kernel/src/font.rs"]
 mod font; // the same font as the PC kernel
 mod gpio;
+extern crate alloc;
+
 mod heap;
 mod irq;
 mod mailbox;
@@ -20,6 +23,20 @@ mod selftest;
 mod shell;
 mod timer;
 mod uart;
+#[allow(dead_code)]
+#[path = "../../kernel/src/usb.rs"]
+mod usb; // the PC kernel's USB code that does not depend on a controller
+mod usbhost;
+
+/// What the shared PC code expects to find in its crate.
+mod ring {
+    pub use crate::mmio::Global;
+}
+mod time {
+    pub fn uptime_ms() -> u64 {
+        crate::timer::micros() / 1000
+    }
+}
 
 core::arch::global_asm!(include_str!("boot.s"));
 
@@ -41,6 +58,7 @@ extern "C" fn kmain(_device_tree: u64, level: u64) -> ! {
     heap::init();
     let screen = fb::init();
     irq::init();
+    usbhost::scan();
     let boot = Boot { level, screen, memory };
     shell::banner(&boot);
     shell::run(&boot)

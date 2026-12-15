@@ -3,7 +3,7 @@
 
 extern crate alloc;
 
-use crate::{board, console, fb, heap, irq, print, println, selftest, timer, uart, Boot};
+use crate::{board, console, fb, heap, irq, print, println, selftest, timer, uart, usbhost, Boot};
 use alloc::format;
 
 const PROMPT: &str = "bee:pi$ ";
@@ -11,6 +11,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("help", "this list"),
     ("info", "the board, memory, CPU and screen"),
     ("uptime", "time since the OS started"),
+    ("usb", "what is plugged in (as found at start-up)"),
     ("selftest", "run the kernel's self-tests"),
     ("crash", "cause a CPU exception (to test the report)"),
     ("reboot", "restart the board"),
@@ -25,6 +26,7 @@ pub fn banner(boot: &Boot) {
     );
     fb::set_honey(false);
     info(boot);
+    println!("{}", usbhost::describe());
     let (passed, failed) = selftest::run(false);
     println!("self-tests: {} passed, {} failed", passed, failed);
     println!("Serial console: 115200 baud on pins 8 (TX) and 10 (RX). Type help.");
@@ -134,6 +136,7 @@ pub fn run(boot: &Boot) -> ! {
                 }
             }
             "info" => info(boot),
+            "usb" => println!("{}", usbhost::describe()),
             "uptime" => {
                 let (minutes, seconds) = up();
                 println!("up {} min {} s", minutes, seconds);

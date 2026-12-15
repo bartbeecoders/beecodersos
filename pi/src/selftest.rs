@@ -4,7 +4,8 @@
 
 extern crate alloc;
 
-use crate::{board, heap, irq, mailbox, mmu, println, timer, uart};
+use crate::dwc2::Speed;
+use crate::{board, heap, irq, mailbox, mmu, println, timer, uart, usb, usbhost};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -37,6 +38,9 @@ const TESTS: &[(&str, fn() -> Outcome)] = &[
     ("heap", heap_works),
     ("timer counts", timer_counts),
     ("timer interrupts", timer_interrupts),
+    ("usb device descriptor", usb_device_descriptor),
+    ("usb hub descriptor and port status", usb_hub),
+    ("usb configuration (shared with the PC)", usb_configuration),
 ];
 
 /// Run every test; with `verbose` one line per test. Returns (passed, failed).
@@ -148,5 +152,81 @@ fn timer_interrupts() -> Outcome {
     timer::delay_us(50_000);
     let ticks = irq::ticks() - before;
     check!((4..=8).contains(&ticks));
+    Ok(())
+}
+
+/// The device descriptor of the Pi 3B's own hub.
+const HUB_DEVICE: [u8; 18] = [18, 1, 0x00, 0x02, 9, 0, 2, 64, 0x24, 0x04, 0x14, 0x95, 0x00, 0x02, 0, 0, 0, 1];
+
+fn usb_device_descriptor() -> Outcome {
+    let d = usbhost::parse_device(&HUB_DEVICE).ok_or("not read")?;
+    check_eq!((d.vendor, d.product, d.class, d.max_packet, d.configurations), (0x0424, 0x9514, 9, 64, 1));
+    check_eq!(usbhost::first_packet_size(&HUB_DEVICE[..8]), Some(64));
+    // Cut short, the wrong kind, a packet size USB does not have.
+    for len in 0..18 {
+        check!(usbhost::parse_device(&HUB_DEVICE[..len]).is_none());
+    }
+    for len in 0..8 {
+        check!(usbhost::first_packet_size(&HUB_DEVICE[..len]).is_none());
+    }
+    let mut wrong = HUB_DEVICE;
+    wrong[1] = 2;
+    check!(usbhost::parse_device(&wrong).is_none());
+    check!(usbhost::first_packet_size(&wrong).is_none());
+    wrong = HUB_DEVICE;
+    wrong[7] = 0;
+    check!(usbhost::first_packet_size(&wrong).is_none());
+    wrong[7] = 255;
+    check!(usbhost::first_packet_size(&wrong).is_none());
+    Ok(())
+}
+
+fn usb_hub() -> Outcome {
+    // 5 ports, usable 100 ms after power on.
+    let hub = [9, 0x29, 5, 0x0D, 0x00, 50, 1, 0x02, 0xFF];
+    check_eq!(usbhost::parse_hub(&hub), Some((5, 100)));
+    for len in 0..7 {
+        check!(usbhost::parse_hub(&hub[..len]).is_none());
+    }
+    // A hub that claims 200 ports gets the 8 we look at.
+    check_eq!(usbhost::parse_hub(&[9, 0x29, 200, 0, 0, 0, 0]), Some((8, 0)));
+    check!(usbhost::parse_hub(&[9, 0x2A, 5, 0, 0, 0, 0]).is_none());
+
+    // Connected and enabled, low speed, reset finished.
+    let s = usbhost::parse_port_status(&[0x03, 0x02, 0x10, 0x00]).ok_or("not read")?;
+    check!(s.connected && s.enabled && s.reset_done);
+    check_eq!(s.speed, Speed::Low);
+    let s = usbhost::parse_port_status(&[0x03, 0x04, 0x00, 0x00]).ok_or("not read")?;
+    check!(!s.reset_done);
+    check_eq!(s.speed, Speed::High);
+    let s = usbhost::parse_port_status(&[0x00, 0x01, 0x00, 0x00]).ok_or("not read")?;
+    check!(!s.connected && !s.enabled);
+    check_eq!(s.speed, Speed::Full);
+    for len in 0..4 {
+        check!(usbhost::parse_port_status(&[3, 2, 16, 0][..len]).is_none());
+    }
+    Ok(())
+}
+
+fn usb_configuration() -> Outcome {
+    // A boot keyboard: configuration, interface (HID, boot, keyboard),
+    // HID descriptor, one interrupt endpoint.
+    let keyboard = [
+        9, 2, 34, 0, 1, 1, 0, 0xA0, 50, //
+        9, 4, 0, 0, 1, 3, 1, 1, 0, //
+        9, 0x21, 0x11, 0x01, 0, 1, 0x22, 63, 0, //
+        7, 5, 0x81, 3, 8, 0, 10,
+    ];
+    let config = usb::parse_config(&keyboard);
+    check_eq!(config.value, 1);
+    check_eq!(config.classes.len(), 1);
+    check_eq!(usb::class_name(config.classes[0].0, config.classes[0].1, config.classes[0].2), "keyboard");
+    check_eq!(config.interfaces.len(), 1);
+    check_eq!(config.interfaces[0].endpoint, 0x81);
+    // Cut anywhere, it never reads past the end.
+    for len in 0..keyboard.len() {
+        let _ = usb::parse_config(&keyboard[..len]);
+    }
+    check_eq!(usb::parse_config(&keyboard[..8]).classes.len(), 0);
     Ok(())
 }

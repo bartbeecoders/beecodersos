@@ -5,11 +5,13 @@ plan, phase by phase: `Docs/raspberry-pi-plan.html`. Phases R0 and R1 are
 built: it starts, switches memory management (MMU, caches) and interrupts on,
 runs its self-tests, prints on the serial console and on HDMI (with a clock in
 the bottom row), blinks the activity LED and takes the commands `help`,
-`info`, `uptime`, `selftest`, `crash` and `reboot` on the serial console. A
-USB keyboard is the next phase.
+`info`, `usb`, `uptime`, `selftest`, `crash` and `reboot` on the serial
+console. The first step of USB (R2) is built too: the controller starts and
+what is plugged in at power on is listed on the screen. Typing on a USB
+keyboard is the next step.
 
-R0 works on a real Pi 3B (flashed and started on 15 December 2026); R1 runs
-in QEMU's Raspberry Pi 3B, where the tests run, and waits for its try on the
+R0 and R1 work on a real Pi 3B (15 December 2026); the USB step runs in
+QEMU's Raspberry Pi 3B, where the tests run, and waits for its try on the
 board.
 
 ```sh
@@ -56,6 +58,9 @@ pi/
   src/irq.rs        interrupts: the 100 Hz timer tick, the UART
   src/heap.rs       the kernel heap (end of the kernel to 64 MiB)
   src/selftest.rs   self-tests, run at every start and by `selftest`
+  src/dwc2.rs       the USB controller (DWC2, host side): start, root port, control transfers
+  src/usbhost.rs    USB: addresses, descriptors, hubs, the list `usb` shows
+                    (with kernel/src/usb.rs, the PC kernel's controller-independent part)
   src/mmio.rs       device registers (BCM2837 at 0x3F000000)
   src/uart.rs       serial console (PL011, header pins 8 and 10, 115200 baud; receives by interrupt)
   src/mailbox.rs    messages to the firmware: clocks, board facts, picture, LED

@@ -30,7 +30,8 @@ Current version: **0.0.3** (see [Versioning](#versioning)).
 | T | Cooperative kernel threads, console sessions | ✅ |
 | N6 | Networking: status page (`httpd`) ✅, remote shell (`remote`) ✅; network signals, kernel download | in progress |
 | R0 | Raspberry Pi 3B (`pi/`): a small ARM kernel that starts, with serial console and HDMI text, for the microduck robot | ✅ works on the Pi |
-| R1 | Raspberry Pi: MMU and caches, interrupts (timer tick, serial), heap, self-tests, crash reports | in QEMU; to try on the Pi |
+| R1 | Raspberry Pi: MMU and caches, interrupts (timer tick, serial), heap, self-tests, crash reports | ✅ works on the Pi |
+| R2 | Raspberry Pi: USB. The controller (DWC2) and the list of what is plugged in (`usb`) are built; typing on a USB keyboard is next | step 1 in QEMU; to try on the Pi |
 
 The project's web site (os.beecoders.com) is in `website/`.
 

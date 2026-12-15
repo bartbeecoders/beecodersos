@@ -6,8 +6,13 @@ version = 4
 name = "beecoders_pi"
 version = "0.1.0"
 dependencies = [
+ "beenet",
  "linked_list_allocator",
 ]
+
+[[package]]
+name = "beenet"
+version = "0.1.0"
 
 [[package]]
 name = "linked_list_allocator"
