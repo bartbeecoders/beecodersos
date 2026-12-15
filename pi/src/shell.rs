@@ -4,7 +4,7 @@
 extern crate alloc;
 
 use crate::layouts::Layout;
-use crate::{board, console, fb, heap, irq, keys, print, println, selftest, timer, uart, usbhost, Boot};
+use crate::{board, console, fb, heap, irq, keys, net, print, println, selftest, timer, uart, usbhost, Boot};
 use alloc::format;
 
 const PROMPT: &str = "bee:pi$ ";
@@ -14,6 +14,8 @@ const COMMANDS: &[(&str, &str)] = &[
     ("uptime", "time since the OS started"),
     ("usb", "what is plugged in (as found at start-up)"),
     ("layout", "the keyboard layout: layout us, layout be"),
+    ("net", "the network card, cable and address"),
+    ("ping", "ping ADDRESS: is that machine there?"),
     ("selftest", "run the kernel's self-tests"),
     ("crash", "cause a CPU exception (to test the report)"),
     ("reboot", "restart the board"),
@@ -65,6 +67,31 @@ fn info(boot: &Boot) {
     }
 }
 
+fn ping(argument: Option<&str>) {
+    let Some(to) = argument.and_then(beenet::Ipv4::parse) else {
+        println!("ping ADDRESS, for example: ping 192.168.1.1");
+        return;
+    };
+    let mut replies = 0;
+    for sequence in 1..=4 {
+        match net::ping(to, sequence) {
+            net::Ping::Reply { micros, ttl } => {
+                replies += 1;
+                println!("reply from {}: {}.{} ms, ttl {}", to, micros / 1000, micros % 1000 / 100, ttl);
+            }
+            net::Ping::Timeout => println!("no reply from {}", to),
+            net::Ping::Failed(why) => {
+                println!("ping: {}", why);
+                return;
+            }
+        }
+        if sequence < 4 {
+            net::sleep(500);
+        }
+    }
+    println!("{} of 4 answered", replies);
+}
+
 /// (minutes, seconds) since interrupts started, counted by the timer tick.
 fn up() -> (u64, u64) {
     let seconds = irq::ticks() / irq::TICKS_PER_SECOND;
@@ -76,11 +103,12 @@ fn up() -> (u64, u64) {
 fn show_status() {
     let (minutes, seconds) = up();
     fb::status(&format!(
-        " BeeCodersOs {} pi build {}   up {}:{:02}",
+        " BeeCodersOs {} pi build {}   up {}:{:02}   {}",
         env!("BEECODERS_VERSION"),
         env!("BEECODERS_PI_BUILD"),
         minutes,
-        seconds
+        seconds,
+        net::summary()
     ));
 }
 
@@ -105,6 +133,7 @@ fn read_line(line: &mut [u8]) -> usize {
             if now != asked {
                 asked = now;
                 keys::poll();
+                net::poll();
             }
             continue;
         };
@@ -146,6 +175,8 @@ pub fn run(boot: &Boot) -> ! {
             }
             "info" => info(boot),
             "usb" => println!("{}", usbhost::describe()),
+            "net" => println!("{}", net::describe()),
+            "ping" => ping(text.split_whitespace().nth(1)),
             "layout" => {
                 match text.split_whitespace().nth(1).map(Layout::from_id) {
                     Some(Some(layout)) => keys::set_layout(layout),

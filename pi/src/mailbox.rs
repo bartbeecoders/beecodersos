@@ -14,6 +14,7 @@ const WORDS: usize = 48; // 192 bytes: three cache lines
 const PATIENCE: u32 = 2_000_000;
 
 pub const GET_BOARD_REVISION: u32 = 0x0001_0002;
+pub const GET_MAC_ADDRESS: u32 = 0x0001_0003;
 pub const GET_ARM_MEMORY: u32 = 0x0001_0005;
 pub const SET_POWER_STATE: u32 = 0x0002_8001;
 pub const GET_CLOCK_RATE: u32 = 0x0003_0002;

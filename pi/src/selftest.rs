@@ -6,7 +6,7 @@ extern crate alloc;
 
 use crate::dwc2::Speed;
 use crate::layouts::Layout;
-use crate::{board, heap, irq, keys, mailbox, mmu, println, timer, uart, usb, usbhost};
+use crate::{board, ethernet, heap, irq, keys, mailbox, mmu, println, timer, uart, usb, usbhost};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -43,6 +43,8 @@ const TESTS: &[(&str, fn() -> Outcome)] = &[
     ("usb hub descriptor and port status", usb_hub),
     ("usb configuration (shared with the PC)", usb_configuration),
     ("keyboard reports to characters", keyboard_typing),
+    ("network card endpoints", network_endpoints),
+    ("network frames of the Pi's chip", network_frames),
 ];
 
 /// Run every test; with `verbose` one line per test. Returns (passed, failed).
@@ -268,5 +270,56 @@ fn keyboard_typing() -> Outcome {
     // Ctrl (bit 0) + c is 3; "too many keys" (all ones) types nothing.
     check_eq!(type_reports(Layout::Us, &[key(1, 0x06), none]), [3]);
     check_eq!(type_reports(Layout::Us, &[[0, 0, 1, 1, 1, 1, 1, 1], none]), b"");
+    Ok(())
+}
+
+fn network_endpoints() -> Outcome {
+    // The Pi's Ethernet chip: one interface, bulk in 1, bulk out 2 (512
+    // bytes each), interrupt in 3.
+    let lan = [
+        9, 2, 39, 0, 1, 1, 0, 0xE0, 1, //
+        9, 4, 0, 0, 3, 0xFF, 0, 0xFF, 0, //
+        7, 5, 0x81, 2, 0x00, 0x02, 0, //
+        7, 5, 0x02, 2, 0x00, 0x02, 0, //
+        7, 5, 0x83, 3, 16, 0, 4,
+    ];
+    let pairs = ethernet::bulk_pairs(&lan);
+    check_eq!(pairs.len(), 1);
+    check_eq!((pairs[0].input, pairs[0].input_packet, pairs[0].output, pairs[0].output_packet), (1, 512, 2, 512));
+    check_eq!((pairs[0].interface, pairs[0].setting, pairs[0].class), (0, 0, 0xFF));
+    // Cut anywhere: never past the end, and no pair before both endpoints are there.
+    for len in 0..lan.len() {
+        check_eq!(ethernet::bulk_pairs(&lan[..len]).len(), (len >= 32) as usize);
+    }
+    // A descriptor with length 0 ends the walk instead of looping.
+    check_eq!(ethernet::bulk_pairs(&[9, 2, 39, 0, 1, 1, 0, 0xE0, 1, 0, 4, 0, 0]).len(), 0);
+    // CDC Ethernet is told by its class triple.
+    check!(ethernet::cdc_ethernet(&[(2, 6, 0), (10, 0, 0)]));
+    check!(!ethernet::cdc_ethernet(&[(2, 2, 0xFF), (10, 0, 0)]));
+    Ok(())
+}
+
+fn network_frames() -> Outcome {
+    // 60 bytes of frame + 4 check bytes = 64 in the status word.
+    let mut data = [0u8; 4 + 64];
+    data[..4].copy_from_slice(&(64u32 << 16).to_le_bytes());
+    data[4] = 0xAB;
+    let frame = ethernet::lan95xx_frame(&data).ok_or("not read")?;
+    check_eq!((frame.len(), frame[0]), (60, 0xAB));
+    // Cut short at any length: nothing.
+    for len in 0..data.len() {
+        check!(ethernet::lan95xx_frame(&data[..len]).is_none());
+    }
+    // Marked damaged; a length too small or too large for a frame.
+    let mut bad = data;
+    bad[..4].copy_from_slice(&(64u32 << 16 | 1 << 15).to_le_bytes());
+    check!(ethernet::lan95xx_frame(&bad).is_none());
+    bad[..4].copy_from_slice(&(10u32 << 16).to_le_bytes());
+    check!(ethernet::lan95xx_frame(&bad).is_none());
+    let mut huge = [0u8; 2048];
+    huge[..4].copy_from_slice(&(2000u32 << 16).to_le_bytes());
+    check!(ethernet::lan95xx_frame(&huge).is_none());
+    // The header for sending: first and last segment and the length, twice.
+    check_eq!(ethernet::lan95xx_header(60), [60, 0x30, 0, 0, 60, 0, 0, 0]);
     Ok(())
 }

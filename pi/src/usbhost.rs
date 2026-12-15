@@ -9,6 +9,7 @@ extern crate alloc;
 
 use crate::dwc2::{self, Data, Error, Speed, Target};
 use crate::mmio::Global;
+use crate::ethernet::{self, Chip};
 use crate::{keys, timer, usb};
 use alloc::format;
 use alloc::string::String;
@@ -223,16 +224,29 @@ fn identify(state: &mut State, depth: usize, speed: Speed, split: Option<(u8, u8
     let got = dwc2::control(target, setup(0x80, 6, 0x0100, 0, 18), Data::In(&mut raw))?;
     let descriptor = parse_device(&raw[..got]).ok_or(Error::Transaction)?;
 
-    // The configuration: first its header for the whole length.
+    // The configuration: first its header for the whole length. A device
+    // may offer several (QEMU's network adapter: one we cannot use, then
+    // CDC Ethernet): the first, unless a later one has a network card for us.
     let mut config = [0u8; MAX_CONFIG];
+    let mut len = 0;
     state.step = "configuration";
-    let got = dwc2::control(target, setup(0x80, 6, 0x0200, 0, 9), Data::In(&mut config[..9]))?;
-    if got < 9 {
-        return Err(Error::Transaction);
+    for index in 0..descriptor.configurations.clamp(1, 4) as u16 {
+        let mut next = [0u8; MAX_CONFIG];
+        let got = dwc2::control(target, setup(0x80, 6, 0x0200 | index, 0, 9), Data::In(&mut next[..9]))?;
+        if got < 9 {
+            return Err(Error::Transaction);
+        }
+        let total = (u16::from_le_bytes([next[2], next[3]]) as usize).clamp(9, MAX_CONFIG);
+        let got = dwc2::control(target, setup(0x80, 6, 0x0200 | index, 0, total as u16), Data::In(&mut next[..total]))?;
+        let wanted = ethernet::cdc_ethernet(&usb::parse_config(&next[..got.min(total)]).classes);
+        if index == 0 || wanted {
+            (config, len) = (next, got.min(total));
+        }
+        if wanted {
+            break;
+        }
     }
-    let total = (u16::from_le_bytes([config[2], config[3]]) as usize).clamp(9, MAX_CONFIG);
-    let got = dwc2::control(target, setup(0x80, 6, 0x0200, 0, total as u16), Data::In(&mut config[..total]))?;
-    let parsed = usb::parse_config(&config[..got.min(total)]);
+    let parsed = usb::parse_config(&config[..len]);
     dwc2::control(target, setup(0x00, 9, parsed.value as u16, 0, 0), Data::None)?;
 
     let is_hub = descriptor.class == usb::CLASS_HUB || parsed.classes.iter().any(|c| c.0 == usb::CLASS_HUB);
@@ -259,6 +273,21 @@ fn identify(state: &mut State, depth: usize, speed: Speed, split: Option<(u8, u8
         if keys::attach(endpoint, interface.endpoint & 0xF) {
             text += ": in use";
         }
+    }
+    // A network card: the Pi's own chip, or the standard class.
+    let pairs = ethernet::bulk_pairs(&config[..len]);
+    let chip = match (descriptor.vendor, descriptor.product) {
+        (0x0424, 0xEC00) | (0x0424, 0x9500) | (0x0424, 0x9E00) => Some(Chip::Lan95xx),
+        _ if ethernet::cdc_ethernet(&parsed.classes) => Some(Chip::CdcEthernet),
+        _ => None,
+    };
+    if let (Some(chip), Some(pair)) = (chip, pairs.first()) {
+        state.step = "network card set-up";
+        let communication = parsed.classes.iter().position(|c| c.0 == 2).unwrap_or(0) as u8;
+        if chip == Chip::CdcEthernet && known(descriptor.vendor, descriptor.product).is_none() {
+            text = format!("{:04x}:{:04x} network adapter, {}", descriptor.vendor, descriptor.product, speed.name());
+        }
+        text += ethernet::attach(chip, target, *pair, communication)?;
     }
     if is_hub {
         match hub(state, depth, target, speed) {

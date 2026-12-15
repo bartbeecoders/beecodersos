@@ -5,14 +5,17 @@ plan, phase by phase: `Docs/raspberry-pi-plan.html`. Phases R0 and R1 are
 built: it starts, switches memory management (MMU, caches) and interrupts on,
 runs its self-tests, prints on the serial console and on HDMI (with a clock in
 the bottom row), blinks the activity LED and takes the commands `help`,
-`info`, `usb`, `layout`, `uptime`, `selftest`, `crash` and `reboot`, typed on
-a USB keyboard (plugged in before power on; Belgian layout unless `layout us`)
-or on the serial console.
+`info`, `usb`, `layout`, `net`, `ping`, `uptime`, `selftest`, `crash` and
+`reboot`, typed on a USB keyboard (plugged in before power on; Belgian layout
+unless `layout us`) or on the serial console. With a network cable it asks
+for an address (DHCP) and answers pings.
 
-All of this works on a real Pi 3B (15 December 2026, build 13), and in
-QEMU's Raspberry Pi 3B, where the tests run. One part only the real board
-tests: a keyboard behind the Pi's own hub is reached through split
-transactions, which QEMU's hub does not use.
+Up to the keyboard, all of this works on a real Pi 3B (15 December 2026,
+build 13), and in QEMU's Raspberry Pi 3B, where the tests run. Two parts only
+the real board tests: a keyboard behind the Pi's own hub is reached through
+split transactions, which QEMU's hub does not use (works); and the Pi's
+Ethernet chip, which QEMU does not have (its tests use a CDC Ethernet
+adapter; the chip's own part waits for its try on the board).
 
 ```sh
 make -C pi           # build the kernel -> build/pi/kernel8.img
@@ -59,7 +62,9 @@ pi/
   src/heap.rs       the kernel heap (end of the kernel to 64 MiB)
   src/selftest.rs   self-tests, run at every start and by `selftest`
   src/dwc2.rs       the USB controller (DWC2, host side): start, root port, control and
-                    interrupt transfers, split transactions
+                    interrupt and bulk transfers, split transactions
+  src/ethernet.rs   the network card on USB: the Pi's chip (LAN9514) and CDC Ethernet
+  src/net.rs        card <-> the PC's network stack (beenet): DHCP, ping
   src/keys.rs       the USB keyboard: reports -> scancodes -> characters (with
                     kernel/src/layouts.rs, the PC kernel's layouts)
   src/usbhost.rs    USB: addresses, descriptors, hubs, the list `usb` shows

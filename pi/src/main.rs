@@ -7,6 +7,7 @@
 
 mod board;
 mod dwc2;
+mod ethernet;
 mod console;
 mod fb;
 #[path = "../../kernel/src/font.rs"]
@@ -23,6 +24,7 @@ mod layouts; // the PC kernel's keyboard layouts
 mod mailbox;
 mod mmio;
 mod mmu;
+mod net;
 mod selftest;
 mod shell;
 mod timer;
@@ -63,6 +65,7 @@ extern "C" fn kmain(_device_tree: u64, level: u64) -> ! {
     let screen = fb::init();
     irq::init();
     usbhost::scan();
+    net::init();
     let boot = Boot { level, screen, memory };
     shell::banner(&boot);
     shell::run(&boot)

@@ -145,7 +145,7 @@ def main():
         check("screen found", "screen: 1280x720, 80 columns x 21 rows" in banner, banner)
         check("USB controller found, nothing on it",
               "usb:    DWC2 controller 2.94a, 8 channels\n  nothing plugged in\n" in banner, banner)
-        check("self-tests pass at start", "self-tests: 13 passed, 0 failed" in banner, banner)
+        check("self-tests pass at start", "self-tests: 15 passed, 0 failed" in banner, banner)
 
         # The HDMI picture, before more lines scroll the banner away: the size
         # we asked for, the background colour, and text in the banner's two colours.
@@ -173,10 +173,10 @@ def main():
 
         out = m.command("help")
         check("help lists the commands",
-              all(c in out for c in ("help", "info", "usb", "layout", "uptime", "selftest", "crash", "reboot")), out)
+              all(c in out for c in ("help", "info", "usb", "layout", "net", "ping", "uptime", "selftest", "crash", "reboot")), out)
         out = m.command("selftest")
-        check("selftest lists every test", out.count("  ok    ") == 13 and "FAIL" not in out
-              and "timer interrupts" in out and out.endswith("self-tests: 13 passed, 0 failed"), out)
+        check("selftest lists every test", out.count("  ok    ") == 15 and "FAIL" not in out
+              and "timer interrupts" in out and out.endswith("self-tests: 15 passed, 0 failed"), out)
         out = m.command("info")
         check("info repeats the board", "Raspberry Pi 3 Model B" in out and "screen:" in out, out)
         out = m.command("uptime")
@@ -255,7 +255,7 @@ def main():
         out = m.command("usb")
         check("usb counts the keyboard's reports", "keyboard: " in out and "0 reports" not in out
               and ", 0 errors" in out, out)
-        check("self-tests pass with devices", "self-tests: 13 passed, 0 failed" in banner, banner)
+        check("self-tests pass with devices", "self-tests: 15 passed, 0 failed" in banner, banner)
     except AssertionError as e:
         check("usb devices", False, str(e))
     finally:
@@ -274,6 +274,50 @@ def main():
         check("typing works on the root port too", "up 0 min" in out, out)
     except AssertionError as e:
         check("usb root device", False, str(e))
+    finally:
+        m.close()
+
+    # The network: QEMU's USB network adapter (CDC Ethernet; the Pi's own
+    # chip is not emulated) on QEMU's built-in network, which gives
+    # 10.0.2.15 by DHCP and answers pings at 10.0.2.2.
+    m = Machine(kernel, verbose, ("-netdev", "user,id=n", "-device", "usb-net,netdev=n"))
+    try:
+        banner = m.read_until(PROMPT)
+        check("the network adapter is listed and in use", "0525:a4a2 network adapter, full speed: in use\n" in banner, banner)
+        out = ""
+        for _ in range(20):
+            out = m.command("net")
+            if "address: 10." in out:
+                break
+            time.sleep(0.5)
+        check("an address by DHCP", "address: 10.0.2.15/24 (address from DHCP)" in out
+              and "gateway: 10.0.2.2" in out and "cable:   connected" in out, out)
+        check("net names the card and counts frames", "card:    USB Ethernet adapter (CDC)\nframes:  " in out
+              and " 0 errors" in out, out)
+        out = m.command("ping 10.0.2.2")
+        check("ping the gateway: 4 of 4", out.count("reply from 10.0.2.2: ") == 4 and out.endswith("4 of 4 answered"), out)
+        out = m.command("ping 10.0.2.99")
+        check("ping an address nobody has", out == "ping: unreachable", out)
+        check("ping without an address explains itself", m.command("ping").startswith("ping ADDRESS"), "")
+        check("ping with nonsense explains itself", m.command("ping 1.2.3").startswith("ping ADDRESS"), "")
+        shot = ROOT / "build" / "pi" / "screen-net.ppm"
+        m.command("")
+        time.sleep(0.6)
+        m.screenshot(shot)
+        check("a screenshot with the network up", read_ppm(shot)[0] == 1280)
+    except AssertionError as e:
+        check("network", False, str(e))
+    finally:
+        m.close()
+
+    # Without a card: net and ping say so.
+    m = Machine(kernel, verbose, ("-nic", "none"))
+    try:
+        m.read_until(PROMPT)
+        check("net without a card", m.command("net") == "card:    none", "")
+        check("ping without a card", m.command("ping 10.0.2.2") == "ping: no network card", "")
+    except AssertionError as e:
+        check("no network card", False, str(e))
     finally:
         m.close()
 

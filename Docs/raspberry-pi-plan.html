@@ -82,7 +82,7 @@ nav.toc a:hover { text-decoration: underline; }
 <h1>BeeCodersOs on the Raspberry Pi 3B, for the microduck</h1>
 <p class="lede">A plan in small steps: from an SD card that starts the Pi to an OS that reads the robot's sensors, moves its servos and runs its walking policy. After every step there is an image you can put on the card and try.</p>
 <p class="meta">Plan v2 · 15 December 2026 · branch <code>pi3b</code> · the Pi kernel lives in <code>pi/</code>, next to the PC kernel in <code>kernel/</code>.</p>
-<div class="callout"><b>Status:</b> R0, R1 and R2 <b>work on the real Pi 3B</b> (15 December 2026): it starts, runs its self-tests, lists what is on USB and takes commands from a USB keyboard. Next is R3: Ethernet and the network. Everything after R2 is a plan.</div>
+<div class="callout"><b>Status:</b> R0, R1 and R2 <b>work on the real Pi 3B</b> (15 December 2026): it starts, runs its self-tests, lists what is on USB and takes commands from a USB keyboard. R3 step 1 (Ethernet: an address by DHCP, ping) is built and works in QEMU with a different network card; the driver for the Pi's own chip is first tried on the board. Everything after that is a plan.</div>
 
 <nav class="toc card">
 <b>Contents</b>
@@ -225,12 +225,21 @@ nav.toc a:hover { text-decoration: underline; }
 </div>
 
 <div class="phase">
-<h3>R3 — Ethernet and the network <span class="tag t-next">next</span></h3>
+<h3>R3 — Ethernet and the network <span class="tag t-next">first step built, in QEMU · try it on the Pi</span></h3>
+<p><b>Step 1, built:</b> an address and <code>ping</code>.</p>
 <ul>
-<li>The on-board Ethernet chip (LAN9514, on USB): bulk transfers, send and receive frames</li>
-<li>With it, <code>beenet</code> gives the Pi what the PC has: DHCP, ping, the remote shell, beehive: from then on I can reach the Pi from the PC myself, as with the HP</li>
+<li>Bulk transfers in the USB controller driver</li>
+<li>The network card (<code>pi/src/ethernet.rs</code>), two kinds: the Pi's own chip (LAN9514: registers through vendor requests, its hardware address from the firmware, speed and duplex agreed with the other end, a small header on every frame), and the standard "CDC Ethernet" class. <b>QEMU has the second kind only</b>, so the tests reach everything but the chip's own part: that is first tried on your Pi.</li>
+<li>The PC's network stack <code>beenet</code>, unchanged (<code>pi/src/net.rs</code> connects it): ARP, IPv4, an address by DHCP, ping</li>
+<li><code>net</code> (card, cable, address, counters), <code>ping ADDRESS</code>; the status row shows the address</li>
 </ul>
-<p><b>You try:</b> a network cable; the status row shows an address; the PC reaches the Pi's shell.</p>
+<p><b>You try (step 1):</b> flash, network cable in, power on. The line of the Pi's Ethernet should end in "in use"; a few seconds later the bottom row shows "net:" and an address from your router. Then <code>net</code>, and <code>ping</code> your router's address (the "gateway" <code>net</code> shows). From the PC, <code>ping</code> the Pi's address: it answers.</p>
+<p><b>Step 2, next:</b> the PC reaches the Pi.</p>
+<ul>
+<li>The remote shell and beehive over the network, as on the HP: from then on I can run commands on the Pi and see its answers myself</li>
+<li>TCP is in <code>beenet</code> already; what moves over from the PC kernel is the service code</li>
+</ul>
+<div class="done"><b>Tests:</b> 15 self-tests (new: the card's endpoints and the chip's frame header, each also cut short at every length). In QEMU, 54 checks in all; new: the adapter is listed, DHCP gives 10.0.2.15, four pings to the gateway answer, an address nobody has is "unreachable", no card.</div>
 </div>
 
 <div class="phase">
@@ -330,6 +339,7 @@ nav.toc a:hover { text-decoration: underline; }
 
 <h2 id="decisions">8. Decisions and things I need from you</h2>
 <ol>
+<li><b>Try the network on the Pi</b> (section 4, R3 step 1).</li>
 <li><b>How are the servos and the IMU connected to the Pi?</b> The robot HAT from the project folder (its IMU is on I2C), a servo adapter board, or something else? And which IMU chip? Needed from R4.</li>
 <li><b>Install QEMU for ARM</b>: <code>sudo pacman -S qemu-system-aarch64</code>. For now I use the same package unpacked under <code>~/.cache/beecoders-pi/</code> (signature checked), which works but is not updated with the system.</li>
 <li><b>May <code>make check</code> also run <code>make -C pi check</code>?</b> It is one line in the protected <code>Makefile</code>, and a paragraph about <code>pi/</code> in <code>CLAUDE.md</code>. I have not touched either.</li>

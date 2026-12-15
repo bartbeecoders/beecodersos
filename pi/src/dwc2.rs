@@ -9,7 +9,9 @@
 //! itself (DMA), so the cache is written out before and dropped after.
 //! The order of things follows U-Boot's driver, which polls the same way.
 //!
-//! Not yet: bulk transfers, plugging in after start-up.
+//! Bulk transfers carry the network card's frames.
+//!
+//! Not yet: plugging in after start-up.
 
 use crate::mmio::Global;
 use crate::{mailbox, mmio, mmu, timer};
@@ -63,8 +65,8 @@ const INT_ERRORS: u32 = 1 << 7 | 1 << 9 | 1 << 10; // transaction, frame overrun
 const PID_DATA1: u32 = 2;
 const PID_SETUP: u32 = 3;
 
-/// The longest data stage of a control transfer we do.
-pub const MAX_DATA: usize = 1024;
+/// The most data one transfer moves: a network frame with its header fits.
+pub const MAX_DATA: usize = 2048;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Speed {
@@ -316,6 +318,7 @@ fn note_failure(never_halted: bool) {
 }
 
 const KIND_CONTROL: u32 = 0;
+const KIND_BULK: u32 = 2;
 const KIND_INTERRUPT: u32 = 3;
 const INT_NAK: u32 = 1 << 4;
 const INT_ACK: u32 = 1 << 5;
@@ -386,13 +389,21 @@ fn stage(target: Target, endpoint: u8, kind: u32, endpoint_in: bool, pid: &mut u
             if completing { counters.complete_splits += 1 } else { counters.start_splits += 1 }
         }
 
-        if !wait_for(HCINT, INT_HALTED, true, 500) {
-            // Nothing happened: note the state, take the channel back.
-            note_failure(true);
+        // A question that may go unanswered (is there a frame? a key?)
+        // gets 5 ms: the real controller stops at once when the device has
+        // nothing, QEMU's keeps asking.
+        if !wait_for(HCINT, INT_HALTED, true, if wait { 500 } else { 5 }) {
+            // Nothing happened: take the channel back.
+            if wait {
+                note_failure(true);
+            }
             write(HCCHAR, read(HCCHAR) | HCCHAR_DISABLE | HCCHAR_ENABLE);
             wait_for(HCINT, INT_HALTED, true, 100);
-            mmu::forget(buffer, MAX_DATA);
-            return Err(Error::Timeout);
+            // Unless it finished in that very moment, that was it.
+            if read(HCINT) & INT_COMPLETE == 0 {
+                mmu::forget(buffer, MAX_DATA);
+                return Err(if wait || done > 0 { Error::Timeout } else { Error::Nothing });
+            }
         }
         let (status, size) = (read(HCINT), read(HCTSIZ));
         mmu::forget(buffer, MAX_DATA);
@@ -447,8 +458,9 @@ fn stage(target: Target, endpoint: u8, kind: u32, endpoint_in: bool, pid: &mut u
             return Err(Error::Babble);
         }
         if status & (INT_NAK | INT_FRAME_OVERRUN) != 0 || status & (INT_ERRORS | INT_BUS_ERROR) == 0 {
-            // "Not now": the device is busy, or has nothing to say.
-            if !wait {
+            // "Not now": the device is busy, or has nothing to say. (Once
+            // part of the data has arrived, the rest is waited for.)
+            if !wait && done + moved == 0 {
                 return Err(Error::Nothing);
             }
             if timer::micros() > patience {
@@ -510,6 +522,24 @@ pub fn interrupt_in(target: Target, endpoint: u8, toggle: &mut u32, into: &mut [
     let got = stage(target, endpoint, KIND_INTERRUPT, true, toggle, len, false)?.min(len);
     into[..got].copy_from_slice(&BUFFER.get().0[..got]);
     Ok(got)
+}
+
+/// Ask a bulk endpoint for data once: up to `into.len()` bytes (a short
+/// packet ends it), or `Error::Nothing`. `toggle` belongs to the endpoint.
+pub fn bulk_in(target: Target, endpoint: u8, toggle: &mut u32, into: &mut [u8]) -> Result<usize, Error> {
+    let len = into.len().min(MAX_DATA);
+    let got = stage(target, endpoint, KIND_BULK, true, toggle, len, false)?.min(len);
+    into[..got].copy_from_slice(&BUFFER.get().0[..got]);
+    Ok(got)
+}
+
+/// Send `data` to a bulk endpoint, waiting while the device is busy.
+pub fn bulk_out(target: Target, endpoint: u8, toggle: &mut u32, data: &[u8]) -> Result<usize, Error> {
+    if data.len() > MAX_DATA {
+        return Err(Error::TooLong);
+    }
+    BUFFER.get().0[..data.len()].copy_from_slice(data);
+    stage(target, endpoint, KIND_BULK, false, toggle, data.len(), true)
 }
 
 /// Does this request's data stage come from the device?
