@@ -16,6 +16,10 @@ extern crate alloc;
 
 mod heap;
 mod irq;
+mod keys;
+#[allow(dead_code)]
+#[path = "../../kernel/src/layouts.rs"]
+mod layouts; // the PC kernel's keyboard layouts
 mod mailbox;
 mod mmio;
 mod mmu;

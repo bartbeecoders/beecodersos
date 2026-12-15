@@ -1,9 +1,10 @@
-//! The command line on the serial console (a keyboard on the Pi itself
-//! comes with USB): a few commands to see that the board is alive.
+//! The command line, typed on a USB keyboard or on the serial console: a
+//! few commands to see that the board is alive.
 
 extern crate alloc;
 
-use crate::{board, console, fb, heap, irq, print, println, selftest, timer, uart, usbhost, Boot};
+use crate::layouts::Layout;
+use crate::{board, console, fb, heap, irq, keys, print, println, selftest, timer, uart, usbhost, Boot};
 use alloc::format;
 
 const PROMPT: &str = "bee:pi$ ";
@@ -12,6 +13,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("info", "the board, memory, CPU and screen"),
     ("uptime", "time since the OS started"),
     ("usb", "what is plugged in (as found at start-up)"),
+    ("layout", "the keyboard layout: layout us, layout be"),
     ("selftest", "run the kernel's self-tests"),
     ("crash", "cause a CPU exception (to test the report)"),
     ("reboot", "restart the board"),
@@ -29,7 +31,7 @@ pub fn banner(boot: &Boot) {
     println!("{}", usbhost::describe());
     let (passed, failed) = selftest::run(false);
     println!("self-tests: {} passed, {} failed", passed, failed);
-    println!("Serial console: 115200 baud on pins 8 (TX) and 10 (RX). Type help.");
+    println!("Type help: on a USB keyboard (layout {}), or on the serial console.", keys::layout().id());
 }
 
 fn info(boot: &Boot) {
@@ -88,6 +90,7 @@ fn show_status() {
 fn read_line(line: &mut [u8]) -> usize {
     let mut len = 0;
     let mut shown = u64::MAX;
+    let mut asked = irq::ticks();
     loop {
         let half_seconds = irq::ticks() / (irq::TICKS_PER_SECOND / 2);
         if half_seconds != shown {
@@ -95,8 +98,14 @@ fn read_line(line: &mut [u8]) -> usize {
             board::activity_led(half_seconds % 2 == 0);
             show_status();
         }
-        let Some(byte) = uart::read_byte() else {
+        let Some(byte) = uart::read_byte().or_else(keys::read_byte) else {
             irq::wait();
+            // After every timer tick: has the keyboard news?
+            let now = irq::ticks();
+            if now != asked {
+                asked = now;
+                keys::poll();
+            }
             continue;
         };
         match byte {
@@ -137,6 +146,14 @@ pub fn run(boot: &Boot) -> ! {
             }
             "info" => info(boot),
             "usb" => println!("{}", usbhost::describe()),
+            "layout" => {
+                match text.split_whitespace().nth(1).map(Layout::from_id) {
+                    Some(Some(layout)) => keys::set_layout(layout),
+                    Some(None) => println!("layouts: us, be"),
+                    None => {}
+                }
+                println!("keyboard layout: {} ({})", keys::layout().id(), keys::layout().name());
+            }
             "uptime" => {
                 let (minutes, seconds) = up();
                 println!("up {} min {} s", minutes, seconds);

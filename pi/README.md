@@ -5,14 +5,14 @@ plan, phase by phase: `Docs/raspberry-pi-plan.html`. Phases R0 and R1 are
 built: it starts, switches memory management (MMU, caches) and interrupts on,
 runs its self-tests, prints on the serial console and on HDMI (with a clock in
 the bottom row), blinks the activity LED and takes the commands `help`,
-`info`, `usb`, `uptime`, `selftest`, `crash` and `reboot` on the serial
-console. The first step of USB (R2) is built too: the controller starts and
-what is plugged in at power on is listed on the screen. Typing on a USB
-keyboard is the next step.
+`info`, `usb`, `layout`, `uptime`, `selftest`, `crash` and `reboot`, typed on
+a USB keyboard (plugged in before power on; Belgian layout unless `layout us`)
+or on the serial console.
 
-R0 and R1 work on a real Pi 3B (15 December 2026); the USB step runs in
-QEMU's Raspberry Pi 3B, where the tests run, and waits for its try on the
-board.
+All of this works on a real Pi 3B (15 December 2026, build 13), and in
+QEMU's Raspberry Pi 3B, where the tests run. One part only the real board
+tests: a keyboard behind the Pi's own hub is reached through split
+transactions, which QEMU's hub does not use.
 
 ```sh
 make -C pi           # build the kernel -> build/pi/kernel8.img
@@ -58,7 +58,10 @@ pi/
   src/irq.rs        interrupts: the 100 Hz timer tick, the UART
   src/heap.rs       the kernel heap (end of the kernel to 64 MiB)
   src/selftest.rs   self-tests, run at every start and by `selftest`
-  src/dwc2.rs       the USB controller (DWC2, host side): start, root port, control transfers
+  src/dwc2.rs       the USB controller (DWC2, host side): start, root port, control and
+                    interrupt transfers, split transactions
+  src/keys.rs       the USB keyboard: reports -> scancodes -> characters (with
+                    kernel/src/layouts.rs, the PC kernel's layouts)
   src/usbhost.rs    USB: addresses, descriptors, hubs, the list `usb` shows
                     (with kernel/src/usb.rs, the PC kernel's controller-independent part)
   src/mmio.rs       device registers (BCM2837 at 0x3F000000)

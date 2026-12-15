@@ -69,14 +69,13 @@ class Machine:
         out = self.read_until(PROMPT)
         return out[len(text):].removesuffix(PROMPT.decode()).strip("\n")
 
-    def screenshot(self, path: Path):
+    def qmp(self, *commands):
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(TIMEOUT)
         s.connect(self.qmp_path)
         f = s.makefile("rw")
         f.readline()  # greeting
-        for cmd in ({"execute": "qmp_capabilities"},
-                    {"execute": "screendump", "arguments": {"filename": str(path), "format": "ppm"}}):
+        for cmd in ({"execute": "qmp_capabilities"}, *commands):
             f.write(json.dumps(cmd) + "\n")
             f.flush()
             while True:
@@ -86,6 +85,19 @@ class Machine:
                 if "return" in answer:
                     break
         s.close()
+
+    def screenshot(self, path: Path):
+        self.qmp({"execute": "screendump", "arguments": {"filename": str(path), "format": "ppm"}})
+
+    def press(self, *keys: str):
+        """Press keys of the emulated USB keyboard, one after the other
+        (QEMU key names: by position on a US keyboard). A key with "shift-"
+        in front is pressed with Shift held."""
+        for key in keys:
+            names = key.split("-")
+            self.qmp({"execute": "send-key", "arguments": {
+                "keys": [{"type": "qcode", "data": n} for n in names], "hold-time": 40}})
+            time.sleep(0.12)
 
     def close(self):
         if self.proc.poll() is None:
@@ -132,8 +144,8 @@ def main():
         check("EL2 to EL1, MMU on", "Cortex-A53, started at EL2, running at EL1, MMU and caches on" in banner, banner)
         check("screen found", "screen: 1280x720, 80 columns x 21 rows" in banner, banner)
         check("USB controller found, nothing on it",
-              "usb:    DWC2 controller 2.94a, 8 channels, set up way 1\n  nothing plugged in\n" in banner, banner)
-        check("self-tests pass at start", "self-tests: 12 passed, 0 failed" in banner, banner)
+              "usb:    DWC2 controller 2.94a, 8 channels\n  nothing plugged in\n" in banner, banner)
+        check("self-tests pass at start", "self-tests: 13 passed, 0 failed" in banner, banner)
 
         # The HDMI picture, before more lines scroll the banner away: the size
         # we asked for, the background colour, and text in the banner's two colours.
@@ -161,10 +173,10 @@ def main():
 
         out = m.command("help")
         check("help lists the commands",
-              all(c in out for c in ("help", "info", "usb", "uptime", "selftest", "crash", "reboot")), out)
+              all(c in out for c in ("help", "info", "usb", "layout", "uptime", "selftest", "crash", "reboot")), out)
         out = m.command("selftest")
-        check("selftest lists every test", out.count("  ok    ") == 12 and "FAIL" not in out
-              and "timer interrupts" in out and out.endswith("self-tests: 12 passed, 0 failed"), out)
+        check("selftest lists every test", out.count("  ok    ") == 13 and "FAIL" not in out
+              and "timer interrupts" in out and out.endswith("self-tests: 13 passed, 0 failed"), out)
         out = m.command("info")
         check("info repeats the board", "Raspberry Pi 3 Model B" in out and "screen:" in out, out)
         out = m.command("uptime")
@@ -219,13 +231,31 @@ def main():
                                   "-device", "usb-mouse,bus=usb-bus.0,port=1.3"))
     try:
         banner = m.read_until(PROMPT)
-        tree = ("usb:    DWC2 controller 2.94a, 8 channels, set up way 1\n"
+        tree = ("usb:    DWC2 controller 2.94a, 8 channels\n"
                 "  port 1: 0409:55aa hub, full speed, 8 ports\n"
-                "    port 1: 0627:0001 keyboard, full speed\n"
-                "    port 3: 0627:0001 mouse, full speed\n")
+                "    port 1: 0627:0001 keyboard, full speed: in use\n"
+                "    port 3: 0627:0001 mouse, full speed\n"
+                "  keyboard: 0 reports, 0 errors\n")
         check("hub, keyboard and mouse are listed at start", tree in banner, banner)
-        check("usb shows the same list", m.command("usb") == tree.strip("\n"), m.command("usb"))
-        check("self-tests pass with devices", "self-tests: 12 passed, 0 failed" in banner, banner)
+        check("the start-up screen says how to type", "Type help: on a USB keyboard (layout be)" in banner, banner)
+        # Typing on the USB keyboard, behind the hub. The layout is Belgian:
+        # the key that is Q on a US keyboard types a.
+        m.press("q", "ret")
+        out = m.read_until(PROMPT)
+        check("a key typed on the USB keyboard arrives (Belgian layout)", "a: no such command" in out, out)
+        out = m.command("layout us")
+        check("layout us", out == "keyboard layout: us (English (US))", out)
+        m.press("h", "e", "l", "x", "backspace", "p", "ret")
+        out = m.read_until(PROMPT)
+        check("help typed on the USB keyboard, with a correction", "  reboot   restart the board" in out, out)
+        m.press("shift-n", "o", "ret")
+        out = m.read_until(PROMPT)
+        check("Shift gives a capital", "No: no such command" in out, out)
+        check("layout xx lists the layouts", m.command("layout xx").startswith("layouts: us, be"), "")
+        out = m.command("usb")
+        check("usb counts the keyboard's reports", "keyboard: " in out and "0 reports" not in out
+              and ", 0 errors" in out, out)
+        check("self-tests pass with devices", "self-tests: 13 passed, 0 failed" in banner, banner)
     except AssertionError as e:
         check("usb devices", False, str(e))
     finally:
@@ -237,7 +267,11 @@ def main():
     try:
         banner = m.read_until(PROMPT)
         check("a keyboard on the root port is listed",
-              "  port 1: 0627:0001 keyboard, high speed\n" in banner, banner)
+              "  port 1: 0627:0001 keyboard, high speed: in use\n" in banner, banner)
+        m.command("layout us")
+        m.press("u", "p", "t", "i", "m", "e", "ret")
+        out = m.read_until(PROMPT)
+        check("typing works on the root port too", "up 0 min" in out, out)
     except AssertionError as e:
         check("usb root device", False, str(e))
     finally:

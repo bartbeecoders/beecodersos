@@ -5,7 +5,8 @@
 extern crate alloc;
 
 use crate::dwc2::Speed;
-use crate::{board, heap, irq, mailbox, mmu, println, timer, uart, usb, usbhost};
+use crate::layouts::Layout;
+use crate::{board, heap, irq, keys, mailbox, mmu, println, timer, uart, usb, usbhost};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -41,6 +42,7 @@ const TESTS: &[(&str, fn() -> Outcome)] = &[
     ("usb device descriptor", usb_device_descriptor),
     ("usb hub descriptor and port status", usb_hub),
     ("usb configuration (shared with the PC)", usb_configuration),
+    ("keyboard reports to characters", keyboard_typing),
 ];
 
 /// Run every test; with `verbose` one line per test. Returns (passed, failed).
@@ -228,5 +230,43 @@ fn usb_configuration() -> Outcome {
         let _ = usb::parse_config(&keyboard[..len]);
     }
     check_eq!(usb::parse_config(&keyboard[..8]).classes.len(), 0);
+    Ok(())
+}
+
+/// Type a row of keyboard reports on a fresh decoder; what comes out.
+fn type_reports(layout: Layout, reports: &[[u8; 8]]) -> Vec<u8> {
+    let mut decoder = keys::Decoder::new(layout);
+    let mut out = Vec::new();
+    let mut old = [0u8; 8];
+    for new in reports {
+        for code in usb::keyboard_changes(&old, new) {
+            out.extend(decoder.feed(code));
+        }
+        old = *new;
+    }
+    out
+}
+
+fn keyboard_typing() -> Outcome {
+    let none = [0u8; 8];
+    let key = |modifiers: u8, usage: u8| [modifiers, 0, usage, 0, 0, 0, 0, 0];
+    // h, e, l, p, Enter (usages 0x0B, 0x08, 0x0F, 0x13, 0x28), each released again.
+    let help = [key(0, 0x0B), none, key(0, 0x08), none, key(0, 0x0F), none, key(0, 0x13), none, key(0, 0x28), none];
+    check_eq!(type_reports(Layout::Us, &help), b"help\r");
+    // Left Shift (bit 1) held: capitals; Backspace (0x2A) is 8.
+    check_eq!(type_reports(Layout::Us, &[key(2, 0), key(2, 0x0B), key(2, 0), none, key(0, 0x2A), none]), [b'H', 8]);
+    // The key right of Tab: q on a US keyboard, a on a Belgian one.
+    check_eq!(type_reports(Layout::Us, &[key(0, 0x14), none]), b"q");
+    check_eq!(type_reports(Layout::BelgianPeriod, &[key(0, 0x14), none]), b"a");
+    // Belgian: the digit row gives digits with Shift only; é (no ASCII) is dropped.
+    check_eq!(type_reports(Layout::BelgianPeriod, &[key(2, 0x1E), none, key(0, 0x1E), none, key(0, 0x1F), none]), b"1&");
+    // Right Alt (bit 6) + the key that is 2 on a US keyboard: @ on a Belgian one.
+    check_eq!(type_reports(Layout::BelgianPeriod, &[key(0x40, 0x1F), none]), b"@");
+    // Two keys down at once, released in the other order: each typed once.
+    let two = [key(0, 0x04), [0, 0, 0x04, 0x05, 0, 0, 0, 0], key(0, 0x05), none];
+    check_eq!(type_reports(Layout::Us, &two), b"ab");
+    // Ctrl (bit 0) + c is 3; "too many keys" (all ones) types nothing.
+    check_eq!(type_reports(Layout::Us, &[key(1, 0x06), none]), [3]);
+    check_eq!(type_reports(Layout::Us, &[[0, 0, 1, 1, 1, 1, 1, 1], none]), b"");
     Ok(())
 }

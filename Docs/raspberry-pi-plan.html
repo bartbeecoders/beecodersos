@@ -82,7 +82,7 @@ nav.toc a:hover { text-decoration: underline; }
 <h1>BeeCodersOs on the Raspberry Pi 3B, for the microduck</h1>
 <p class="lede">A plan in small steps: from an SD card that starts the Pi to an OS that reads the robot's sensors, moves its servos and runs its walking policy. After every step there is an image you can put on the card and try.</p>
 <p class="meta">Plan v2 · 15 December 2026 · branch <code>pi3b</code> · the Pi kernel lives in <code>pi/</code>, next to the PC kernel in <code>kernel/</code>.</p>
-<div class="callout"><b>Status:</b> R0 and R1 <b>work on the real Pi 3B</b> (15 December 2026). R2 (USB) step 1 is built and passes in QEMU: the controller starts and lists what is plugged in; its image is ready to try on the Pi. Typing on a USB keyboard is step 2. Everything after that is a plan.</div>
+<div class="callout"><b>Status:</b> R0, R1 and R2 <b>work on the real Pi 3B</b> (15 December 2026): it starts, runs its self-tests, lists what is on USB and takes commands from a USB keyboard. Next is R3: Ethernet and the network. Everything after R2 is a plan.</div>
 
 <nav class="toc card">
 <b>Contents</b>
@@ -206,25 +206,26 @@ nav.toc a:hover { text-decoration: underline; }
 </div>
 
 <div class="phase">
-<h3>R2 — USB: a keyboard on the Pi <span class="tag t-next">first step built, in QEMU · try it on the Pi</span></h3>
-<p><b>Step 1, built:</b> what is plugged in is listed.</p>
+<h3>R2 — USB: a keyboard on the Pi <span class="tag t-now">works on the Pi</span></h3>
+<p><b>Step 1, works on the Pi (15 December 2026):</b> what is plugged in is listed: the Pi's hub, its Ethernet chip, and the keyboard as a low-speed device.</p>
 <ul>
 <li>A driver for the Pi's USB controller (DWC2, host side): power, reset, the root port, control transfers (<code>pi/src/dwc2.rs</code>)</li>
 <li>Every device gets an address and is asked what it is; hubs get their ports switched on and looked at (<code>pi/src/usbhost.rs</code>); the PC kernel's descriptor code is shared</li>
-<li>The list is on the start-up screen and under <code>usb</code>. Devices are found at start-up only: plug in before power on.</li>
+<li>Devices are found at start-up only: plug in before power on.</li>
+<li>Learned on the board, in six flashes: the PHY choice needs a second core reset (else the port comes up at full speed); and the controller must be left alone for a second after its power is switched on: set up at once, it loses its settings and never sends. The set-up follows U-Boot's driver; if the hub does not answer, the controller is started again.</li>
 </ul>
-<p><b>You try (step 1):</b> flash, plug a keyboard in, power on. Expected on the Pi 3B, after "usb:": the controller ("DWC2 controller 2.80a" or near), then <code>port 1: 0424:9514 the Pi's hub (LAN951x), high speed, 5 ports</code>, below it <code>port 1: 0424:ec00 the Pi's Ethernet (LAN951x), high speed</code> and a line for the keyboard's port: "a low speed device (not usable yet: split transactions come next)". Tell me what the lines say.</p>
-<p><b>Step 2, next:</b> typing.</p>
+<p><b>Step 2, works on the Pi (15 December 2026, build 13):</b> typing.</p>
 <ul>
-<li>Split transactions: how a high-speed hub passes on what a slower device says. The Pi's hub is high speed and keyboards are low speed, so nothing reaches a keyboard without them. QEMU's hub is full speed and needs none: this part is first tried on your Pi.</li>
-<li>Interrupt transfers; the keyboard driver (boot protocol; the PC kernel's key tables are shared); keys go to the same command line as the serial console</li>
+<li>Split transactions: how a high-speed hub passes on what a slower device says. The Pi's hub is high speed and keyboards are low speed, so nothing reaches a keyboard without them. QEMU's hub is full speed and needs none: this part is tested on the real Pi only.</li>
+<li>Interrupt transfers; the keyboard driver (<code>pi/src/keys.rs</code>): 8-byte "boot" reports, asked for at every timer tick, key repeat; the PC kernel's key tables and layouts are shared</li>
+<li>Keys go to the same command line as the serial console. <code>layout us</code> / <code>layout be</code>; Belgian is the default, as on the PC. ASCII only for now.</li>
+<li><code>usb</code> ends with a line about the keyboard: reports, errors, and how the split transactions went</li>
 </ul>
-<p><b>You try (step 2):</b> type <code>help</code>.</p>
-<div class="done"><b>Tests:</b> 3 more self-tests (12): device and hub descriptors and port status, each also cut short at every length. In QEMU: no device, hub + keyboard + mouse, a keyboard on the root port (37 checks in all).</div>
+<div class="done"><b>Tests:</b> 13 self-tests (device and hub descriptors, port status, each also cut short at every length; reports to characters in both layouts). In QEMU, 44 checks: no device; hub + keyboard + mouse with typing, Shift, Backspace and both layouts; a keyboard on the root port with typing.</div>
 </div>
 
 <div class="phase">
-<h3>R3 — Ethernet and the network <span class="tag t-later">planned</span></h3>
+<h3>R3 — Ethernet and the network <span class="tag t-next">next</span></h3>
 <ul>
 <li>The on-board Ethernet chip (LAN9514, on USB): bulk transfers, send and receive frames</li>
 <li>With it, <code>beenet</code> gives the Pi what the PC has: DHCP, ping, the remote shell, beehive: from then on I can reach the Pi from the PC myself, as with the HP</li>
@@ -329,7 +330,6 @@ nav.toc a:hover { text-decoration: underline; }
 
 <h2 id="decisions">8. Decisions and things I need from you</h2>
 <ol>
-<li><b>Try R2 step 1 on the Pi</b> (section 4, R2) with a keyboard plugged in, and tell me the lines after "usb:".</li>
 <li><b>How are the servos and the IMU connected to the Pi?</b> The robot HAT from the project folder (its IMU is on I2C), a servo adapter board, or something else? And which IMU chip? Needed from R4.</li>
 <li><b>Install QEMU for ARM</b>: <code>sudo pacman -S qemu-system-aarch64</code>. For now I use the same package unpacked under <code>~/.cache/beecoders-pi/</code> (signature checked), which works but is not updated with the system.</li>
 <li><b>May <code>make check</code> also run <code>make -C pi check</code>?</b> It is one line in the protected <code>Makefile</code>, and a paragraph about <code>pi/</code> in <code>CLAUDE.md</code>. I have not touched either.</li>

@@ -9,7 +9,7 @@ extern crate alloc;
 
 use crate::dwc2::{self, Data, Error, Speed, Target};
 use crate::mmio::Global;
-use crate::{timer, usb};
+use crate::{keys, timer, usb};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -142,65 +142,50 @@ fn known(vendor: u16, product: u16) -> Option<&'static str> {
 /// Start the controller and list everything on it. Takes a second or two.
 pub fn scan() {
     let mut state = State { controller: String::new(), entries: Vec::new(), next_address: 1, trouble: Vec::new(), step: "" };
-    // The ways to set the controller up, in turn, until what is on the
-    // root port answers (see `dwc2::Way`).
-    for (number, way) in dwc2::WAYS.iter().enumerate() {
-        match dwc2::start(*way) {
-            Err(why) => {
-                state.controller = format!("none ({})", why);
-                break;
-            }
+    // On the real board a start right after power on can fail where the
+    // next one works (builds 9 and 11): up to three starts.
+    for start in 1..=3 {
+        match dwc2::start() {
+            Err(why) => state.controller = format!("none ({}; {} starts)", why, start),
             Ok(controller) => {
                 state.controller = format!(
-                    "DWC2 controller {:x}.{:03x}, {} channels, set up way {}",
+                    "DWC2 controller {:x}.{:03x}, {} channels",
                     controller.version >> 12,
                     controller.version & 0xFFF,
-                    controller.channels,
-                    number + 1
+                    controller.channels
                 );
-                let Some(speed) = controller.root else { break };
-                match dwc2::probe(speed == Speed::Low) {
-                    Ok(()) => {
-                        device(&mut state, 0, 1, speed, false);
-                        break;
-                    }
-                    Err(error) => {
-                        let (r, f) = (dwc2::debug(), dwc2::last_failure());
-                        state.trouble.push(format!(
-                            "way {}: {}, {}. port {:08x} cfg {:08x} host {:x} bus {:x} fir {:x}",
-                            number + 1, speed.name(), error.name(), r[0], r[1], r[2], r[3], r[4]
-                        ));
-                        state.trouble.push(format!(
-                            " int {:08x} chr {:08x} siz {:08x} core {:08x} frame {:x}>{:x} q {:08x}",
-                            f[0], f[1], f[2], f[3], f[4], f[5], f[6]
-                        ));
+                if start > 1 || controller.port_resets > 1 {
+                    state.controller += &format!(" (start {}, port reset {})", start, controller.port_resets);
+                }
+                if let Some(speed) = controller.root {
+                    device(&mut state, 0, 1, speed, None);
+                    // What is on the root port must answer; if not, the
+                    // controller is started again from the beginning.
+                    if start < 3 && !state.trouble.is_empty() && state.entries.len() == 1 {
+                        state.entries.clear();
+                        state.trouble.clear();
+                        state.next_address = 1;
+                        continue;
                     }
                 }
+                break;
             }
         }
-    }
-    if state.entries.is_empty() && !state.trouble.is_empty() {
-        state.controller += ": what is on the port does not answer";
     }
     *STATE.get() = Some(state);
 }
 
 /// Give the device that answers at address 0 an address, ask what it is,
-/// add its line, and look behind it if it is a hub. `behind_high_speed_hub`:
-/// its hub talks high speed (then a slower device needs split transactions).
-fn device(state: &mut State, depth: usize, port: u8, speed: Speed, behind_high_speed_hub: bool) {
-    let mut entry = Entry { depth, port, text: String::new() };
-    if speed != Speed::High && behind_high_speed_hub {
-        entry.text = format!("a {} device (not usable yet: split transactions come next)", speed.name());
-        state.entries.push(entry);
-        return;
-    }
+/// add its line, and look behind it if it is a hub. `split`: for a full or
+/// low speed device behind a high-speed hub, that hub's address and port.
+fn device(state: &mut State, depth: usize, port: u8, speed: Speed, split: Option<(u8, u8)>) {
+    let entry = Entry { depth, port, text: String::new() };
     if state.entries.len() >= MAX_DEVICES || state.next_address > 127 {
         return;
     }
     let at = state.entries.len();
     state.entries.push(entry);
-    let result = identify(state, depth, speed);
+    let result = identify(state, depth, speed, split);
     let text = match result {
         Ok(text) => text,
         Err(error) => {
@@ -217,10 +202,10 @@ fn device(state: &mut State, depth: usize, port: u8, speed: Speed, behind_high_s
     state.entries[at].text = text;
 }
 
-fn identify(state: &mut State, depth: usize, speed: Speed) -> Result<String, Error> {
+fn identify(state: &mut State, depth: usize, speed: Speed, split: Option<(u8, u8)>) -> Result<String, Error> {
     let low_speed = speed == Speed::Low;
     // The first 8 bytes tell how large endpoint 0's packets are.
-    let mut target = Target { address: 0, low_speed, max_packet: 8 };
+    let mut target = Target { address: 0, low_speed, max_packet: 8, split };
     let mut head = [0u8; 8];
     state.step = "first 8 bytes";
     let got = dwc2::control(target, setup(0x80, 6, 0x0100, 0, 8), Data::In(&mut head))?;
@@ -265,6 +250,16 @@ fn identify(state: &mut State, depth: usize, speed: Speed) -> Result<String, Err
         }
     };
     let mut text = format!("{:04x}:{:04x} {}, {}", descriptor.vendor, descriptor.product, what, speed.name());
+    if let Some(interface) = parsed.interfaces.iter().find(|i| i.kind == usb::Kind::Keyboard) {
+        state.step = "keyboard set-up";
+        // The simple "boot" reports (8 bytes), and only when a key changes.
+        dwc2::control(target, setup(0x21, 0x0B, 0, interface.number as u16, 0), Data::None)?;
+        let _ = dwc2::control(target, setup(0x21, 0x0A, 0, interface.number as u16, 0), Data::None);
+        let endpoint = Target { max_packet: interface.max_packet.clamp(8, 64), ..target };
+        if keys::attach(endpoint, interface.endpoint & 0xF) {
+            text += ": in use";
+        }
+    }
     if is_hub {
         match hub(state, depth, target, speed) {
             Ok(ports) => text += &format!(", {} ports", ports),
@@ -313,7 +308,14 @@ fn hub(state: &mut State, depth: usize, target: Target, speed: Speed) -> Result<
         sleep_ms(20); // time to recover after the reset
         match after {
             Some(status) if status.enabled => {
-                device(state, depth + 1, port, status.speed, speed == Speed::High);
+                // Slower than a high-speed hub: through that hub's translator.
+                // Behind a slower hub: through the translator that hub uses.
+                let split = match (status.speed, speed) {
+                    (Speed::High, _) => None,
+                    (_, Speed::High) => Some((target.address, port)),
+                    _ => target.split,
+                };
+                device(state, depth + 1, port, status.speed, split);
             }
             _ => state.entries.push(Entry {
                 depth: depth + 1,
@@ -346,6 +348,10 @@ pub fn describe() -> String {
     for line in state.trouble.iter() {
         text += "\n ";
         text += line;
+    }
+    if let Some(line) = keys::describe() {
+        text += "\n  ";
+        text += &line;
     }
     text
 }
