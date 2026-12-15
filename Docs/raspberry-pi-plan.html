@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BeeCodersOs on the Raspberry Pi 3B</title>
+<style>
+:root {
+  --bg: #fbfaf7; --surface: #ffffff; --surface-2: #f3f1ec; --text: #1d1b16; --muted: #6b665c;
+  --border: #e3dfd6; --accent: #b7791f; --accent-soft: #fdf3e1; --ok: #2f855a; --ok-soft: #e6f4ec;
+  --warn: #c05621; --warn-soft: #fdecdf; --risk: #c53030; --risk-soft: #fde8e8; --code: #f3f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15140f; --surface: #1d1b16; --surface-2: #26241d; --text: #ece8de; --muted: #a39d8f;
+    --border: #36332a; --accent: #e9b04f; --accent-soft: #2e2617; --ok: #68d391; --ok-soft: #1a2b21;
+    --warn: #f6ad55; --warn-soft: #2f2216; --risk: #fc8181; --risk-soft: #301c1c; --code: #26241d;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15140f; --surface: #1d1b16; --surface-2: #26241d; --text: #ece8de; --muted: #a39d8f;
+  --border: #36332a; --accent: #e9b04f; --accent-soft: #2e2617; --ok: #68d391; --ok-soft: #1a2b21;
+  --warn: #f6ad55; --warn-soft: #2f2216; --risk: #fc8181; --risk-soft: #301c1c; --code: #26241d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 920px; margin: 0 auto; padding: 48px 16px 96px; }
+h1 { font-size: 2.1rem; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+h2 { font-size: 1.45rem; margin: 56px 0 12px; padding-top: 8px; border-top: 1px solid var(--border); }
+h3 { font-size: 1.1rem; margin: 28px 0 8px; }
+p, li { color: var(--text); }
+.lede { font-size: 1.12rem; color: var(--muted); margin: 0 0 24px; }
+.meta { font-size: .9rem; color: var(--muted); }
+code { font-family: ui-monospace, "JetBrains Mono", Menlo, monospace; font-size: .88em;
+  background: var(--code); padding: 1px 5px; border-radius: 4px; }
+pre { background: var(--code); padding: 14px 16px; border-radius: 8px; overflow-x: auto;
+  font-size: .85rem; line-height: 1.5; border: 1px solid var(--border); }
+pre code { background: none; padding: 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
+.callout { background: var(--accent-soft); border-left: 4px solid var(--accent); border-radius: 6px; padding: 14px 18px; margin: 20px 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.phase { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 20px 22px; margin: 18px 0; }
+.phase h3 { margin-top: 0; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.tag { font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.t-now { background: var(--ok-soft); color: var(--ok); }
+.t-next { background: var(--accent-soft); color: var(--accent); }
+.t-later { background: var(--surface-2); color: var(--muted); }
+.done { font-size: .92rem; background: var(--surface-2); border-radius: 6px; padding: 10px 14px; margin-top: 12px; }
+.done b { color: var(--ok); }
+table { width: 100%; border-collapse: collapse; font-size: .93rem; margin: 12px 0; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; }
+.table-wrap { overflow-x: auto; }
+.lvl { font-weight: 700; white-space: nowrap; }
+.l0 { color: var(--ok); } .l1 { color: var(--ok); } .l2 { color: var(--warn); } .l3 { color: var(--risk); }
+.diagram { width: 100%; height: auto; display: block; margin: 8px 0; }
+.diagram text { font-family: system-ui, sans-serif; fill: var(--text); }
+.diagram .muted { fill: var(--muted); }
+.diagram .box { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+.diagram .box-a { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; }
+.diagram .zone { fill: var(--surface-2); stroke: var(--border); stroke-dasharray: 5 4; }
+.diagram .line { stroke: var(--muted); stroke-width: 1.6; fill: none; }
+.diagram .line-a { stroke: var(--accent); stroke-width: 2; fill: none; }
+.loop { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0; }
+.loop span.step { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-weight: 600; font-size: .92rem; }
+.loop span.arrow { color: var(--muted); }
+ol.steps li { margin-bottom: 6px; }
+nav.toc { font-size: .93rem; }
+nav.toc a { color: var(--accent); text-decoration: none; }
+nav.toc a:hover { text-decoration: underline; }
+
+.tier { font-weight: 700; white-space: nowrap; }
+.t1 { color: var(--ok); } .t2 { color: var(--accent); } .t3 { color: var(--warn); } .t4 { color: var(--muted); }
+.rec { background: var(--ok-soft); border-left: 4px solid var(--ok); border-radius: 6px; padding: 12px 16px; margin: 14px 0; }
+.diagram .box-ok { fill: var(--ok-soft); stroke: var(--ok); stroke-width: 1.5; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>BeeCodersOs on the Raspberry Pi 3B, for the microduck</h1>
+<p class="lede">A plan in small steps: from an SD card that starts the Pi to an OS that reads the robot's sensors, moves its servos and runs its walking policy. After every step there is an image you can put on the card and try.</p>
+<p class="meta">Plan v1 · 15 December 2026 · branch <code>pi3b</code> · the Pi kernel lives in <code>pi/</code>, next to the PC kernel in <code>kernel/</code>.</p>
+<div class="callout"><b>Status:</b> R0 is built: the kernel starts in QEMU's Raspberry Pi 3B, prints on the serial console and on HDMI, and takes four commands. <b>Not yet tried on a real Pi</b>: that is the first thing to do (section 3). Everything after R0 is a plan.</div>
+
+<nav class="toc card">
+<b>Contents</b>
+<ol>
+<li><a href="#summary">Summary</a></li>
+<li><a href="#start">What the Pi is, and what that means</a></li>
+<li><a href="#try">Try R0 on your Pi</a></li>
+<li><a href="#phases">Phases R0–R9</a></li>
+<li><a href="#shape">How the Pi kernel relates to the PC kernel</a></li>
+<li><a href="#testing">Testing</a></li>
+<li><a href="#risks">Risks</a></li>
+<li><a href="#decisions">Decisions and things I need from you</a></li>
+</ol>
+</nav>
+
+<h2 id="summary">1. Summary</h2>
+<p>BeeCodersOs is an x86 PC system: its boot code, interrupts, disks, screen and network card are all PC parts. The Pi 3B has a different CPU (64-bit ARM) and none of those parts. So the Pi gets its own small kernel, and it grows by taking over the parts of BeeCodersOs that do not depend on hardware. BeeFS and the network stack (<code>beenet</code>) already compile for the Pi without a change.</p>
+<div class="loop">
+  <span class="step">R0 starts</span><span class="arrow">→</span>
+  <span class="step">R1 solid ground</span><span class="arrow">→</span>
+  <span class="step">R2 pins, I2C, IMU</span><span class="arrow">→</span>
+  <span class="step">R3 SD card, files</span><span class="arrow">→</span>
+  <span class="step">R4 servos</span><span class="arrow">→</span>
+  <span class="step">R5 50 Hz loop</span><span class="arrow">→</span>
+  <span class="step">R6 policy: it walks</span><span class="arrow">→</span>
+  <span class="step">R7–R9 network, updates</span>
+</div>
+<div class="rec">
+<b>Recommended choices</b>
+<ul>
+<li><b>The robot first, the desktop never (on the Pi).</b> Windows, apps and the control panel stay on the PC. The Pi gets what a robot needs: exact timing, the servo bus, the IMU, files, a command line, later a network link.</li>
+<li><b>Every step runs in QEMU before it goes on the card.</b> QEMU has a Raspberry Pi 3B. A fake servo bus and a fake IMU on the PC make it possible to test the control loop without the robot.</li>
+<li><b>Servos move only behind a safety layer</b> (R4): limits on angle, speed and current, "torque off" as the answer to every error, and a watchdog that switches the servos off when the loop stops.</li>
+<li><b>The policy is converted on the PC</b> (R6) from ONNX to a simple file of numbers, and checked there against the original. The kernel only multiplies and adds: no ONNX library on the Pi.</li>
+</ul>
+</div>
+
+<h2 id="start">2. What the Pi is, and what that means</h2>
+<div class="grid">
+<div class="card"><b>The board</b>
+<ul>
+<li>BCM2837: four Cortex-A53 cores, 64-bit, 1 GiB memory</li>
+<li>Starts from a FAT partition on the SD card, through closed firmware from Raspberry Pi (<code>bootcode.bin</code>, <code>start.elf</code>), which loads our <code>kernel8.img</code></li>
+<li>HDMI picture through that firmware: simple to get</li>
+<li>One serial port on the 40-pin header (pins 8 and 10)</li>
+<li>Ethernet and the four USB ports hang behind one USB controller</li>
+<li>Wi-Fi and Bluetooth need closed firmware files and large drivers</li>
+</ul>
+</div>
+<div class="card"><b>What that means</b>
+<ul>
+<li><b>The serial port is wanted twice</b>: it is our console now, and it is the servo bus later (the robot HAT uses these same pins). Decision 2 in section 8.</li>
+<li><b>No keyboard yet.</b> A USB keyboard needs the USB driver (R7). Until then commands come over the serial port; HDMI shows the output.</li>
+<li><b>No network yet</b>, for the same reason. The PC's network stack is ready for the day the USB Ethernet driver is.</li>
+<li><b>Camera, Wi-Fi, Bluetooth:</b> not in this plan. Each is months of work on closed hardware. A robot on a cable or with an Ethernet link comes first.</li>
+</ul>
+</div>
+</div>
+<h3>The microduck, as far as the OS is concerned</h3>
+<p>From the project folder: the original runs Linux on a Radxa board, with a 50 Hz control loop that owns one serial bus with all servos, an IMU, and a small neural network (the "policy", an ONNX file) that turns sensor values into 14 joint targets. Your build uses Feetech STS3215 servos, which speak a different protocol than the Dynamixel servos of the original (1 Mbaud, half duplex, one wire). The published policies were trained for the original servos: section 7.</p>
+
+<h2 id="try">3. Try R0 on your Pi</h2>
+<ol class="steps">
+<li>Build the image: <code>make -C pi image</code> → <code>build/pi/beecoders-pi.img</code> (64 MiB). The first time it downloads the Pi firmware (3 MiB) from Raspberry Pi's repository and checks it against <code>pi/firmware.sha256</code>.</li>
+<li>Put the SD card in the PC and find its name with <code>lsblk</code> (by its size; for example <code>sdc</code> or <code>mmcblk0</code>). <b>Everything on that card is erased.</b></li>
+<li>Write it: <code>sudo dd if=build/pi/beecoders-pi.img of=/dev/sdX bs=4M conv=fsync status=progress</code></li>
+<li>Card into the Pi, HDMI monitor on, power on.</li>
+</ol>
+<div class="grid">
+<div class="card"><b>What you should see</b>
+<ul>
+<li>A coloured square for a second (the firmware)</li>
+<li>Then a dark screen with the name of the OS in honey yellow, the board, memory and CPU, and a prompt <code>bee:pi$</code> (picture: <code>pi/expected-screen.png</code>)</li>
+<li>The green LED blinking once a second</li>
+</ul>
+</div>
+<div class="card"><b>To type commands</b> (optional for R0)
+<ul>
+<li>A USB-to-serial adapter set to <b>3.3 V</b> (5 V damages the Pi)</li>
+<li>Adapter GND → pin 6, adapter RX → pin 8, adapter TX → pin 10</li>
+<li><code>picocom -b 115200 /dev/ttyUSB0</code>, then <code>help</code>, <code>info</code>, <code>uptime</code>, <code>reboot</code></li>
+</ul>
+</div>
+</div>
+<div class="table-wrap"><table>
+<tr><th>If you see</th><th>It means</th><th>Try</th></tr>
+<tr><td>Nothing; the green LED stays off or blinks in a pattern</td><td>The Pi's ROM did not find or accept the files on the card</td><td><code>make -C pi sdfiles</code>, format the card as FAT32 with any tool, copy the files from <code>build/pi/sdcard/</code> onto it. Tell me: then the image's file system needs a fix.</td></tr>
+<tr><td>The coloured square stays</td><td>The firmware runs, our kernel did not start or stopped at once</td><td>Tell me; a serial adapter would show how far it came.</td></tr>
+<tr><td>Text on serial but a black screen</td><td>The firmware gave no picture</td><td>What does <code>info</code> say after "screen:"?</td></tr>
+<tr><td>The picture, but no blinking LED</td><td>The LED is wired differently (it is on the 3B+)</td><td>Tell me which board the first lines name.</td></tr>
+</table></div>
+
+<h2 id="phases">4. Phases R0–R9</h2>
+<p>Each phase ends with an image for the card and a short list of what to try. A phase is several small changes, each with tests.</p>
+
+<div class="phase">
+<h3>R0 — It starts <span class="tag t-now">built, in QEMU</span></h3>
+<ul>
+<li>Entry from the firmware, from EL2 down to EL1, stack, one core (the other three wait)</li>
+<li>Serial console on the PL011 UART (115200 baud), taken back from the Bluetooth chip</li>
+<li>Messages to the firmware ("mailbox"): board, memory, UART clock, picture, LED</li>
+<li>Text on HDMI: 1280x720, 80x22 characters in the PC kernel's font, scrolling</li>
+<li>Commands <code>help</code>, <code>info</code>, <code>uptime</code>, <code>reboot</code>; the activity LED blinks while it waits</li>
+<li>A CPU exception or a panic prints what happened and stops</li>
+<li><code>tools/piimage.py</code> builds the card image (no root rights, never writes to a device)</li>
+</ul>
+<div class="done"><b>Tests:</b> <code>make -C pi check</code>: the image tool (5 tests), and a boot in QEMU that types the commands and checks the HDMI picture pixel colours before and after scrolling (21 checks).</div>
+</div>
+
+<div class="phase">
+<h3>R1 — Solid ground <span class="tag t-next">next</span></h3>
+<ul>
+<li>Memory management on (MMU) and with it the data cache: the Pi runs many times faster</li>
+<li>Interrupts: a timer tick, received serial bytes (no more busy waiting; the CPU sleeps when idle)</li>
+<li>A heap (<code>alloc</code>), so BeeFS, beenet and the shell's code can be used</li>
+<li>Exception reports with all registers; in-kernel self-tests (<code>selftest</code>) as on the PC</li>
+<li>The other three cores started and parked for later use</li>
+</ul>
+<p><b>You try:</b> the same as R0; <code>selftest</code> passes on the real board; scrolling is visibly faster.</p>
+</div>
+
+<div class="phase">
+<h3>R2 — Pins, I2C and the IMU <span class="tag t-later">planned</span></h3>
+<ul>
+<li><code>gpio</code>: read a pin, set a pin</li>
+<li>I2C on pins 3 and 5; <code>i2c scan</code> lists the chips that answer</li>
+<li>The IMU driver (which chip: decision 3), <code>imu</code> shows acceleration and rotation live; a gravity direction from both</li>
+<li>In QEMU: a fake IMU on the PC side</li>
+</ul>
+<p><b>You try:</b> an LED on a pin; <code>i2c scan</code> finds the IMU; tilting the board changes <code>imu</code>'s numbers the right way.</p>
+</div>
+
+<div class="phase">
+<h3>R3 — The SD card and files <span class="tag t-later">planned</span></h3>
+<ul>
+<li>SD card driver; the card gets a second partition with BeeFS (the image tool makes it)</li>
+<li>File commands from the PC shell: <code>ls</code>, <code>cat</code>, <code>mkdir</code>, <code>cp</code>, the editor in the serial console</li>
+<li>Settings, logs and policies live there; crash reports as on the PC, with the same rule: never write to a disk that was in the middle of an operation</li>
+<li>From the PC: <code>piimage.py put/get</code> copies files to and from the card's BeeFS partition</li>
+</ul>
+<p><b>You try:</b> make a file, power off, power on: it is still there.</p>
+</div>
+
+<div class="phase">
+<h3>R4 — The servo bus <span class="tag t-later">planned</span></h3>
+<ul>
+<li>The UART at 1 Mbaud, half duplex; the Feetech STS protocol: ping, read position/load/voltage/temperature, write a target, sync read and sync write for all servos in one go</li>
+<li><code>servo scan</code>, <code>servo pos</code>, <code>servo move ID ANGLE</code>, <code>servo off</code></li>
+<li><b>The safety layer</b>, before the first movement: per-joint angle limits, a speed and torque limit, torque off on any bus error, on overheating, on low voltage, and when the control loop misses its time</li>
+<li>The console leaves the UART (decision 2)</li>
+<li>In QEMU: fake servos on the PC side of the serial port, including ones that answer wrong, late or not at all</li>
+</ul>
+<p><b>You try:</b> one servo on the bench, no load: scan finds it, it moves slowly to an angle, a pulled cable switches everything off.</p>
+</div>
+
+<div class="phase">
+<h3>R5 — The 50 Hz control loop <span class="tag t-later">planned</span></h3>
+<ul>
+<li>A loop on its own core with a fixed period: read IMU and all servos, compute, send targets; <code>loop stats</code> shows how exact the timing is</li>
+<li>Poses from a file: "stand", "sit"; slow moves between them</li>
+<li>A log of every cycle in memory, saved to a file after a run, for comparison with the simulator</li>
+</ul>
+<p><b>You try:</b> the duck on a stand (feet in the air) goes to "stand" and back; timing stays within a millisecond.</p>
+</div>
+
+<div class="phase">
+<h3>R6 — The policy: it walks <span class="tag t-later">planned</span></h3>
+<ul>
+<li>A PC tool turns an ONNX policy into a simple file and checks its output against the original for the same inputs</li>
+<li>The kernel runs it (floating point, a few small layers) inside the 50 Hz loop; the same inputs as the microduck daemon builds (<code>microduck/docs/policy-manifest.md</code>)</li>
+<li>Commands for speed and direction from the console; fall detection → torque off</li>
+</ul>
+<p><b>You try:</b> first on the stand: the legs make walking movements. Then on the floor, with a hand near the power switch.</p>
+</div>
+
+<div class="phase">
+<h3>R7 — USB and Ethernet <span class="tag t-later">planned · the largest step</span></h3>
+<ul>
+<li>A driver for the Pi's USB controller (DWC2), then the on-board Ethernet chip (LAN9514) and a USB keyboard; the PC kernel's USB code is the starting point for everything above the controller</li>
+<li>With Ethernet, <code>beenet</code> gives the Pi what the PC has: DHCP, ping, the remote shell, beehive</li>
+<li>May move forward if decision 2 makes a network console the best console</li>
+</ul>
+</div>
+
+<div class="phase">
+<h3>R8 — Driving it from outside <span class="tag t-later">planned</span></h3>
+<ul>
+<li>Gamepad state over UDP, as the microduck's own <code>netpadd</code> takes it (<code>microduck/docs/robot/udp-pad.md</code>)</li>
+<li>beehive and beectl reach the duck: commands, files, the cycle log</li>
+</ul>
+</div>
+
+<div class="phase">
+<h3>R9 — Updates without pulling the card <span class="tag t-later">planned</span></h3>
+<ul>
+<li>A new kernel over the network into a second file on the card, tried once, kept only if it reports healthy: the PC's A/B slots, in the Pi firmware's way of choosing a kernel</li>
+</ul>
+</div>
+
+<h2 id="shape">5. How the Pi kernel relates to the PC kernel</h2>
+<div class="table-wrap"><table>
+<tr><th>Part</th><th>Today</th><th>Way forward</th></tr>
+<tr><td>Font</td><td>Shared: <code>pi/</code> uses <code>kernel/src/font.rs</code></td><td>—</td></tr>
+<tr><td>BeeFS (<code>beefs/</code>), network stack (<code>beenet/</code>)</td><td>Own crates without hardware access; both compile for the Pi (checked)</td><td>Used from R3 and R7 as they are</td></tr>
+<tr><td>Shell, editor, JSON, event log, users</td><td>Inside <code>kernel/</code>, mixed with PC code</td><td>Moved piece by piece into a shared crate when the Pi needs them (first at R3). Each move is its own small change on the PC side, with <code>make check</code> as the proof that the PC is unchanged.</td></tr>
+<tr><td>Boot, interrupts, memory, threads, drivers</td><td>Separate per machine</td><td>Stay separate. The protected PC files are not touched by this work.</td></tr>
+<tr><td>Desktop, windows, apps, sound, camera</td><td>PC only</td><td>Not planned for the Pi</td></tr>
+</table></div>
+
+<h2 id="testing">6. Testing</h2>
+<div class="table-wrap"><table>
+<tr><th>What</th><th>Where</th><th>Covers</th></tr>
+<tr><td><code>make -C pi check</code></td><td>QEMU's Raspberry Pi 3B, headless</td><td>CPU start-up, serial console, firmware messages, the HDMI picture, timers; later the SD card, interrupts, and the servo bus and IMU against fakes on the PC</td></tr>
+<tr><td><code>pi/tests/test_piimage.py</code></td><td>PC</td><td>The card image: partition table, file names, every file read back</td></tr>
+<tr><td>You, with the card</td><td>The real Pi</td><td>What QEMU cannot show: the firmware's start-up from the card, the real UART and HDMI, real I2C chips, real servos</td></tr>
+</table></div>
+<p><code>make check</code> (the PC's tests) does not run the Pi tests yet: the main <code>Makefile</code> is a protected file. Decision 5.</p>
+
+<h2 id="risks">7. Risks</h2>
+<ul>
+<li><b>R0 on real hardware is untested.</b> QEMU starts the kernel directly; the real start goes through the firmware. The image follows the layout Raspberry Pi OS used for years, and section 3 has a fallback, but the first flash is the first real test.</li>
+<li><b>One serial port for two jobs</b> (section 2).</li>
+<li><b>The published policies are for other servos.</b> They were trained in a simulator with the original Dynamixel servos' strength, speed and weight. With STS3215 the duck is a different robot: the networks may need retraining in <code>microduck_rl</code> with the changed model. That is work on the PC, not in the OS, but walking (R6) depends on it.</li>
+<li><b>USB (R7) is large.</b> The controller is known to be awkward. Until it works there is no keyboard and no network on the Pi.</li>
+<li><b>Power.</b> Servos pull the supply down when they start. The OS will read the firmware's under-voltage flag and the servos' own voltage, and refuse to move when it is low.</li>
+</ul>
+
+<h2 id="decisions">8. Decisions and things I need from you</h2>
+<ol>
+<li><b>Try R0 on the Pi</b> (section 3) and tell me what you see. Do you have a 3.3 V USB-to-serial adapter? Without one the Pi can show but not listen until R7.</li>
+<li><b>Where does the console go when the servos take the serial port?</b> My recommendation: a second, slow serial port made in software on two free pins (works with the same adapter, small to build). The alternatives: bring USB and Ethernet forward (weeks, but then there is a network console), or put the servos on a USB adapter instead (also needs USB first).</li>
+<li><b>How are the servos and the IMU connected to the Pi?</b> The robot HAT from the project folder (its IMU is on I2C), a servo adapter board, or something else? And which IMU chip?</li>
+<li><b>Install QEMU for ARM</b>: <code>sudo pacman -S qemu-system-aarch64</code>. For now I use the same package unpacked under <code>~/.cache/beecoders-pi/</code> (signature checked), which works but is not updated with the system.</li>
+<li><b>May <code>make check</code> also run <code>make -C pi check</code>?</b> It is one line in the protected <code>Makefile</code>, and a paragraph about <code>pi/</code> in <code>CLAUDE.md</code>. I have not touched either.</li>
+</ol>
+
+</main>
+</body>
+</html>

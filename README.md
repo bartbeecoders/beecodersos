@@ -29,11 +29,16 @@ Current version: **0.0.3** (see [Versioning](#versioning)).
 | N5 | Networking: HTTP (`wget`), time (`ntp`), file transfer (`tftp`) | ✅ |
 | T | Cooperative kernel threads, console sessions | ✅ |
 | N6 | Networking: status page (`httpd`) ✅, remote shell (`remote`) ✅; network signals, kernel download | in progress |
+| R0 | Raspberry Pi 3B (`pi/`): a small ARM kernel that starts, with serial console and HDMI text, for the microduck robot | in QEMU; not yet on a real Pi |
 
 The project's web site (os.beecoders.com) is in `website/`.
 
 The roadmap is `Docs/self-improving-os-plan.html`, the network plan is
 `Docs/network-stack-plan.html`; each phase is described below.
+
+The Raspberry Pi 3B has its own kernel in `pi/` (64-bit ARM, built and tested
+with `make -C pi check`, apart from `make check`): see `pi/README.md` and the
+plan `Docs/raspberry-pi-plan.html`. `tools/piimage.py` builds its SD card image.
 
 ## Quick start
 

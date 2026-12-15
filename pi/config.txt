@@ -1,0 +1,10 @@
+# BeeCodersOs on the Raspberry Pi 3 Model B.
+# The firmware (bootcode.bin, start.elf) reads this file, loads kernel8.img
+# at 0x80000 and starts it in 64-bit mode.
+arm_64bit=1
+kernel=kernel8.img
+
+# The picture fills the screen (no black border), and HDMI is on even when
+# the monitor is switched on after the Pi.
+disable_overscan=1
+hdmi_force_hotplug=1
