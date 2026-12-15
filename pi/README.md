@@ -5,7 +5,8 @@ plan, phase by phase: `Docs/raspberry-pi-plan.html`. This is phase R0: it
 starts, prints on the serial console and on HDMI, blinks the activity LED and
 takes the commands `help`, `info`, `uptime` and `reboot`.
 
-**Not yet tried on a real Pi.** It runs in QEMU's Raspberry Pi 3B.
+It works on a real Pi 3B (flashed and started on 15 December 2026) and in
+QEMU's Raspberry Pi 3B, where the tests run.
 
 ```sh
 make -C pi           # build the kernel -> build/pi/kernel8.img

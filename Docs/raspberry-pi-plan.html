@@ -82,7 +82,7 @@ nav.toc a:hover { text-decoration: underline; }
 <h1>BeeCodersOs on the Raspberry Pi 3B, for the microduck</h1>
 <p class="lede">A plan in small steps: from an SD card that starts the Pi to an OS that reads the robot's sensors, moves its servos and runs its walking policy. After every step there is an image you can put on the card and try.</p>
 <p class="meta">Plan v1 · 15 December 2026 · branch <code>pi3b</code> · the Pi kernel lives in <code>pi/</code>, next to the PC kernel in <code>kernel/</code>.</p>
-<div class="callout"><b>Status:</b> R0 is built: the kernel starts in QEMU's Raspberry Pi 3B, prints on the serial console and on HDMI, and takes four commands. <b>Not yet tried on a real Pi</b>: that is the first thing to do (section 3). Everything after R0 is a plan.</div>
+<div class="callout"><b>Status:</b> R0 is built and <b>works on the real Pi 3B</b> (15 December 2026: flashed from the image, it started and showed its screen on HDMI). Not yet confirmed there: the blinking LED and the serial console. Everything after R0 is a plan.</div>
 
 <nav class="toc card">
 <b>Contents</b>
@@ -179,7 +179,7 @@ nav.toc a:hover { text-decoration: underline; }
 <p>Each phase ends with an image for the card and a short list of what to try. A phase is several small changes, each with tests.</p>
 
 <div class="phase">
-<h3>R0 — It starts <span class="tag t-now">built, in QEMU</span></h3>
+<h3>R0 — It starts <span class="tag t-now">works on the Pi</span></h3>
 <ul>
 <li>Entry from the firmware, from EL2 down to EL1, stack, one core (the other three wait)</li>
 <li>Serial console on the PL011 UART (115200 baud), taken back from the Bluetooth chip</li>
@@ -303,7 +303,6 @@ nav.toc a:hover { text-decoration: underline; }
 
 <h2 id="risks">7. Risks</h2>
 <ul>
-<li><b>R0 on real hardware is untested.</b> QEMU starts the kernel directly; the real start goes through the firmware. The image follows the layout Raspberry Pi OS used for years, and section 3 has a fallback, but the first flash is the first real test.</li>
 <li><b>One serial port for two jobs</b> (section 2).</li>
 <li><b>The published policies are for other servos.</b> They were trained in a simulator with the original Dynamixel servos' strength, speed and weight. With STS3215 the duck is a different robot: the networks may need retraining in <code>microduck_rl</code> with the changed model. That is work on the PC, not in the OS, but walking (R6) depends on it.</li>
 <li><b>USB (R7) is large.</b> The controller is known to be awkward. Until it works there is no keyboard and no network on the Pi.</li>

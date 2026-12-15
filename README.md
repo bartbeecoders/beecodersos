@@ -29,7 +29,7 @@ Current version: **0.0.3** (see [Versioning](#versioning)).
 | N5 | Networking: HTTP (`wget`), time (`ntp`), file transfer (`tftp`) | ✅ |
 | T | Cooperative kernel threads, console sessions | ✅ |
 | N6 | Networking: status page (`httpd`) ✅, remote shell (`remote`) ✅; network signals, kernel download | in progress |
-| R0 | Raspberry Pi 3B (`pi/`): a small ARM kernel that starts, with serial console and HDMI text, for the microduck robot | in QEMU; not yet on a real Pi |
+| R0 | Raspberry Pi 3B (`pi/`): a small ARM kernel that starts, with serial console and HDMI text, for the microduck robot | ✅ works on the Pi |
 
 The project's web site (os.beecoders.com) is in `website/`.
 
