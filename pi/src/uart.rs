@@ -4,7 +4,9 @@
 //! The firmware connects this UART to the Bluetooth chip (GPIO32/33); we
 //! take it back, because it is the UART with an exact clock.
 
+use crate::mmio::Global;
 use crate::{gpio, mailbox, mmio};
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 const DR: usize = 0x20_1000;
 const FR: usize = 0x20_1018;
@@ -12,11 +14,21 @@ const IBRD: usize = 0x20_1024;
 const FBRD: usize = 0x20_1028;
 const LCRH: usize = 0x20_102C;
 const CR: usize = 0x20_1030;
+const IFLS: usize = 0x20_1034;
 const IMSC: usize = 0x20_1038;
 const ICR: usize = 0x20_1044;
 const FR_RX_EMPTY: u32 = 1 << 4;
 const FR_TX_FULL: u32 = 1 << 5;
 const BAUD: u32 = 115_200;
+/// Interrupts: receive (the FIFO is filling) and receive timeout (bytes wait in it).
+const RX_INTERRUPTS: u32 = 1 << 4 | 1 << 6;
+
+/// Received bytes, from the interrupt handler to whoever reads. One writer
+/// (the handler) and one reader, so two counters are enough.
+const RING: usize = 256;
+static BUFFER: Global<[u8; RING]> = Global::new([0; RING]);
+static HEAD: AtomicUsize = AtomicUsize::new(0); // next to write
+static TAIL: AtomicUsize = AtomicUsize::new(0); // next to read
 
 /// The two divisor registers for `clock` Hz and `baud`: (integer, 1/64ths).
 pub fn divisor(clock: u32, baud: u32) -> (u32, u32) {
@@ -58,11 +70,32 @@ pub fn write_byte(byte: u8) {
     }
 }
 
+pub fn enable_interrupt() {
+    mmio::write(IFLS, 0); // interrupt when the receive FIFO is 1/8 full
+    mmio::write(IMSC, RX_INTERRUPTS);
+}
+
+/// Called by the interrupt handler: move what arrived into the ring. When
+/// the ring is full, new bytes are dropped.
+pub fn on_interrupt() {
+    while mmio::read(FR) & FR_RX_EMPTY == 0 {
+        let byte = mmio::read(DR) as u8;
+        let head = HEAD.load(Ordering::Relaxed);
+        if head.wrapping_sub(TAIL.load(Ordering::Acquire)) < RING {
+            BUFFER.get()[head % RING] = byte;
+            HEAD.store(head.wrapping_add(1), Ordering::Release);
+        }
+    }
+    mmio::write(ICR, RX_INTERRUPTS);
+}
+
 /// A received byte, if there is one.
 pub fn read_byte() -> Option<u8> {
-    if mmio::read(FR) & FR_RX_EMPTY != 0 {
-        None
-    } else {
-        Some(mmio::read(DR) as u8)
+    let tail = TAIL.load(Ordering::Relaxed);
+    if tail == HEAD.load(Ordering::Acquire) {
+        return None;
     }
+    let byte = BUFFER.get()[tail % RING];
+    TAIL.store(tail.wrapping_add(1), Ordering::Release);
+    Some(byte)
 }

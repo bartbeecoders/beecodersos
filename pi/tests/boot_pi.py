@@ -126,9 +126,11 @@ def main():
         banner = m.read_until(PROMPT)
         check("banner names the OS", "BeeCodersOs" in banner and "for Raspberry Pi" in banner, banner)
         check("board recognised", "board:  Raspberry Pi 3 Model B (revision a02082)" in banner, banner)
-        check("memory reported", "memory: 9" in banner and "MiB for the OS" in banner, banner)
-        check("dropped from EL2 to EL1", "Cortex-A53, started at EL2, running at EL1" in banner, banner)
-        check("screen found", "screen: 1280x720, 80 columns x 22 rows" in banner, banner)
+        check("memory and heap reported", "memory: 9" in banner and "MiB for the OS; heap" in banner
+              and "of 63 MiB" in banner, banner)
+        check("EL2 to EL1, MMU on", "Cortex-A53, started at EL2, running at EL1, MMU and caches on" in banner, banner)
+        check("screen found", "screen: 1280x720, 80 columns x 21 rows" in banner, banner)
+        check("self-tests pass at start", "self-tests: 9 passed, 0 failed" in banner, banner)
 
         # The HDMI picture, before more lines scroll the banner away: the size
         # we asked for, the background colour, and text in the banner's two colours.
@@ -145,9 +147,21 @@ def main():
         check("text is drawn", colours.get(text, 0) > 5000, str(colours.get(text, 0)))
         check("the banner line is honey coloured", colours.get(honey, 0) > 1000, str(colours.get(honey, 0)))
         check("no other colours", set(colours) <= {background, text, honey}, str(len(colours)))
+        # The status row (the last 32 lines above the 8 at the bottom): a
+        # clock in honey, driven by the timer interrupt.
+        status = lambda px: px[(8 + 21 * 32) * w * 3:(8 + 22 * 32) * w * 3]
+        first = status(pixels)
+        check("status row is drawn in honey", honey in {first[i:i + 3] for i in range(0, len(first), 3)})
+        time.sleep(1.2)
+        m.screenshot(shot)
+        check("the status row's clock runs", status(read_ppm(shot)[2]) != first)
 
         out = m.command("help")
-        check("help lists the commands", all(c in out for c in ("help", "info", "uptime", "reboot")), out)
+        check("help lists the commands",
+              all(c in out for c in ("help", "info", "uptime", "selftest", "crash", "reboot")), out)
+        out = m.command("selftest")
+        check("selftest lists every test", out.count("  ok    ") == 9 and "FAIL" not in out
+              and "timer interrupts" in out and out.endswith("self-tests: 9 passed, 0 failed"), out)
         out = m.command("info")
         check("info repeats the board", "Raspberry Pi 3 Model B" in out and "screen:" in out, out)
         out = m.command("uptime")
@@ -168,9 +182,19 @@ def main():
         m.screenshot(scrolled)
         _w, _h, pixels = read_ppm(scrolled)
         after = {pixels[i:i + 3] for i in range(0, len(pixels), 3)}
-        check("scrolling moved the banner off the screen", after == {background, text}, str(len(after)))
-        last_row = pixels[(8 + 21 * 32) * w * 3:(8 + 22 * 32) * w * 3]
-        check("the prompt is on the last row", text in {last_row[i:i + 3] for i in range(0, len(last_row), 3)})
+        check("still only our colours after scrolling", after == {background, text, honey}, str(len(after)))
+        top_row = pixels[8 * w * 3:(8 + 32) * w * 3]
+        check("scrolling moved the honey banner off the top row",
+              honey not in {top_row[i:i + 3] for i in range(0, len(top_row), 3)})
+        last_row = pixels[(8 + 20 * 32) * w * 3:(8 + 21 * 32) * w * 3]
+        check("the prompt is on the last text row", text in {last_row[i:i + 3] for i in range(0, len(last_row), 3)})
+        check("the status row stayed", honey in {p[i:i + 3] for p in [status(pixels)] for i in range(0, len(p), 3)})
+
+        # Many bytes at once (more than the UART's FIFO holds at a time)
+        # arrive whole through the interrupt's buffer.
+        long_line = "nonsense " + "x" * 100
+        out = m.command(long_line)
+        check("a long line typed at once arrives whole", out == "nonsense: no such command (try help)", out)
 
         # `reboot` resets the board; QEMU runs with -no-reboot, so it ends.
         m.proc.stdin.write(b"reboot\r")
@@ -182,6 +206,24 @@ def main():
             check("reboot resets the board", False, "QEMU still runs")
     except AssertionError as e:
         check("boot", False, str(e))
+    finally:
+        m.close()
+
+    # A second start: a null pointer read is reported, with registers, and
+    # the OS stops (no prompt follows).
+    m = Machine(kernel, verbose)
+    try:
+        m.read_until(PROMPT)
+        m.proc.stdin.write(b"crash\r")
+        out = m.read_until(b"sp  ")
+        check("reading address 0 is a data abort", "CPU exception: data abort" in out and "The OS stopped." in out, out)
+        check("the report names the fault address", "fault address 0x0" in out and "Vector 4," in out, out)
+        check("the report shows the registers", all(f"x{i:<2} " in out for i in range(31)), out)
+        time.sleep(0.5)
+        rest = m.proc.stdout.read() or b""
+        check("no prompt after the report", PROMPT not in rest, rest.decode(errors="replace"))
+    except AssertionError as e:
+        check("crash report", False, str(e))
     finally:
         m.close()
 

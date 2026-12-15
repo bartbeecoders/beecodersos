@@ -2,14 +2,14 @@
 
 use core::arch::asm;
 
-fn ticks() -> u64 {
+pub fn ticks() -> u64 {
     let t: u64;
     // SAFETY: boot.s lets EL1 read the counter.
     unsafe { asm!("mrs {}, cntpct_el0", out(reg) t, options(nomem, nostack)) };
     t
 }
 
-fn frequency() -> u64 {
+pub fn frequency() -> u64 {
     let f: u64;
     // SAFETY: reading a register that EL1 may read.
     unsafe { asm!("mrs {}, cntfrq_el0", out(reg) f, options(nomem, nostack)) };

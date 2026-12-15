@@ -1,7 +1,7 @@
 //! Messages to the firmware on the graphics processor ("property tags",
 //! mailbox channel 8): clocks, the screen, board facts, the activity LED.
 
-use crate::mmio;
+use crate::{mmio, mmu};
 
 const READ: usize = 0xB880;
 const STATUS: usize = 0xB898;
@@ -9,7 +9,7 @@ const WRITE: usize = 0xB8A0;
 const FULL: u32 = 1 << 31;
 const EMPTY: u32 = 1 << 30;
 const CHANNEL: u32 = 8;
-const WORDS: usize = 48;
+const WORDS: usize = 48; // 192 bytes: three cache lines
 /// How often a register is asked before the firmware counts as silent.
 const PATIENCE: u32 = 2_000_000;
 
@@ -29,7 +29,11 @@ pub const CLOCK_UART: u32 = 2;
 
 /// One message: a list of tags, each with room for the answer. The firmware
 /// writes the answers into the same memory, so every access is volatile.
-#[repr(C, align(16))]
+///
+/// With the data cache on, the message is written out of the cache before
+/// the firmware reads it and dropped from the cache before we read the
+/// answer: so it fills whole cache lines (64 bytes) of its own.
+#[repr(C, align(64))]
 pub struct Message {
     words: [u32; WORDS],
     len: usize,
@@ -84,15 +88,18 @@ impl Message {
             return false;
         }
         let mail = address as u32 | CHANNEL;
+        let bytes = WORDS * 4;
         if !wait_while(FULL) {
             return false;
         }
+        mmu::flush(address, bytes);
         mmio::write(WRITE, mail);
         loop {
             if !wait_while(EMPTY) {
                 return false;
             }
             if mmio::read(READ) == mail {
+                mmu::forget(address, bytes);
                 return self.get(1) == 0x8000_0000;
             }
         }

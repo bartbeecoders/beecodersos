@@ -1,12 +1,16 @@
 # BeeCodersOs for the Raspberry Pi 3 Model B
 
 A small 64-bit ARM kernel for the Pi that will run the microduck robot. The
-plan, phase by phase: `Docs/raspberry-pi-plan.html`. This is phase R0: it
-starts, prints on the serial console and on HDMI, blinks the activity LED and
-takes the commands `help`, `info`, `uptime` and `reboot`.
+plan, phase by phase: `Docs/raspberry-pi-plan.html`. Phases R0 and R1 are
+built: it starts, switches memory management (MMU, caches) and interrupts on,
+runs its self-tests, prints on the serial console and on HDMI (with a clock in
+the bottom row), blinks the activity LED and takes the commands `help`,
+`info`, `uptime`, `selftest`, `crash` and `reboot` on the serial console. A
+USB keyboard is the next phase.
 
-It works on a real Pi 3B (flashed and started on 15 December 2026) and in
-QEMU's Raspberry Pi 3B, where the tests run.
+R0 works on a real Pi 3B (flashed and started on 15 December 2026); R1 runs
+in QEMU's Raspberry Pi 3B, where the tests run, and waits for its try on the
+board.
 
 ```sh
 make -C pi           # build the kernel -> build/pi/kernel8.img
@@ -45,12 +49,17 @@ pin 6, the adapter's RX to pin 8, its TX to pin 10, then
 
 ```
 pi/
-  src/boot.s        entry from the firmware: one core, EL2 -> EL1, stack, .bss, exception vectors
+  src/boot.s        entry from the firmware: one core, EL2 -> EL1, stack, .bss; exception
+                    vectors that save a frame (interrupts return, faults report)
   src/main.rs       kmain, panic and exception reports
+  src/mmu.rs        page tables: cached OS memory, uncached screen, device registers, no page 0
+  src/irq.rs        interrupts: the 100 Hz timer tick, the UART
+  src/heap.rs       the kernel heap (end of the kernel to 64 MiB)
+  src/selftest.rs   self-tests, run at every start and by `selftest`
   src/mmio.rs       device registers (BCM2837 at 0x3F000000)
-  src/uart.rs       serial console (PL011, header pins 8 and 10, 115200 baud)
+  src/uart.rs       serial console (PL011, header pins 8 and 10, 115200 baud; receives by interrupt)
   src/mailbox.rs    messages to the firmware: clocks, board facts, picture, LED
-  src/fb.rs         text on HDMI (1280x720, the PC kernel's font, twice as large)
+  src/fb.rs         text on HDMI (1280x720, the PC kernel's font, twice as large; 21 rows + status row)
   src/console.rs    print!/println! to serial and screen
   src/gpio.rs       pin functions and pull resistors
   src/timer.rs      time from the CPU's counter
