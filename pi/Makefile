@@ -28,8 +28,12 @@ PIIMAGE    := $(ROOT)/tools/piimage.py
 FW_TAG     := 1.20260915
 FW_URL     := https://raw.githubusercontent.com/raspberrypi/firmware/$(FW_TAG)/boot
 FW_DIR     := $(OUT)/firmware
-FW_FILES   := bootcode.bin start.elf fixup.dat LICENCE.broadcom
-FW_STAMP   := $(FW_DIR)/.checked-$(FW_TAG)
+FW_FILES   := bootcode.bin start.elf fixup.dat LICENCE.broadcom bcm2710-rpi-3-b.dtb
+FW_STAMP   := $(FW_DIR)/.checked-$(FW_TAG)-dtb
+
+# This Pi's own settings (the link to beehive with its key: see README.md).
+# The file is not in git; without it the card has an empty cmdline.txt.
+CMDLINE    := $(wildcard cmdline.local.txt)
 
 # qemu-system-aarch64 from the system, or the copy unpacked from the
 # distribution's package under ~/.cache (see pi/README.md).
@@ -63,12 +67,13 @@ $(FW_STAMP): firmware.sha256
 
 image: $(IMAGE)
 
-$(IMAGE): $(KERNEL_IMG) $(FW_STAMP) config.txt $(PIIMAGE)
-	python3 $(PIIMAGE) create $@ --kernel $(KERNEL_IMG) --config config.txt --firmware $(FW_DIR)
+$(IMAGE): $(KERNEL_IMG) $(FW_STAMP) config.txt $(PIIMAGE) $(CMDLINE)
+	python3 $(PIIMAGE) create $@ --kernel $(KERNEL_IMG) --config config.txt --firmware $(FW_DIR) $(addprefix --cmdline ,$(CMDLINE))
 
 sdfiles: $(KERNEL_IMG) $(FW_STAMP)
 	@mkdir -p $(OUT)/sdcard
 	cp $(addprefix $(FW_DIR)/,$(FW_FILES)) config.txt $(KERNEL_IMG) $(OUT)/sdcard/
+	cat $(or $(CMDLINE),/dev/null) > $(OUT)/sdcard/cmdline.txt
 	@echo "copy everything in $(OUT)/sdcard/ onto a FAT32 SD card"
 
 run: $(KERNEL_IMG)
@@ -77,7 +82,7 @@ run: $(KERNEL_IMG)
 
 check: $(IMAGE)
 	python3 tests/test_piimage.py
-	QEMU_PI=$(QEMU) python3 tests/boot_pi.py $(KERNEL_IMG) $(IMAGE)
+	QEMU_PI=$(QEMU) PI_DTB=$(FW_DIR)/bcm2710-rpi-3-b.dtb python3 tests/boot_pi.py $(KERNEL_IMG) $(IMAGE)
 
 clean:
 	cargo clean

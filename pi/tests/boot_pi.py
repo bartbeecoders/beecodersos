@@ -12,6 +12,8 @@ of the start-up can only be tried on a real board.
 Needs qemu-system-aarch64 (path in $QEMU_PI, else from PATH).
 """
 
+import hashlib
+import hmac
 import json
 import os
 import shutil
@@ -19,6 +21,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -62,6 +65,15 @@ class Machine:
         at = self.seen.index(marker) + len(marker)
         out, self.seen = self.seen[:at], self.seen[at:]
         return out.decode(errors="replace").replace("\r", "")
+
+    def forget(self):
+        """Drop what was printed so far (after output nobody typed for)."""
+        time.sleep(0.4)
+        while chunk := self.proc.stdout.read():
+            self.seen += chunk
+        if self.verbose:
+            sys.stdout.write(self.seen.decode(errors="replace"))
+        self.seen = b""
 
     def command(self, text: str) -> str:
         """Type a command; its output, without the echo and the next prompt."""
@@ -128,6 +140,194 @@ def check(name: str, ok: bool, detail: str = ""):
 check.failed = 0
 
 
+KEY = "abcde-fghij-kmnpq-rstuv"
+
+
+class FakeHive(threading.Thread):
+    """beehive's side of the link (tools/beehive/beehive.py), as much as the Pi
+    needs: the proof, sealed lines, pongs. `connections` counts proofs that passed."""
+
+    def __init__(self, key=KEY):
+        super().__init__(daemon=True)
+        self.key = key.replace("-", "").encode()
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        self.connections, self.refused, self.hello = 0, 0, None
+        self.sock, self.lines, self.sent = None, [], 0
+        self.start()
+
+    def mac(self, key, text):
+        return hmac.new(key, text.encode(), hashlib.sha256)
+
+    def run(self):
+        while True:
+            sock, _ = self.server.accept()
+            try:
+                self.serve(sock)
+            except (OSError, ValueError, KeyError, json.JSONDecodeError):
+                pass
+            self.sock = None
+            sock.close()
+
+    def serve(self, sock):
+        reader = sock.makefile("rb")
+        hello = json.loads(reader.readline())
+        a, b = hello["nonce"], os.urandom(16).hex()
+        sock.sendall(json.dumps({"type": "challenge", "nonce": b}).encode() + b"\n")
+        auth = json.loads(reader.readline())
+        if auth.get("mac") != self.mac(self.key, f"os {a} {b}").hexdigest():
+            self.refused += 1
+            return
+        self.session = self.mac(self.key, f"session {a} {b}").digest()
+        welcome = {"type": "welcome", "backend": "fake", "mac": self.mac(self.key, f"hive {b} {a}").hexdigest()}
+        sock.sendall(json.dumps(welcome).encode() + b"\n")
+        self.hello, self.sent, self.sock = hello, 0, sock
+        self.connections += 1
+        received = 0
+        while line := reader.readline().decode().rstrip("\n"):
+            received += 1
+            mac, n, text = line.split(" ", 2)
+            if int(n) != received or mac != self.mac(self.session, f"o {n} {text}").hexdigest()[:32]:
+                raise ValueError("not genuine")
+            message = json.loads(text)
+            if message.get("type") == "ping":
+                self.send({"type": "pong"})
+            else:
+                self.lines.append(message)
+
+    def send(self, message, spoil=False):
+        self.sent += 1
+        text = json.dumps(message)
+        mac = self.mac(self.session, f"h {self.sent} {text}").hexdigest()[:32]
+        if spoil:
+            text = text.replace("uptime", "reboot")
+        self.sock.sendall(f"{mac} {self.sent} {text}\n".encode())
+
+    def wait(self, condition, seconds=15):
+        end = time.time() + seconds
+        while not condition() and time.time() < end:
+            time.sleep(0.05)
+        return condition()
+
+    def ask(self, rid, **request):
+        """Send a request; its answers: (all text, the last message)."""
+        self.send(dict(request, rid=rid))
+        done = lambda: any(m.get("rid") == rid and m.get("done") for m in self.lines)
+        if not self.wait(done):
+            return "", {}
+        mine = [m for m in self.lines if m.get("rid") == rid]
+        return "".join(m.get("text", "") for m in mine), mine[-1]
+
+
+def hive_tests(kernel, verbose):
+    """The link to beehive: settings from the kernel command line (on the card:
+    cmdline.txt, handed over in the device tree), and what the PC may do."""
+    dtb = os.environ.get("PI_DTB", str(ROOT / "build/pi/firmware/bcm2710-rpi-3-b.dtb"))
+    net = ("-netdev", "user,id=n", "-device", "usb-net,netdev=n", "-dtb", dtb)
+
+    def boot(hive, more="", key=KEY):
+        line = f"console=tty1 bee.hive=10.0.2.2:{hive.port} bee.name=pitest bee.key={key} {more}"
+        m = Machine(kernel, verbose, net + ("-append", line))
+        return m, m.read_until(PROMPT)
+
+    hive = FakeHive()
+    m, banner = boot(hive, "bee.control=on")
+    try:
+        check("the banner says the link is set up", 'beehive: not connected as "pitest"' in banner
+              and "remote control: on" in banner, banner)
+        check("the key is not shown", "abcde" not in banner and "abcde" not in m.command("beehive"), banner)
+        check("the Pi connects and proves itself", hive.wait(lambda: hive.connections == 1), str(hive.refused))
+        check("it says what it is", hive.hello and hive.hello.get("name") == "pitest"
+              and hive.hello.get("build", "").startswith("pi"), str(hive.hello))
+        text, last = hive.ask("r1", type="run", cmd="uptime\nbeehive", timeout=30)
+        check("run: two commands, their output comes back", text.startswith("up 0 min ")
+              and 'beehive: connected as "pitest"; connected 1 times' in text and last.get("done") is True, text)
+        shown = m.read_until(PROMPT)
+        check("the Pi's screen shows what the PC ran", "[from the PC] uptime" in shown
+              and "[from the PC] beehive" in shown, shown)
+        text, _ = hive.ask("r2", type="run", cmd="help")
+        check("run: a longer answer", text.count("\n") == 11 and "  ping " in text, text)
+        text, _ = hive.ask("r3", type="run", cmd="crash")
+        check("crash is refused from afar", text.startswith("crash: only at the Pi itself"), text)
+        text, _ = hive.ask("r4", type="run", cmd="beehive control off")
+        check("the switch is refused from afar", text.strip() == "beehive control: only at the Pi itself", text)
+        time.sleep(0.6)  # the status row is redrawn twice a second
+        text, last = hive.ask("r5", type="screenshot", scale=0)
+        check("the text on the screen", "[from the PC] crash" in text and "BeeCodersOs" in text.splitlines()[-1]
+              and "beehive: yes" in text.splitlines()[-1], text)
+        _, last = hive.ask("r6", type="screenshot", scale=4)
+        check("a picture is refused with a reason", "text screen" in last.get("error", ""), str(last))
+        _, last = hive.ask("r7", type="keys", keys="x")
+        check("what the Pi cannot do is refused", "cannot do that yet" in last.get("error", ""), str(last))
+        m.forget()
+        check("the console still works", m.command("uptime").startswith("up 0 min"), "")
+        # A line that was changed on the way: the Pi drops the connection
+        # without doing what it says, and connects again.
+        hive.send({"type": "run", "rid": "r8", "cmd": "uptime"}, spoil=True)
+        check("a changed line ends the connection; a new one follows",
+              hive.wait(lambda: hive.connections == 2), str(hive.connections))
+        check("the changed line was not carried out", not any(m_.get("rid") == "r8" for m_ in hive.lines), "")
+        m.forget()
+        out = m.command("beehive")
+        check("beehive tells it", "connected 2 times" in out and "7 requests from the PC" in out, out)
+        # Switched off at the Pi: refused from then on.
+        check("beehive control off at the Pi", m.command("beehive control off").startswith("remote control: off"), "")
+        text, last = hive.ask("r9", type="run", cmd="uptime")
+        check("then the PC is refused", "remote control is switched off" in last.get("error", "") and text == "", str(last))
+        # Restart from afar: the answer comes first, then a new connection.
+        m.forget()
+        check("beehive control on at the Pi", m.command("beehive control on").startswith("remote control: on"), "")
+        text, last = hive.ask("r10", type="run", cmd="reboot")
+        check("reboot from afar answers first", text == "restarting\n" and last.get("done") is True, text)
+    except AssertionError as e:
+        check("beehive link", False, str(e))
+    finally:
+        m.close()
+
+    # Without bee.control=on the link is there, but the PC may do nothing.
+    hive = FakeHive()
+    m, banner = boot(hive)
+    try:
+        check("control is off unless switched on", "remote control: off" in banner, banner)
+        check("the Pi connects", hive.wait(lambda: hive.connections == 1), "")
+        text, last = hive.ask("r1", type="run", cmd="uptime")
+        check("run is refused", "remote control is switched off" in last.get("error", "") and text == "", str(last))
+        _, last = hive.ask("r2", type="screenshot", scale=0)
+        check("so is reading the screen", last.get("type") == "shot" and "switched off" in last.get("error", ""), str(last))
+    except AssertionError as e:
+        check("beehive link, control off", False, str(e))
+    finally:
+        m.close()
+
+    # A wrong key: no link, and the Pi says why.
+    hive = FakeHive()
+    m, banner = boot(hive, "bee.control=on", key="zzzzz-zzzzz-zzzzz-zzzzz")
+    try:
+        check("a wrong key is refused", hive.wait(lambda: hive.refused >= 1) and hive.connections == 0, "")
+        out = ""
+        for _ in range(20):
+            out = m.command("beehive")
+            if "refused" in out:
+                break
+            time.sleep(0.5)
+        check("the Pi says why", "not connected (refused: wrong key or name" in out, out)
+    except AssertionError as e:
+        check("beehive link, wrong key", False, str(e))
+    finally:
+        m.close()
+
+    # Settings that are not complete: no link.
+    m = Machine(kernel, verbose, net + ("-append", "console=tty1 bee.hive=10.0.2.2 bee.name=pitest"))
+    try:
+        banner = m.read_until(PROMPT)
+        check("incomplete settings: no link", "beehive" not in banner
+              and m.command("beehive").startswith("beehive: not set up. In cmdline.txt on the card:"), banner)
+    except AssertionError as e:
+        check("beehive link, incomplete settings", False, str(e))
+    finally:
+        m.close()
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != "-v"]
     verbose = "-v" in sys.argv
@@ -145,7 +345,7 @@ def main():
         check("screen found", "screen: 1280x720, 80 columns x 21 rows" in banner, banner)
         check("USB controller found, nothing on it",
               "usb:    DWC2 controller 2.94a, 8 channels\n  nothing plugged in\n" in banner, banner)
-        check("self-tests pass at start", "self-tests: 15 passed, 0 failed" in banner, banner)
+        check("self-tests pass at start", "self-tests: 17 passed, 0 failed" in banner, banner)
 
         # The HDMI picture, before more lines scroll the banner away: the size
         # we asked for, the background colour, and text in the banner's two colours.
@@ -173,10 +373,10 @@ def main():
 
         out = m.command("help")
         check("help lists the commands",
-              all(c in out for c in ("help", "info", "usb", "layout", "net", "ping", "uptime", "selftest", "crash", "reboot")), out)
+              all(c in out for c in ("help", "info", "usb", "layout", "net", "ping", "beehive", "uptime", "selftest", "crash", "reboot")), out)
         out = m.command("selftest")
-        check("selftest lists every test", out.count("  ok    ") == 15 and "FAIL" not in out
-              and "timer interrupts" in out and out.endswith("self-tests: 15 passed, 0 failed"), out)
+        check("selftest lists every test", out.count("  ok    ") == 17 and "FAIL" not in out
+              and "timer interrupts" in out and out.endswith("self-tests: 17 passed, 0 failed"), out)
         out = m.command("info")
         check("info repeats the board", "Raspberry Pi 3 Model B" in out and "screen:" in out, out)
         out = m.command("uptime")
@@ -255,7 +455,7 @@ def main():
         out = m.command("usb")
         check("usb counts the keyboard's reports", "keyboard: " in out and "0 reports" not in out
               and ", 0 errors" in out, out)
-        check("self-tests pass with devices", "self-tests: 15 passed, 0 failed" in banner, banner)
+        check("self-tests pass with devices", "self-tests: 17 passed, 0 failed" in banner, banner)
     except AssertionError as e:
         check("usb devices", False, str(e))
     finally:
@@ -294,6 +494,10 @@ def main():
               and "gateway: 10.0.2.2" in out and "cable:   connected" in out, out)
         check("net names the card and counts frames", "card:    USB Ethernet adapter (CDC)\nframes:  " in out
               and " 0 errors" in out, out)
+        # Frames of every length up to 200 bytes: also those that fill their
+        # USB packets exactly (64, 128, 192 bytes) and need an ending.
+        out = m.command("ping 10.0.2.2 sizes")
+        check("pings of every size answer", out.endswith("187 of 187 answered"), out[-300:])
         out = m.command("ping 10.0.2.2")
         check("ping the gateway: 4 of 4", out.count("reply from 10.0.2.2: ") == 4 and out.endswith("4 of 4 answered"), out)
         out = m.command("ping 10.0.2.99")
@@ -320,6 +524,8 @@ def main():
         check("no network card", False, str(e))
     finally:
         m.close()
+
+    hive_tests(kernel, verbose)
 
     # A second start: a null pointer read is reported, with registers, and
     # the OS stops (no prompt follows).

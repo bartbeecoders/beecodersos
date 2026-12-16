@@ -6,7 +6,7 @@ extern crate alloc;
 
 use crate::dwc2::Speed;
 use crate::layouts::Layout;
-use crate::{board, ethernet, heap, irq, keys, mailbox, mmu, println, timer, uart, usb, usbhost};
+use crate::{board, dtb, ethernet, heap, hive, irq, keys, mailbox, mmu, println, timer, uart, usb, usbhost};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -45,6 +45,8 @@ const TESTS: &[(&str, fn() -> Outcome)] = &[
     ("keyboard reports to characters", keyboard_typing),
     ("network card endpoints", network_endpoints),
     ("network frames of the Pi's chip", network_frames),
+    ("command line from the device tree", device_tree),
+    ("beehive settings and lines", beehive_link),
 ];
 
 /// Run every test; with `verbose` one line per test. Returns (passed, failed).
@@ -321,5 +323,119 @@ fn network_frames() -> Outcome {
     check!(ethernet::lan95xx_frame(&huge).is_none());
     // The header for sending: first and last segment and the length, twice.
     check_eq!(ethernet::lan95xx_header(60), [60, 0x30, 0, 0, 60, 0, 0, 0]);
+    Ok(())
+}
+
+/// A small device tree: /other and /chosen, each with a "bootargs".
+fn small_tree(line: &str) -> Vec<u8> {
+    fn word(out: &mut Vec<u8>, value: u32) {
+        out.extend_from_slice(&value.to_be_bytes());
+    }
+    fn padded(out: &mut Vec<u8>, bytes: &[u8]) {
+        out.extend_from_slice(bytes);
+        out.push(0);
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+    }
+    let strings = b"model\0bootargs\0";
+    let mut body = Vec::new();
+    for (node, value) in [("", None), ("other", Some("wrong")), ("chosen", Some(line))] {
+        word(&mut body, 1);
+        padded(&mut body, node.as_bytes());
+        if node.is_empty() {
+            word(&mut body, 3);
+            word(&mut body, 3);
+            word(&mut body, 0);
+            padded(&mut body, b"Pi");
+        }
+        if let Some(value) = value {
+            word(&mut body, 4); // a "nothing" token on the way
+            word(&mut body, 3);
+            word(&mut body, value.len() as u32 + 1);
+            word(&mut body, 6);
+            padded(&mut body, value.as_bytes());
+            word(&mut body, 2);
+        }
+    }
+    word(&mut body, 2);
+    word(&mut body, 9);
+    let mut tree = Vec::new();
+    for value in [0xD00D_FEED, (40 + body.len() + strings.len()) as u32, 40, (40 + body.len()) as u32, 40, 17, 16, 0, strings.len() as u32, body.len() as u32] {
+        word(&mut tree, value);
+    }
+    tree.extend_from_slice(&body);
+    tree.extend_from_slice(strings);
+    tree
+}
+
+fn device_tree() -> Outcome {
+    let line = "console=tty1 bee.name=pi  bee.control=on";
+    let tree = small_tree(line);
+    check_eq!(dtb::total_size(&tree), Some(tree.len()));
+    check_eq!(dtb::bootargs(&tree), Some(line));
+    check_eq!(dtb::setting(line, "bee.name"), Some("pi"));
+    check_eq!(dtb::setting(line, "bee.control"), Some("on"));
+    check_eq!(dtb::setting(line, "bee"), None);
+    check_eq!(dtb::setting(line, "bee.key"), None);
+    // Cut short anywhere: nothing, and no read past the end.
+    for len in 0..tree.len() {
+        check!(dtb::bootargs(&tree[..len]).is_none());
+    }
+    // Any one byte of the header or the structure changed: an answer or
+    // none, but no crash and no endless walk.
+    for at in 0..tree.len() - 15 {
+        for value in [0x00, 0x01, 0x7F, 0xFF] {
+            let mut bad = tree.clone();
+            bad[at] = value;
+            let _ = dtb::bootargs(&bad);
+        }
+    }
+    check!(dtb::total_size(&[0xD0, 0x0D, 0xFE, 0xED, 0x7F, 0, 0, 0]).is_none());
+    check!(dtb::total_size(b"not a tree at all").is_none());
+    Ok(())
+}
+
+fn beehive_link() -> Outcome {
+    let line = "console=tty1 bee.hive=192.168.1.10:4561 bee.name=pi bee.key=ABCDE-fghij-kmnpq-rstuv bee.control=on";
+    let settings = hive::Settings::parse(line).ok_or("not read")?;
+    check_eq!((settings.host, settings.port), (beenet::Ipv4::parse("192.168.1.10").ok_or("address")?, 4561));
+    check_eq!((settings.name.as_str(), &settings.key, settings.control), ("pi", b"abcdefghijkmnpqrstuv", true));
+    // The port and the switch may be left out: 4560, and off.
+    let plain = hive::Settings::parse("bee.hive=10.0.0.1 bee.name=pi bee.key=abcdefghijkmnpqrstuv").ok_or("not read")?;
+    check_eq!((plain.port, plain.control), (beenet::hive::DEFAULT_PORT, false));
+    check!(!hive::Settings::parse("bee.hive=10.0.0.1 bee.name=pi bee.key=abcdefghijkmnpqrstuv bee.control=yes").ok_or("not read")?.control);
+    // Anything missing or wrong: no link at all.
+    for bad in [
+        "",
+        "console=tty1",
+        "bee.name=pi bee.key=abcdefghijkmnpqrstuv",
+        "bee.hive=10.0.0.1 bee.key=abcdefghijkmnpqrstuv",
+        "bee.hive=10.0.0.1 bee.name=pi",
+        "bee.hive=10.0.0 bee.name=pi bee.key=abcdefghijkmnpqrstuv",
+        "bee.hive=10.0.0.1:0 bee.name=pi bee.key=abcdefghijkmnpqrstuv",
+        "bee.hive=10.0.0.1:99999 bee.name=pi bee.key=abcdefghijkmnpqrstuv",
+        "bee.hive=10.0.0.1 bee.name=Pi! bee.key=abcdefghijkmnpqrstuv",
+        "bee.hive=10.0.0.1 bee.name=pi bee.key=abcdefghijkmnpqrstu",
+        "bee.hive=10.0.0.1 bee.name=pi bee.key=abcdefghijkmnpqrstu0",
+    ] {
+        check!(hive::Settings::parse(bad).is_none());
+    }
+    // Lines out of received bytes: whole ones only, never one that is too long.
+    let mut pending = Vec::from(&b"one\r\ntwo\nthr"[..]);
+    check_eq!(hive::take_line(&mut pending), Ok(Some(String::from("one"))));
+    check_eq!(hive::take_line(&mut pending), Ok(Some(String::from("two"))));
+    check_eq!(hive::take_line(&mut pending), Ok(None));
+    check_eq!(pending.as_slice(), b"thr");
+    let mut long = alloc::vec![b'x'; beenet::hive::MAX_LINE + 1];
+    check_eq!(hive::take_line(&mut long), Err(()));
+    long.push(b'\n');
+    check_eq!(hive::take_line(&mut long), Err(()));
+    // Text in pieces, cut between characters.
+    let text = "é".repeat(hive::TEXT_PIECE);
+    let pieces = hive::pieces(&text);
+    check_eq!(pieces.len(), 2);
+    check_eq!(pieces.concat(), text);
+    check!(hive::pieces("").is_empty());
     Ok(())
 }

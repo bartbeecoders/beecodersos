@@ -5,8 +5,8 @@ plan, phase by phase: `Docs/raspberry-pi-plan.html`. Phases R0 and R1 are
 built: it starts, switches memory management (MMU, caches) and interrupts on,
 runs its self-tests, prints on the serial console and on HDMI (with a clock in
 the bottom row), blinks the activity LED and takes the commands `help`,
-`info`, `usb`, `layout`, `net`, `ping`, `uptime`, `selftest`, `crash` and
-`reboot`, typed on a USB keyboard (plugged in before power on; Belgian layout
+`info`, `usb`, `layout`, `net`, `ping`, `beehive`, `uptime`, `selftest`, `crash`
+and `reboot`, typed on a USB keyboard (plugged in before power on; Belgian layout
 unless `layout us`) or on the serial console. With a network cable it asks
 for an address (DHCP) and answers pings.
 
@@ -24,6 +24,26 @@ make -C pi sdfiles   # the same files in build/pi/sdcard/, for a card that is al
 make -C pi run       # boot in QEMU, serial console in this terminal (quit: Ctrl-A then X)
 make -C pi check     # the Pi's tests: image tool + boot in QEMU (serial and HDMI picture)
 ```
+
+## The PC reaches the Pi (beehive)
+
+With settings on the card the Pi connects to beehive on the PC, and
+`tools/beectl.py run pi "COMMAND"` runs a command on it, `tools/beectl.py text pi`
+shows the text on its screen. On the PC, once:
+
+```sh
+uv run tools/beehive/beehive.py pair pi      # prints a key
+echo "bee.hive=PC-ADDRESS bee.name=pi bee.key=KEY bee.control=on" > pi/cmdline.local.txt
+make -C pi image                             # the card gets it as cmdline.txt
+uv run tools/beehive/beehive.py --backend fake --listen PC-ADDRESS:4560
+```
+
+`pi/cmdline.local.txt` is not in git (it holds the key). The firmware hands
+the line to the kernel in the device tree. Without `bee.control=on` the link
+is there but the PC may do nothing; `beehive control on|off`, typed at the Pi
+itself, changes that until the next start. `crash` and that switch are
+refused from afar. The link is not encrypted (every line is signed): for
+your own network.
 
 ## On the card
 
@@ -65,6 +85,8 @@ pi/
                     interrupt and bulk transfers, split transactions
   src/ethernet.rs   the network card on USB: the Pi's chip (LAN9514) and CDC Ethernet
   src/net.rs        card <-> the PC's network stack (beenet): DHCP, ping
+  src/hive.rs       the link to beehive on the PC: the PC runs commands here
+  src/dtb.rs        the kernel command line (cmdline.txt) out of the device tree
   src/keys.rs       the USB keyboard: reports -> scancodes -> characters (with
                     kernel/src/layouts.rs, the PC kernel's layouts)
   src/usbhost.rs    USB: addresses, descriptors, hubs, the list `usb` shows

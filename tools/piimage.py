@@ -8,7 +8,7 @@ ROM reads bootcode.bin from the first FAT partition; that loads start.elf,
 which reads config.txt and starts kernel8.img.
 
 Commands:
-    piimage.py create IMG --kernel K --config C --firmware DIR [--size-mb 64]
+    piimage.py create IMG --kernel K --config C --firmware DIR [--cmdline FILE] [--size-mb 64]
     piimage.py list IMG                 the files on the card and their sizes
     piimage.py get IMG NAME OUT         copy a file out of the image
 
@@ -27,17 +27,24 @@ from bootdisk import SECTOR, Fat16Builder, Fat16Reader  # noqa: E402
 
 START = 2048                # first sector of the partition (1 MiB aligned)
 PART_TYPE = 0x0C            # what Raspberry Pi OS uses for its boot partition
-FIRMWARE = ("bootcode.bin", "start.elf", "fixup.dat", "LICENCE.broadcom")
+# The device tree is there for one thing: with it the firmware hands the
+# kernel the command line (cmdline.txt), which holds the Pi's settings.
+FIRMWARE = ("bootcode.bin", "start.elf", "fixup.dat", "LICENCE.broadcom", "bcm2710-rpi-3-b.dtb")
 
 
-def build(kernel: bytes, config: bytes, firmware: dict, size_mb: int = 64) -> bytes:
-    """The whole card image. `firmware` is {file name: bytes}."""
+def build(kernel: bytes, config: bytes, firmware: dict, size_mb: int = 64, cmdline: bytes = b"") -> bytes:
+    """The whole card image. `firmware` is {file name: bytes}; `cmdline` is one
+    line of settings for the kernel (see pi/README.md)."""
+    cmdline = cmdline.strip()
+    if b"\n" in cmdline or len(cmdline) > 1000:
+        raise SystemExit("cmdline.txt is one line of at most 1000 characters")
     missing = [name for name in FIRMWARE if name not in firmware]
     if missing:
         raise SystemExit(f"firmware files missing: {', '.join(missing)}")
     sectors = size_mb * 2048 - START
     tree = {name: firmware[name] for name in FIRMWARE}
     tree["config.txt"] = config
+    tree["cmdline.txt"] = cmdline + b"\n"
     tree["kernel8.img"] = kernel
     part = Fat16Builder(sectors, START).image(tree)
     mbr = bytearray(SECTOR)
@@ -67,9 +74,11 @@ def cmd_create(args):
     out = Path(args.image)
     if out.is_block_device() or str(out).startswith("/dev/"):
         raise SystemExit("piimage writes image files only, never a device")
-    image = build(Path(args.kernel).read_bytes(), Path(args.config).read_bytes(), firmware, args.size_mb)
+    image = build(Path(args.kernel).read_bytes(), Path(args.config).read_bytes(), firmware, args.size_mb,
+                  Path(args.cmdline).read_bytes() if args.cmdline else b"")
     out.write_bytes(image)
-    print(f"{out}: {len(image) >> 20} MiB card image, kernel {Path(args.kernel).stat().st_size} bytes")
+    print(f"{out}: {len(image) >> 20} MiB card image, kernel {Path(args.kernel).stat().st_size} bytes"
+          + (f", settings from {args.cmdline}" if args.cmdline else ", no settings (cmdline.txt is empty)"))
 
 
 def cmd_list(args):
@@ -93,6 +102,7 @@ def main():
     c.add_argument("--config", required=True)
     c.add_argument("--firmware", required=True)
     c.add_argument("--size-mb", type=int, default=64)
+    c.add_argument("--cmdline", help="a file with one line of settings for the kernel; it becomes cmdline.txt")
     c.set_defaults(fn=cmd_create)
     c = sub.add_parser("list")
     c.add_argument("image")

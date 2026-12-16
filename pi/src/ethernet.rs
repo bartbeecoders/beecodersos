@@ -234,7 +234,19 @@ impl Card {
             packet.extend_from_slice(&lan95xx_header(frame.len()));
         }
         packet.extend_from_slice(frame);
-        match dwc2::bulk_out(self.output, self.output_endpoint, &mut self.output_toggle, &packet) {
+        // A transfer ends with a packet that is not full. One that fills
+        // its packets exactly needs an ending: an empty packet (CDC), or
+        // one more byte (the LAN95xx knows the frame's length from its
+        // header and ignores the rest).
+        let exact = packet.len() % (self.output.max_packet.max(8) as usize) == 0;
+        if exact && self.chip == Chip::Lan95xx {
+            packet.push(0);
+        }
+        let mut result = dwc2::bulk_out(self.output, self.output_endpoint, &mut self.output_toggle, &packet);
+        if exact && self.chip == Chip::CdcEthernet && result.is_ok() {
+            result = dwc2::bulk_out(self.output, self.output_endpoint, &mut self.output_toggle, &[]);
+        }
+        match result {
             Ok(_) => self.sent += 1,
             Err(_) => self.errors += 1,
         }
@@ -243,7 +255,7 @@ impl Card {
     /// A received frame, if one waits.
     pub fn receive(&mut self) -> Option<Vec<u8>> {
         let mut raw = [0u8; dwc2::MAX_DATA];
-        let got = match dwc2::bulk_in(self.input, self.input_endpoint, &mut self.input_toggle, &mut raw) {
+        let got = match dwc2::bulk_listen(self.input, self.input_endpoint, &mut self.input_toggle, &mut raw) {
             Ok(got) => got,
             Err(Error::Nothing) => return None,
             Err(_) => {

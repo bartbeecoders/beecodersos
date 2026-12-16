@@ -48,6 +48,22 @@ struct Screen {
 
 static SCREEN: Global<Option<Screen>> = Global::new(None);
 
+/// The text on the screen, row by row, without the spaces at each row's
+/// end and the empty rows at the bottom. Empty: no screen.
+pub fn text() -> alloc::string::String {
+    let mut text = alloc::string::String::new();
+    if let Some(screen) = SCREEN.get().as_ref() {
+        for row in screen.cells.iter() {
+            let line: alloc::string::String = row.iter().map(|cell| if cell.byte.is_ascii_graphic() { cell.byte as char } else { ' ' }).collect();
+            text.push_str(line.trim_end());
+            text.push('\n');
+        }
+    }
+    let end = text.trim_end().len();
+    text.truncate(end);
+    text
+}
+
 /// Ask the firmware for the picture. False: no screen (the OS goes on with
 /// the serial console only).
 pub fn init() -> bool {

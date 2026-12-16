@@ -2,3 +2,4 @@
 target/
 /.evolve/
 __pycache__/
+/pi/cmdline.local.txt

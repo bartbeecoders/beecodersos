@@ -13,6 +13,7 @@
 //!
 //! Not yet: plugging in after start-up.
 
+extern crate alloc;
 use crate::mmio::Global;
 use crate::{mailbox, mmio, mmu, timer};
 
@@ -186,6 +187,7 @@ pub struct Controller {
 /// Switch the controller on as a USB host and reset what is on its one
 /// port. Err: why there is no USB.
 pub fn start() -> Result<Controller, &'static str> {
+    *LISTENING.get() = false; // the reset below ends every transfer
     // Power for the USB part of the chip: device 3, "on" and "wait".
     if let Some([_, state]) = mailbox::ask::<2>(mailbox::SET_POWER_STATE, &[3, 3]) {
         if state & 2 != 0 {
@@ -391,16 +393,18 @@ fn stage(target: Target, endpoint: u8, kind: u32, endpoint_in: bool, pid: &mut u
 
         // A question that may go unanswered (is there a frame? a key?)
         // gets 5 ms: the real controller stops at once when the device has
-        // nothing, QEMU's keeps asking.
-        if !wait_for(HCINT, INT_HALTED, true, if wait { 500 } else { 5 }) {
+        // nothing, QEMU's keeps asking. An answer that has begun to arrive
+        // (several packets long) is waited for, never cut off.
+        let arriving = || endpoint_in && (read(HCTSIZ) & 0x7_FFFF) as usize != chunk;
+        if !wait_for(HCINT, INT_HALTED, true, if wait { 500 } else { 5 }) && !(arriving() && wait_for(HCINT, INT_HALTED, true, 500)) {
             // Nothing happened: take the channel back.
             if wait {
                 note_failure(true);
             }
             write(HCCHAR, read(HCCHAR) | HCCHAR_DISABLE | HCCHAR_ENABLE);
             wait_for(HCINT, INT_HALTED, true, 100);
-            // Unless it finished in that very moment, that was it.
-            if read(HCINT) & INT_COMPLETE == 0 {
+            // Unless it finished or began in that very moment, that was it.
+            if read(HCINT) & INT_COMPLETE == 0 && !arriving() {
                 mmu::forget(buffer, MAX_DATA);
                 return Err(if wait || done > 0 { Error::Timeout } else { Error::Nothing });
             }
@@ -524,13 +528,55 @@ pub fn interrupt_in(target: Target, endpoint: u8, toggle: &mut u32, into: &mut [
     Ok(got)
 }
 
-/// Ask a bulk endpoint for data once: up to `into.len()` bytes (a short
-/// packet ends it), or `Error::Nothing`. `toggle` belongs to the endpoint.
-pub fn bulk_in(target: Target, endpoint: u8, toggle: &mut u32, into: &mut [u8]) -> Result<usize, Error> {
-    let len = into.len().min(MAX_DATA);
-    let got = stage(target, endpoint, KIND_BULK, true, toggle, len, false)?.min(len);
-    into[..got].copy_from_slice(&BUFFER.get().0[..got]);
-    Ok(got)
+/// Incoming bulk data (the network card's frames) has a channel of its
+/// own, 1, with its own buffer, that keeps asking the device while the OS
+/// does other things: in DMA mode the controller repeats a question the
+/// device answers with "nothing yet" by itself. A question that is taken
+/// back may already have its answer on the way, and that frame is lost.
+const LISTEN: usize = 0x20; // channel 1's registers follow channel 0's
+static LISTEN_BUFFER: Global<Buffer> = Global::new(Buffer([0; MAX_DATA]));
+static LISTENING: Global<bool> = Global::new(false);
+
+/// What arrived on a bulk endpoint since the last call: one transfer (it
+/// ends with a short packet) of up to `into.len()` bytes, or
+/// `Error::Nothing`. Never waits. `toggle` belongs to the endpoint. One
+/// endpoint only can be listened to.
+pub fn bulk_listen(target: Target, endpoint: u8, toggle: &mut u32, into: &mut [u8]) -> Result<usize, Error> {
+    let max_packet = target.max_packet.clamp(8, 1024) as usize;
+    let packets = MAX_DATA / max_packet;
+    let size = packets * max_packet;
+    let buffer = LISTEN_BUFFER.get().0.as_mut_ptr() as usize;
+    let mut result = Err(Error::Nothing);
+    if *LISTENING.get() {
+        let status = read(LISTEN + HCINT);
+        if status & INT_HALTED == 0 {
+            return result;
+        }
+        let left = read(LISTEN + HCTSIZ);
+        mmu::forget(buffer, MAX_DATA);
+        *toggle = (left >> 29) & 3;
+        if status & INT_COMPLETE != 0 {
+            let got = size.saturating_sub((left & 0x7_FFFF) as usize).min(into.len());
+            into[..got].copy_from_slice(&LISTEN_BUFFER.get().0[..got]);
+            result = Ok(got);
+        } else if status & INT_STALL != 0 {
+            result = Err(Error::Stall);
+        } else if status & INT_BABBLE != 0 {
+            result = Err(Error::Babble);
+        } else if status & (INT_ERRORS | INT_BUS_ERROR) != 0 {
+            result = Err(Error::Transaction);
+        }
+    }
+    // Ask (again).
+    write(LISTEN + HCINT, 0x7FF);
+    write(LISTEN + HCSPLT, 0);
+    write(LISTEN + HCTSIZ, size as u32 | (packets as u32) << 19 | *toggle << 29);
+    write(LISTEN + HCDMA, buffer as u32 | 0xC000_0000);
+    mmu::flush(buffer, MAX_DATA);
+    let character = max_packet as u32 | (endpoint as u32 & 0xF) << 11 | 1 << 15 | KIND_BULK << 18 | 1 << 20 | (target.address as u32 & 0x7F) << 22;
+    write(LISTEN + HCCHAR, character | HCCHAR_ENABLE);
+    *LISTENING.get() = true;
+    result
 }
 
 /// Send `data` to a bulk endpoint, waiting while the device is busy.

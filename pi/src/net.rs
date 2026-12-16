@@ -51,6 +51,7 @@ pub fn poll() {
         net.stack.receive(&frame, now);
     }
     net.stack.poll(now);
+    crate::hive::poll(&mut net.stack, now);
     for _ in 0..16 {
         let Some(frame) = net.stack.transmit() else { break };
         card.send(&frame);
@@ -101,8 +102,8 @@ pub enum Ping {
 }
 
 /// One echo request to `to`, and the wait for its answer (at most a second).
-pub fn ping(to: Ipv4, sequence: u16) -> Ping {
-    let payload: [u8; 32] = core::array::from_fn(|i| b'a' + (i % 26) as u8);
+pub fn ping(to: Ipv4, sequence: u16, size: usize) -> Ping {
+    let payload: alloc::vec::Vec<u8> = (0..size.min(1400)).map(|i| b'a' + (i % 26) as u8).collect();
     let Some(net) = NET.get().as_mut() else { return Ping::Failed("no network card") };
     while net.stack.take_event().is_some() {}
     let start = timer::micros();
@@ -123,6 +124,19 @@ pub fn ping(to: Ipv4, sequence: u16) -> Ping {
         }
         if timer::micros() - start > 1_000_000 && !net.stack.resolving() {
             return Ping::Timeout;
+        }
+    }
+}
+
+/// Keep the network going until beehive has everything that was queued
+/// for it, for at most `ms` milliseconds.
+pub fn deliver(ms: u64) {
+    let end = now_ms() + ms;
+    while now_ms() < end {
+        poll();
+        match NET.get().as_ref() {
+            Some(net) if !crate::hive::delivered(&net.stack) => crate::irq::wait(),
+            _ => break,
         }
     }
 }

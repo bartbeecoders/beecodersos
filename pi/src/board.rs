@@ -45,6 +45,30 @@ pub fn activity_led(on: bool) {
     let _ = mailbox::ask::<2>(mailbox::SET_GPIO_STATE, &[130, on as u32]);
 }
 
+/// 16 random bytes from the chip's random number generator, mixed with
+/// the clock (which alone still differs from start to start).
+pub fn random() -> [u8; 16] {
+    const RNG_CTRL: usize = 0x10_4000;
+    const RNG_STATUS: usize = 0x10_4004;
+    const RNG_DATA: usize = 0x10_4008;
+    if crate::mmio::read(RNG_CTRL) & 1 == 0 {
+        crate::mmio::write(RNG_STATUS, 0x4_0000); // numbers to throw away first
+        crate::mmio::write(RNG_CTRL, 1);
+    }
+    let mut bytes = [0u8; 16];
+    for (i, word) in bytes.chunks_mut(4).enumerate() {
+        let give_up = crate::timer::micros() + 200_000;
+        while crate::mmio::read(RNG_STATUS) >> 24 == 0 && crate::timer::micros() < give_up {
+            core::hint::spin_loop();
+        }
+        let ready = crate::mmio::read(RNG_STATUS) >> 24 != 0;
+        let value = if ready { crate::mmio::read(RNG_DATA) } else { 0 };
+        let clock = (crate::timer::ticks() as u32).rotate_left(8 * i as u32).wrapping_mul(0x9E37_79B9);
+        word.copy_from_slice(&(value ^ clock).to_le_bytes());
+    }
+    bytes
+}
+
 /// Restart the board through the watchdog.
 pub fn reboot() -> ! {
     const PM_RSTC: usize = 0x10_001C;
