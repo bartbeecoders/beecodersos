@@ -82,7 +82,7 @@ nav.toc a:hover { text-decoration: underline; }
 <h1>BeeCodersOs on the Raspberry Pi 3B, for the microduck</h1>
 <p class="lede">A plan in small steps: from an SD card that starts the Pi to an OS that reads the robot's sensors, moves its servos and runs its walking policy. After every step there is an image you can put on the card and try.</p>
 <p class="meta">Plan v2 · 15 December 2026 · branch <code>pi3b</code> · the Pi kernel lives in <code>pi/</code>, next to the PC kernel in <code>kernel/</code>.</p>
-<div class="callout"><b>Status:</b> R0, R1, R2 and R3 step 1 <b>work on the real Pi 3B</b> (16 December 2026): it starts, runs its self-tests, takes commands from a USB keyboard, gets an address over Ethernet and answers pings. R3 step 2 (the PC runs commands on the Pi through beehive) is built and works in QEMU. Everything after that is a plan.</div>
+<div class="callout"><b>Status:</b> R0, R1, R2 and R3 <b>work on the real Pi 3B</b> (16 December 2026): it starts, runs its self-tests, takes commands from a USB keyboard, gets an address over Ethernet, answers pings, and the PC runs commands on it and reads its screen through beehive. Everything after that is a plan.</div>
 
 <nav class="toc card">
 <b>Contents</b>
@@ -225,7 +225,7 @@ nav.toc a:hover { text-decoration: underline; }
 </div>
 
 <div class="phase">
-<h3>R3 — Ethernet and the network <span class="tag t-next">step 1 works on the Pi · step 2 built: try it</span></h3>
+<h3>R3 — Ethernet and the network <span class="tag t-now">works on the Pi</span></h3>
 <p><b>Step 1, works on the Pi (16 December 2026):</b> an address and <code>ping</code>.</p>
 <ul>
 <li>Bulk transfers in the USB controller driver; incoming frames have a channel of their own that keeps listening</li>
@@ -233,7 +233,7 @@ nav.toc a:hover { text-decoration: underline; }
 <li>The PC's network stack <code>beenet</code>, unchanged: ARP, IPv4, an address by DHCP, ping, TCP</li>
 <li><code>net</code>, <code>ping ADDRESS</code>; the status row shows the address</li>
 </ul>
-<p><b>Step 2, built:</b> the PC reaches the Pi through beehive, as it reaches the HP.</p>
+<p><b>Step 2, works on the Pi (16 December 2026, build 28):</b> the PC reaches the Pi through beehive, as it reaches the HP.</p>
 <ul>
 <li>The Pi connects to beehive on the PC and proves it was paired (<code>pi/src/hive.rs</code>; the proof and the sealed lines are the PC kernel's, from <code>beenet</code>). Every line is checked; a changed one ends the connection.</li>
 <li>From the PC: <code>tools/beectl.py run pi "COMMAND"</code> and <code>tools/beectl.py text pi</code> (the text on the Pi's screen). The Pi's screen shows every command the PC ran, in honey.</li>
@@ -241,7 +241,7 @@ nav.toc a:hover { text-decoration: underline; }
 <li>Off unless switched on: without <code>bee.control=on</code> the PC is refused. <code>beehive control off</code>, typed at the Pi, switches it off until the next start. From afar <code>crash</code> and the switch itself are refused.</li>
 <li>Found on the way, and fixed for both cards: a frame that fills its USB packets exactly needs an ending, or the card waits for more (it showed as an answer that never left).</li>
 </ul>
-<p><b>You try (step 2):</b> flash, network cable in, power on. Under the self-tests a line says <code>beehive: not connected as "pi"</code>; a few seconds later the bottom row ends in <code>beehive: yes</code>. Tell me, and I run commands on it from here.</p>
+<p><b>Tried on the Pi (step 2):</b> it connected to beehive by itself; from the PC, <code>net</code>, <code>beehive</code>, <code>usb</code> and the screen text came back; <code>ping GATEWAY sizes</code> answered 187 of 187 (every frame length, so also the ones that fill their USB packets exactly); <code>reboot</code> from the PC restarted it and it connected again; <code>crash</code> from the PC was refused.</p>
 <p><b>Later in R3 or R10:</b> a new kernel over this link (it needs the SD card driver of R5 first).</p>
 <div class="done"><b>Tests:</b> 17 self-tests (new: the command line out of a device tree, also cut short and with every byte changed; the settings; lines and pieces). In QEMU, 82 checks in all; new: a stand-in beehive that the Pi connects to: run, text of the screen, refusals, a changed line, a wrong key, control off, restart from afar; pings of 187 sizes.</div>
 </div>
@@ -343,7 +343,6 @@ nav.toc a:hover { text-decoration: underline; }
 
 <h2 id="decisions">8. Decisions and things I need from you</h2>
 <ol>
-<li><b>Try the link to beehive on the Pi</b> (section 4, R3 step 2).</li>
 <li><b>How are the servos and the IMU connected to the Pi?</b> The robot HAT from the project folder (its IMU is on I2C), a servo adapter board, or something else? And which IMU chip? Needed from R4.</li>
 <li><b>Install QEMU for ARM</b>: <code>sudo pacman -S qemu-system-aarch64</code>. For now I use the same package unpacked under <code>~/.cache/beecoders-pi/</code> (signature checked), which works but is not updated with the system.</li>
 <li><b>May <code>make check</code> also run <code>make -C pi check</code>?</b> It is one line in the protected <code>Makefile</code>, and a paragraph about <code>pi/</code> in <code>CLAUDE.md</code>. I have not touched either.</li>

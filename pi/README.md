@@ -10,12 +10,12 @@ and `reboot`, typed on a USB keyboard (plugged in before power on; Belgian layou
 unless `layout us`) or on the serial console. With a network cable it asks
 for an address (DHCP) and answers pings.
 
-Up to the keyboard, all of this works on a real Pi 3B (15 December 2026,
-build 13), and in QEMU's Raspberry Pi 3B, where the tests run. Two parts only
-the real board tests: a keyboard behind the Pi's own hub is reached through
-split transactions, which QEMU's hub does not use (works); and the Pi's
-Ethernet chip, which QEMU does not have (its tests use a CDC Ethernet
-adapter; the chip's own part waits for its try on the board).
+All of this works on a real Pi 3B (16 December 2026, build 28), and in QEMU's
+Raspberry Pi 3B, where the tests run. Two parts only the real board tests, and
+both work there: a keyboard behind the Pi's own hub is reached through split
+transactions, which QEMU's hub does not use; and the Pi's Ethernet chip, which
+QEMU does not have (its tests use a CDC Ethernet adapter). On the board the PC
+ran commands through beehive, and `ping GATEWAY sizes` answered 187 of 187.
 
 ```sh
 make -C pi           # build the kernel -> build/pi/kernel8.img

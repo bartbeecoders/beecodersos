@@ -32,7 +32,7 @@ Current version: **0.0.3** (see [Versioning](#versioning)).
 | R0 | Raspberry Pi 3B (`pi/`): a small ARM kernel that starts, with serial console and HDMI text, for the microduck robot | ✅ works on the Pi |
 | R1 | Raspberry Pi: MMU and caches, interrupts (timer tick, serial), heap, self-tests, crash reports | ✅ works on the Pi |
 | R2 | Raspberry Pi: USB. The controller (DWC2), the list of what is plugged in (`usb`), typing on a USB keyboard (through the hub's split transactions), layouts | ✅ works on the Pi |
-| R3 | Raspberry Pi: Ethernet (the Pi's LAN9514 chip on USB, or a CDC Ethernet adapter) with the `beenet` stack: an address by DHCP, `net`, `ping`; the link to beehive (settings in the card's `cmdline.txt`), so `beectl run pi` and `beectl text pi` work | step 1 works on the Pi; step 2 in QEMU, to try on the Pi |
+| R3 | Raspberry Pi: Ethernet (the Pi's LAN9514 chip on USB, or a CDC Ethernet adapter) with the `beenet` stack: an address by DHCP, `net`, `ping`; the link to beehive (settings in the card's `cmdline.txt`), so `beectl run pi` and `beectl text pi` work | ✅ works on the Pi |
 
 The project's web site (os.beecoders.com) is in `website/`.
 
